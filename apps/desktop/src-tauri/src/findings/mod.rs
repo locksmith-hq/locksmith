@@ -9,10 +9,10 @@
 mod around;
 mod blocks;
 mod history;
-pub mod kept;
 mod place;
 mod refusals;
 mod scan;
+pub mod store;
 #[cfg(test)]
 mod tests;
 
@@ -21,20 +21,19 @@ mod workspace;
 use crate::error::{Kind, Result, err};
 use crate::session::Session;
 use blocks::{Blocked, State as FileState};
-use history::{History, How, Is};
-use kept::Kept;
+use history::{How, Is};
 use ls_envelope::SecretBytes;
 use ls_hooks::refused::Log;
 use ls_hooks::rules::Confidence;
 use refusals::{LastBlock, Refusal};
 use scan::{File, Key};
 use serde::Serialize;
-use std::collections::BTreeMap;
 use std::io::Write;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use store::{Seen, Store};
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Emitter, Manager, State, Wry};
 use workspace::{Saved, Target};
@@ -77,17 +76,16 @@ struct Findings(Mutex<Scan>);
 #[derive(Default)]
 struct Scan {
     at: Option<SystemTime>,
-    files: usize,
+    /// The keys of the files the store has as open are in `findings`.
+    loaded: bool,
+    /// Where each key stands, so what is only true while its file is the same. It is read anew after a start.
     findings: Vec<Finding>,
     /// Numbers are never used twice, so an old window cannot mean another finding.
     last_id: u64,
-    /// Every file that was looked at.
-    seen: BTreeMap<PathBuf, Seen>,
+    /// The files that were looked at, the history of the findings and the folders the user added.
+    store: Store,
     /// Folders of the home folder the system asks the user about.
     asked_about: &'static [&'static str],
-    /// Those of them the user added, by name.
-    added: Kept<Vec<String>>,
-    history: History,
     /// Where the hooks note what they refused.
     log: Option<Log>,
     /// The log's length and time when it was read.
@@ -95,12 +93,24 @@ struct Scan {
     refusals: Vec<Refusal>,
 }
 
-struct Seen {
-    root: PathBuf,
-    /// When it was last changed.
+/// A file as it is now, and the keys in it; none when it could not be read.
+struct Looked {
+    file: File,
     modified: Option<SystemTime>,
-    /// False for a binary, a large or an unreadable file: nothing is known of its keys.
-    read: bool,
+    keys: Option<Vec<Key>>,
+}
+
+impl Looked {
+    fn at(file: File) -> Self {
+        // Asked before the file is read, so a change in between is seen the next time.
+        let modified = changed_at(&file.path);
+        let keys = scan::read(&file.path).map(|d| scan::keys(&file, &d));
+        Self {
+            file,
+            modified,
+            keys,
+        }
+    }
 }
 
 struct Finding {
@@ -230,23 +240,21 @@ struct Removed {
 
 impl Scan {
     fn at(config_dir: &Path, asked_about: &'static [&'static str]) -> Self {
+        let store = Store::at(config_dir);
         Self {
+            at: store.scanned(),
+            store,
             asked_about,
-            added: Kept::at(config_dir, "scanned-folders.json"),
-            history: History::at(config_dir),
             log: Some(Log::at(config_dir)),
             ..Self::default()
         }
     }
 
-    fn is_added(&self, folder: &str) -> bool {
-        self.added.value.iter().any(|a| a == folder)
-    }
-
     /// Folders of the home folder that are not looked in.
     fn left_out(&self) -> Vec<&'static str> {
+        let added = self.store.folders();
         let all = self.asked_about.iter().copied();
-        all.filter(|f| !self.is_added(f)).collect()
+        all.filter(|f| !added.iter().any(|a| a == f)).collect()
     }
 
     fn run(&mut self, home: &Path) {
@@ -256,15 +264,19 @@ impl Scan {
         }
         let left_out = self.left_out();
         let mut before = std::mem::take(&mut self.findings);
-        self.seen.clear();
-        for f in &scan::files(home, &left_out) {
-            self.read(f, &mut before);
+        // It takes a while, and nothing waits for the database meanwhile.
+        let files = scan::files(home, &left_out).into_iter();
+        let all: Vec<_> = files.map(Looked::at).collect();
+        self.store.begin();
+        self.store.forget_files();
+        for l in all {
+            self.put(self.findings.len(), l, &mut before, How::Removed);
         }
         self.log_read = None;
         self.hear(home, &mut before);
         // Files the scan does not come by, such as one an agent was refused long ago.
-        for path in self.history.open() {
-            if self.seen.contains_key(&path) {
+        for path in self.store.open_files() {
+            if self.store.file(&path).is_some() {
                 continue;
             }
             let real = path
@@ -273,27 +285,40 @@ impl Scan {
             if real.as_ref() == Some(&path) {
                 self.read(&refusals::file(&path, home), &mut before);
             } else if !refusals::is_left_out(&path, home, &left_out) && is_gone(&path) {
-                self.history
-                    .update(&path, Vec::new(), How::Removed, |_| false);
+                self.store.update(&path, &[], How::Removed, |_| false);
             } else {
-                self.history.forget(&path);
+                self.store.forget(&path);
             }
         }
-        self.history.save();
-        self.files = self.seen.len();
-        self.at = Some(SystemTime::now());
+        self.store.tidy();
+        let now = SystemTime::now();
+        self.store.was_scanned(now);
+        self.store.end();
+        (self.at, self.loaded) = (Some(now), true);
+    }
+
+    /// Finds the keys again that the last scan found, after a start of the app: it reads only the files that had one.
+    fn load(&mut self) {
+        for path in self.store.open_files() {
+            if let Some(Seen { root, .. }) = self.store.file(&path) {
+                let root = root.into();
+                self.read(&File { path, root }, &mut Vec::new());
+            }
+        }
+        self.loaded = true;
     }
 
     /// Looks for what changed since the last time: files that were read, and what agents were refused. Says whether something
     /// did.
     fn round(&mut self, home: &Path) -> bool {
         let changed: Vec<File> = self
-            .seen
-            .iter()
+            .store
+            .files()
+            .into_iter()
             .filter(|(path, then)| changed_at(path) != then.modified)
             .map(|(path, then)| File {
-                path: path.clone(),
-                root: then.root.as_path().into(),
+                path,
+                root: then.root.into(),
             })
             .collect();
         for f in &changed {
@@ -313,14 +338,14 @@ impl Scan {
         self.log_read = now;
         self.refusals = refusals::all(&log.read(), home, &self.left_out());
         for t in self.refusals.clone() {
-            let then = self.seen.get(&t.path).map(|s| s.modified);
+            let then = self.store.file(&t.path).map(|s| s.modified);
             if then.is_none() {
                 self.read(&refusals::file(&t.path, home), before);
             } else if then != Some(changed_at(&t.path)) {
                 self.look(&refusals::file(&t.path, home), How::Removed);
             }
         }
-        self.history.save();
+        self.store.tidy();
         true
     }
 
@@ -334,29 +359,32 @@ impl Scan {
         let all = std::mem::take(&mut self.findings);
         let (mut before, others) = all.into_iter().partition(|f| f.path == file.path);
         self.findings = others;
-        self.read_at(at, file, &mut before, how);
-        self.history.save();
+        self.put(at, Looked::at(file.clone()), &mut before, how);
+        self.store.tidy();
     }
 
     /// Reads a file nothing is known of now.
     fn read(&mut self, file: &File, before: &mut Vec<Finding>) {
-        self.read_at(self.findings.len(), file, before, How::Removed);
+        let looked = Looked::at(file.clone());
+        self.put(self.findings.len(), looked, before, How::Removed);
     }
 
-    /// A key that was there `before` keeps its number, so what the user selected or opened stays when a program writes
-    /// the file again.
-    fn read_at(&mut self, at: usize, file: &File, before: &mut Vec<Finding>, how: How) {
-        // Asked before the file is read, so a change in between is seen the next time.
-        let modified = changed_at(&file.path);
-        let data = scan::read(&file.path);
+    /// Puts what is known of a file at `at`. A key that was there `before` keeps its number, so what the user selected or
+    /// opened stays when a program writes the file again.
+    fn put(&mut self, at: usize, looked: Looked, before: &mut Vec<Finding>, how: How) {
+        let Looked {
+            file,
+            modified,
+            keys,
+        } = looked;
         let seen = Seen {
             root: file.root.to_path_buf(),
             modified,
-            read: data.is_some(),
+            read: keys.is_some(),
         };
-        self.seen.insert(file.path.clone(), seen);
-        let known = data.is_some() || is_gone(&file.path);
-        let keys = data.map_or_else(Vec::new, |d| scan::keys(file, &d));
+        self.store.saw(&file.path, &seen);
+        let known = keys.is_some() || is_gone(&file.path);
+        let keys = keys.unwrap_or_default();
         // What cannot be read has no keys.
         let mut pages = Vec::new();
         if known {
@@ -366,9 +394,10 @@ impl Scan {
                 let was = all.find(|b| b.path == file.path && b.key.mark == k.mark);
                 (was.map(|w| w.page), k.is())
             });
-            pages = self.history.update(&file.path, now.collect(), how, |rule| {
-                scan::is_hidden(file, rule)
-            });
+            let now: Vec<_> = now.collect();
+            pages = self
+                .store
+                .update(&file.path, &now, how, |rule| scan::is_hidden(&file, rule));
         }
         for (i, (key, page)) in keys.into_iter().zip(pages).enumerate() {
             let same = before
@@ -397,6 +426,9 @@ impl Scan {
         if again || !self.is_fresh() {
             self.run(home);
         } else {
+            if !self.loaded {
+                self.load();
+            }
             self.round(home);
         }
     }
@@ -407,15 +439,16 @@ impl Scan {
     }
 
     fn report(&self, home: &Path) -> Report {
+        let left_out = self.left_out();
         Report {
             at: self.at.and_then(millis).unwrap_or(0),
-            files: self.files,
+            files: self.store.how_many_files(),
             folders: self
                 .asked_about
                 .iter()
                 .map(|name| Folder {
                     name,
-                    added: self.is_added(name),
+                    added: !left_out.contains(name),
                 })
                 .collect(),
             findings: self
@@ -423,19 +456,19 @@ impl Scan {
                 .iter()
                 .map(|f| {
                     let blocked = self.refusals.iter().find(|t| t.path == f.path);
-                    let since = self.history.since(f.page);
+                    let since = self.store.since(f.page);
                     f.shown(home, since, blocked.map(Refusal::shown))
                 })
                 .collect(),
             resolved: self
-                .history
+                .store
                 .resolved()
                 .into_iter()
                 .map(|(e, r)| Gone {
                     page: e.page,
                     file: short(&e.path, home),
-                    rule: e.is.rule.clone(),
-                    name: e.is.name.clone(),
+                    rule: e.is.rule,
+                    name: e.is.name,
                     how: r.how,
                     at: r.at,
                     watched: Watched::of(&e.path),
@@ -459,13 +492,7 @@ impl Scan {
                 )
             });
         }
-        let before = self.added.value.clone();
-        self.added.value.retain(|a| a != name);
-        if on {
-            self.added.value.push(name.to_owned());
-        }
-        if self.added.save().is_err() {
-            self.added.value = before;
+        if self.store.add_folder(name, on).is_err() {
             return Err(err(
                 Kind::Unavailable,
                 "This could not be saved. Try again.",
@@ -736,7 +763,7 @@ fn watch(app: &AppHandle, state: &Findings) {
         let Ok(home) = home(app) else { continue };
         let changed = {
             let mut scan = state.0.lock().unwrap_or_else(PoisonError::into_inner);
-            scan.at.is_some() && scan.hear(&home, &mut Vec::new())
+            scan.loaded && scan.hear(&home, &mut Vec::new())
         };
         if changed {
             let _ = app.emit("findings", ());

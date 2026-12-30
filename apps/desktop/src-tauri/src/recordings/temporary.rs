@@ -1,21 +1,19 @@
 //! The secrets that agents left in temporary files. The recorder tells which: the name each has in the file it came from,
 //! and the kind of key when its form says so, never a value (`left_secrets` in `agent-audit/crates/agent-audit-core/src/row.rs`).
-//! Nothing is left to do about most of them, so the user can dismiss them. What was dismissed is kept beside the other
-//! small files of this app, as numbers that say nothing.
+//! Nothing is left to do about most of them, so the user can dismiss them. What was dismissed is kept in the
+//! database of the findings, as numbers that say nothing.
 
 use super::local::{self, SOCKET, lines_at};
 use crate::error::{Kind, Result, err};
-use crate::findings::kept::Kept;
+use crate::findings::store::Store;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const DISMISSED: &str = "dismissed.json";
 /// No recording is kept as long, so what was dismissed before is in none.
 const FORGET: u64 = 400 * 24 * 60 * 60 * 1000;
 /// Of one recording.
@@ -280,7 +278,7 @@ fn list_at(at: &Path, config: &Path) -> Result<Option<Vec<Value>>> {
         return Ok(None);
     };
     all.sort_by_key(|l| std::cmp::Reverse(l.at));
-    let dismissed = dismissed(config);
+    let store = Store::at(config);
     let show = |l: &Left| {
         let key = l.key();
         let state = match (&l.over, &l.moved_to) {
@@ -290,7 +288,7 @@ fn list_at(at: &Path, config: &Path) -> Result<Option<Vec<Value>>> {
             _ => "deleted",
         };
         let shown = Shown {
-            dismissed: dismissed.value.contains_key(&key),
+            dismissed: store.is_dismissed(&key),
             key,
             name: &l.name,
             kind: &l.kind,
@@ -468,27 +466,14 @@ impl Reader {
     }
 }
 
-fn dismissed(config: &Path) -> Kept<BTreeMap<String, u64>> {
-    Kept::at(config, DISMISSED)
-}
-
 pub fn dismiss(config: &Path, keys: &[String], on: bool) -> Result<()> {
-    // Two at once would each write what the other did not know of.
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = now.map_or(0, |d| d.as_millis() as u64);
-    let mut all = dismissed(config);
-    for key in keys {
-        let good = key.len() == 24 && key.bytes().all(|b| b.is_ascii_hexdigit());
-        if on && good {
-            all.value.insert(key.clone(), now);
-        } else {
-            all.value.remove(key);
-        }
-    }
-    all.value.retain(|_, at| now.saturating_sub(*at) < FORGET);
-    all.save().map_err(|_| {
+    let good = |key: &&str| key.len() == 24 && key.bytes().all(|b| b.is_ascii_hexdigit());
+    let keys: Vec<&str> = keys.iter().map(String::as_str).filter(good).collect();
+    let kept =
+        Store::open(config).and_then(|mut s| s.dismiss(&keys, on, now, now.saturating_sub(FORGET)));
+    kept.map_err(|_| {
         err(
             Kind::Unavailable,
             "This could not be saved on this computer.",
@@ -622,7 +607,8 @@ mod tests {
         let hidden = || -> Vec<bool> { list().iter().map(|s| s["dismissed"] == true).collect() };
         dismiss(&config, &[key.clone(), "../x".into()], true).unwrap();
         assert_eq!(hidden(), [false, false, false, true, false]);
-        let kept = std::fs::read_to_string(config.join(DISMISSED)).unwrap();
+        let kept = std::fs::read(config.join(crate::findings::store::NAME)).unwrap();
+        let kept = String::from_utf8_lossy(&kept);
         assert!(!kept.contains("STRIPE") && !kept.contains("tmp") && !kept.contains(".."));
         dismiss(&config, &[key], false).unwrap();
         assert_eq!(hidden(), [false; 5]);

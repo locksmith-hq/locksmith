@@ -724,7 +724,7 @@ fn a_line_anybody_wrote_opens_no_other_file() {
     }
     s.round(&home.0);
     // Nor is a folder looked in that the system asks about, whatever the line says.
-    assert!(home.shown(&s).is_empty() && s.seen.is_empty());
+    assert!(home.shown(&s).is_empty() && s.store.files().is_empty());
 }
 
 #[test]
@@ -843,8 +843,8 @@ fn a_finding_that_was_removed_is_resolved_and_open_again_when_it_is_back() {
     assert_eq!(resolved(&home, &s), [gone("~/blog/.env")]);
     assert_eq!(home.shown(&s).len(), 1);
     // Nothing of a key is kept, and only the user can read the list.
-    let file = home.0.join("config/findings.json");
-    let text = std::fs::read_to_string(&file).unwrap();
+    let file = home.0.join("config").join(store::NAME);
+    let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
     assert!(text.contains("STRIPE_KEY") && !text.contains(&stripe()[8..]));
     #[cfg(unix)]
     {
@@ -953,13 +953,125 @@ fn a_finding_keeps_its_page_when_it_is_resolved_and_when_it_is_back() {
 #[test]
 fn a_resolved_finding_leaves_the_list_after_a_month() {
     let home = Home::new();
-    let old = millis(SystemTime::now() - Duration::from_secs(31 * 24 * 60 * 60)).unwrap();
-    let entry = format!(
-        r#"[{{"path":"/a/.env","rule":"npm-token","name":null,"since":1,"resolved":{{"how":"removed","at":{old}}}}}]"#
+    let day = |n: u64| millis(SystemTime::now() - Duration::from_secs(n * 24 * 60 * 60)).unwrap();
+    let entry = |file: &str, at: u64| {
+        format!(
+            r#"{{"path":"/{file}/.env","rule":"npm-token","name":null,"since":1,"resolved":{{"how":"moved","at":{at}}}}}"#
+        )
+    };
+    let all = format!("[{},{}]", entry("old", day(31)), entry("new", day(29)));
+    home.write("config/findings.json", &all);
+    let kept = ("/new/.env".into(), None, How::Moved);
+    assert_eq!(resolved(&home, &started(&home)), [kept]);
+}
+
+/// The app started again, and the window asks for the list.
+fn opened(home: &Home) -> Scan {
+    let mut s = Scan::at(&home.0.join("config"), &["Documents"]);
+    s.refresh(&home.0, false);
+    s
+}
+
+#[test]
+fn after_a_start_the_list_is_there_without_another_scan() {
+    let home = Home::new();
+    let key = format!("STRIPE_KEY={}\n", stripe());
+    home.write("shop/.env", &key);
+    home.write("blog/.env", "PORT=1\n");
+    let s = started(&home);
+    let first = s.report(&home.0);
+    drop(s);
+    wait();
+    home.write("blog/.env", &key);
+    home.write("later/.env", &key);
+    let mut s = opened(&home);
+    let now = s.report(&home.0);
+    // What changed is read, and nothing else is looked for until the next scan.
+    let files: Vec<_> = now.findings.iter().map(|f| f.file.as_str()).collect();
+    assert_eq!(files, ["~/shop/.env", "~/blog/.env"]);
+    assert_eq!((now.at, now.files), (first.at, first.files));
+    let (was, is) = (&first.findings[0], &now.findings[0]);
+    assert_eq!(
+        (was.page, was.since, &was.lines),
+        (is.page, is.since, &is.lines)
     );
-    home.write("config/findings.json", &entry);
-    assert!(resolved(&home, &started(&home)).is_empty());
-    assert_eq!(home.read("config/findings.json"), "[]");
+    assert!(s.around(is.id).is_ok());
+    s.refresh(&home.0, true);
+    assert_eq!(home.shown(&s).len(), 3);
+    // Another build of the app may find more.
+    s.store.db.execute("UPDATE scan SET app = 1", []).unwrap();
+    drop(s);
+    home.write("last/.env", &key);
+    assert_eq!(home.shown(&opened(&home)).len(), 4);
+}
+
+#[test]
+fn what_was_in_files_before_the_database_is_brought_over_once() {
+    let home = Home::new();
+    home.write("shop/.env", &format!("STRIPE_KEY={}\n", stripe()));
+    home.write("Documents/.env", &format!("STRIPE_KEY={}\n", stripe()));
+    let open = format!(
+        r#"[{{"path":{:?},"rule":"stripe-live-key","name":"STRIPE_KEY","since":7,"resolved":null}}]"#,
+        home.path("shop/.env")
+    );
+    let (hidden, other) = ("a".repeat(24), "b".repeat(24));
+    home.write("config/findings.json", &open);
+    home.write("config/scanned-folders.json", r#"["Documents"]"#);
+    home.write("config/dismissed.json", &format!(r#"{{"{hidden}":5}}"#));
+    let s = opened(&home);
+    let report = s.report(&home.0);
+    let since = |file: &str| {
+        report
+            .findings
+            .iter()
+            .find(|f| f.file == file)
+            .unwrap()
+            .since
+    };
+    assert_eq!(since("~/shop/.env"), Some(7));
+    assert!(since("~/Documents/.env") > Some(7) && report.folders[0].added);
+    assert!(s.store.is_dismissed(&hidden) && !s.store.is_dismissed(&other));
+    let mut left: Vec<_> = std::fs::read_dir(home.0.join("config")).unwrap().collect();
+    left.retain(|e| {
+        let name = e.as_ref().unwrap().file_name();
+        name.to_string_lossy().ends_with(".json")
+    });
+    assert!(left.is_empty());
+}
+
+#[test]
+fn a_broken_database_is_made_anew_and_one_of_a_newer_app_stays() {
+    let home = Home::new();
+    home.write("shop/.env", &format!("STRIPE_KEY={}\n", stripe()));
+    let file = format!("config/{}", store::NAME);
+    home.write(&file, &"no database at all ".repeat(100));
+    drop(started(&home));
+    assert_eq!(home.shown(&opened(&home)).len(), 1);
+    let s = started(&home);
+    s.store.db.pragma_update(None, "user_version", 99).unwrap();
+    drop(s);
+    let before = std::fs::read(home.0.join(&file)).unwrap();
+    // The app works, and says that it cannot keep what the user chose.
+    let mut s = opened(&home);
+    assert_eq!(home.shown(&s).len(), 1);
+    home.write("Documents/a.txt", "x");
+    let why = s.add_folder("Documents", true, &home.0).unwrap_err();
+    assert_eq!(why.message, "This could not be saved. Try again.");
+    assert_eq!(std::fs::read(home.0.join(&file)).unwrap(), before);
+}
+
+#[test]
+fn a_database_that_fails_later_does_not_stop_the_app() {
+    let home = Home::new();
+    home.write("shop/.env", &format!("STRIPE_KEY={}\n", stripe()));
+    let mut s = started(&home);
+    s.store
+        .db
+        .execute_batch("DROP TABLE file; DROP TABLE finding")
+        .unwrap();
+    s.refresh(&home.0, true);
+    assert_eq!(home.shown(&s).len(), 1);
+    assert!(s.add_folder("Documents", true, &home.0).is_err());
 }
 
 #[test]

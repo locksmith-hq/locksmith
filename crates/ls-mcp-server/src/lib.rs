@@ -844,7 +844,7 @@ pub fn agent_tools() -> Vec<ToolDef> {
                                    "description": "Omit for the secret's current version."},
                        "method": {"type": "string",
                                   "enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]},
-                       "url": {"type": "string", "format": "uri"},
+                       "url": {"type": "string", "description": "The full URL, such as https://api.example.com/v1/items."},
                        "headers": {"type": "array", "items": {"type": "array",
                                    "prefixItems": [{"type": "string"}, {"type": "string"}],
                                    "minItems": 2, "maxItems": 2}},
@@ -1030,6 +1030,24 @@ mod tests {
             assert!(relay.input_schema["properties"][f].is_object(), "{f}");
         }
         assert!(relay.output_schema.as_ref().unwrap()["properties"]["status"].is_object());
+    }
+
+    /// Some agent frameworks turn a string with a `format` into an object of their language (a URL, a date) and then
+    /// cannot send it: the call never leaves the agent. The description says what to write instead.
+    #[test]
+    fn no_shipped_tool_asks_for_a_formatted_string() {
+        fn has_format(v: &Value) -> bool {
+            match v {
+                Value::Object(o) => {
+                    o.get("format").is_some_and(Value::is_string) || o.values().any(has_format)
+                }
+                Value::Array(a) => a.iter().any(has_format),
+                _ => false,
+            }
+        }
+        for t in hub_tools().into_iter().chain(agent_tools()) {
+            assert!(!has_format(&t.input_schema), "{}", t.name);
+        }
     }
 
     #[test]

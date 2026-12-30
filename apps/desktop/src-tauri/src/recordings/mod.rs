@@ -20,7 +20,7 @@ mod temporary;
 use crate::api;
 use crate::error::{Kind, Result, err};
 use crate::session::Session;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::{Arc, Mutex, PoisonError};
 use tauri::plugin::{Builder, TauriPlugin};
@@ -48,7 +48,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 }
 
 /// What the user looks for among the recordings, in the server's words. A field left out is not asked about.
-#[derive(Default, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Looking {
     /// Words in the name of a site, a changed file, a command or the project.

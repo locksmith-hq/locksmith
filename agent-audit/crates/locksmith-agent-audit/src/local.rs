@@ -6,6 +6,7 @@
 //! One line is asked, and the answer ends with the connection:
 //! - `list`: `ok`, then a line for each recording: `{"name":…,"size":…,"open":…}`; `open` while it is written
 //! - `read NAME FROM TO`: `ok SIZE`, then those bytes of it
+//! - `recordings {…}`, `working`, `secrets`, `temporary` and `place {…}`: what the index knows (`src/asked.rs`)
 //! - `sends`: `ok yes` or `ok no`, whether this computer also sends its recordings to a server
 //! - `follow`: `ok`, and the connection stays: a line `written` each time something was added to a recording of this account,
 //!   and `sent` each time the server took some of one. It says that there is news, never what: who follows asks again.
@@ -32,6 +33,8 @@ const SOCKET: &str = if cfg!(target_os = "macos") {
 };
 /// Answers at one time. More wait for nothing: they are closed.
 const MOST: usize = 8;
+/// The longest question, in bytes. A search can name many projects.
+const LONGEST: u64 = 64 << 10;
 /// How long one who asks may take.
 const PATIENCE: Duration = Duration::from_secs(10);
 /// Who can follow at one time: one account, and all of them.
@@ -49,6 +52,17 @@ static FOLLOWERS: Mutex<Vec<(String, UnixStream)>> = Mutex::new(vec![]);
 pub fn tell(user: &str, news: &str) {
     let mut all = FOLLOWERS.lock().unwrap_or_else(PoisonError::into_inner);
     all.retain_mut(|(who, c)| who != user || user.is_empty() || !gone(c.write(news.as_bytes())));
+}
+
+/// Tells everybody who follows.
+pub fn tell_all(news: &str) {
+    let mut all = FOLLOWERS.lock().unwrap_or_else(PoisonError::into_inner);
+    all.retain_mut(|(_, c)| !gone(c.write(news.as_bytes())));
+}
+
+/// Whether anybody follows, of any account.
+pub fn followed() -> bool {
+    FOLLOWERS.lock().is_ok_and(|all| !all.is_empty())
 }
 
 /// The same about a recording that is only known by its name.
@@ -76,6 +90,8 @@ fn follow(who: String, mut c: UnixStream) -> std::io::Result<bool> {
     // Under the lock, so that no news comes before it.
     c.write_all(b"ok\n")?;
     all.push((who, c));
+    drop(all);
+    crate::index::wake();
     Ok(true)
 }
 
@@ -126,12 +142,7 @@ fn listen(at: &Path, folder: PathBuf) -> std::io::Result<()> {
             now.fetch_add(1, Ordering::AcqRel);
             let (now, folder) = (now.clone(), folder.clone());
             std::thread::spawn(move || {
-                // The agent's own work goes first. On Linux this counts for this thread.
-                #[cfg(target_os = "linux")]
-                // SAFETY: takes numbers only.
-                unsafe {
-                    libc::setpriority(libc::PRIO_PROCESS, 0, 5);
-                }
+                after_the_agent();
                 // One who hangs up early is no news.
                 let _ = answer(c, &folder);
                 now.fetch_sub(1, Ordering::AcqRel);
@@ -141,14 +152,28 @@ fn listen(at: &Path, folder: PathBuf) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The agent's own work goes first. On Linux this counts for this thread.
+pub fn after_the_agent() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: takes numbers only.
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 5);
+    }
+}
+
 fn answer(mut c: UnixStream, folder: &Path) -> Result<(), Fail> {
     c.set_read_timeout(Some(PATIENCE))?;
     c.set_write_timeout(Some(PATIENCE))?;
     let who = crate::platform::name_of(peer(&c)?);
     let mut asked = String::new();
     BufReader::new(c.try_clone()?)
-        .take(400)
+        .take(LONGEST)
         .read_line(&mut asked)?;
+    let (what, about) = asked.trim().split_once(' ').unwrap_or((asked.trim(), ""));
+    if let Some(answer) = crate::asked::answer(folder, &who, what, about) {
+        c.write_all(answer.as_deref().unwrap_or("no\n").as_bytes())?;
+        return Ok(());
+    }
     let words: Vec<&str> = asked.split_whitespace().collect();
     match words.as_slice() {
         ["list"] => {
@@ -337,6 +362,13 @@ pub mod tests {
         ] {
             assert_eq!(ask(&at, &no), "no\n", "{no}");
         }
+        // What the index knows is told by account too.
+        assert_eq!(ask(&at, "working"), "no\n");
+        let mut index = crate::index::Index::open(&folder).unwrap();
+        index.look(&folder, |_| {}).unwrap();
+        let said = ask(&at, "recordings {\"most\": 9}");
+        assert_eq!(said.lines().count(), 2, "{said}");
+        assert!(said.starts_with("ok 0\n") && said.contains(mine));
         assert_eq!(ask(&at, "sends"), "ok no\n");
         std::fs::write(folder.join("server.conf"), "# https://a.test 2026\n").unwrap();
         assert_eq!(ask(&at, "sends"), "ok yes\n");

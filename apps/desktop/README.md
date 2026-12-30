@@ -54,9 +54,11 @@ plan. The window asks the Rust part `src-tauri/src/recordings`. **A recording th
 every plan**, and only one that is not is read at the server:
 
 - `recordings/local.rs` reads from the recorder, over a socket that hands each user only their own
-  (`agent-audit/crates/locksmith-agent-audit/src/local.rs`). It answers as the server would, search and filters included,
-  and takes the names from a recording with `agent-audit/crates/agent-audit-core/src/names.rs`. On Free that is all, and
-  nothing leaves the computer.
+  (`agent-audit/crates/locksmith-agent-audit/src/local.rs`). The recorder keeps a SQLite index of its recordings and answers
+  from that as the server would, search and filters included (`asked.rs` there); only the lines of an opened recording come
+  from the recording itself. A recorder from before the index only hands out recordings: then this part reads all of them
+  and takes the names with `agent-audit/crates/agent-audit-core/src/names.rs`. On Free that is all, and nothing leaves the
+  computer.
 - `recordings/both.rs`, on plans whose server keeps recordings (`security_watch`), adds those that only the server still has:
   the recorder keeps them for a month. What is here shows at once. The server is asked for its list beside that, at most
   once a minute and never because an agent did something. One that was changed on the computer after it was written is read

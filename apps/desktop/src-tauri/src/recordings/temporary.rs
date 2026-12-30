@@ -3,10 +3,10 @@
 //! Nothing is left to do about most of them, so the user can dismiss them. What was dismissed is kept beside the other
 //! small files of this app, as numbers that say nothing.
 
-use super::local::{self, All, SOCKET, lines_at};
+use super::local::{self, SOCKET, lines_at};
 use crate::error::{Kind, Result, err};
 use crate::findings::kept::Kept;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -155,6 +155,26 @@ fn is_temporary(path: &str) -> bool {
         .any(|t| path.starts_with(t))
 }
 
+/// One secret in one temporary file, as the recorder's index tells it (`temporary` in its `src/asked.rs`). Times are
+/// nanoseconds since 1970.
+#[derive(Deserialize)]
+struct Left {
+    recording: String,
+    /// Empty when the agent did not say.
+    conversation: String,
+    title: Option<String>,
+    agent: String,
+    folder: String,
+    program: String,
+    names: Vec<String>,
+    over: Option<u64>,
+    moved_to: Option<String>,
+    name: String,
+    kind: String,
+    from: String,
+    at: u64,
+}
+
 /// One secret in one temporary file, for the window. Times are milliseconds since 1970.
 #[derive(Serialize)]
 struct Shown<'a> {
@@ -179,30 +199,75 @@ struct Shown<'a> {
     dismissed: bool,
 }
 
-/// A number made from what tells it apart from every other.
-fn key_of(id: &str, f: &File, s: &Secret) -> String {
-    let mut h = Sha256::new();
-    let at = s.at.to_string();
-    for part in [id, &f.names[0], &at, &s.name, &s.kind, &s.from] {
-        h.update((part.len() as u64).to_le_bytes());
-        h.update(part);
+impl Left {
+    fn path(&self) -> &str {
+        self.names.last().map_or("", String::as_str)
     }
-    h.finalize()
-        .iter()
-        .take(12)
-        .fold(String::new(), |mut out, b| {
-            let _ = write!(out, "{b:02x}");
-            out
-        })
+
+    /// A number made from what tells it apart from every other.
+    fn key(&self) -> String {
+        let mut h = Sha256::new();
+        let at = self.at.to_string();
+        let first = self.names.first().map_or("", String::as_str);
+        for part in [
+            &self.recording,
+            first,
+            &at,
+            &self.name,
+            &self.kind,
+            &self.from,
+        ] {
+            h.update((part.len() as u64).to_le_bytes());
+            h.update(part);
+        }
+        h.finalize()
+            .iter()
+            .take(12)
+            .fold(String::new(), |mut out, b| {
+                let _ = write!(out, "{b:02x}");
+                out
+            })
+    }
 }
 
-fn each<'a>(
-    all: &'a All,
-    ids: &'a [String],
-) -> impl Iterator<Item = (&'a str, &'a File, &'a Secret)> {
-    ids.iter().flat_map(|id| {
-        let files = all.get(id).into_iter().flat_map(|k| &k.temporary.files);
-        files.flat_map(move |f| f.secrets.iter().map(move |s| (id.as_str(), f, s)))
+/// All of them, the newest recording first. None when nothing records here.
+fn left_at(at: &Path) -> Result<Option<Vec<Left>>> {
+    if let Some(rows) = local::asked(at, "temporary", &Value::Null)? {
+        let all = rows.into_iter().map(serde_json::from_value);
+        return all
+            .collect::<serde_json::Result<_>>()
+            .map(Some)
+            .map_err(|_| unknown());
+    }
+    local::all_at(at, |all, ids| {
+        let titles = local::titles(all);
+        let of = |id: &String| {
+            let known = &all[id];
+            let mut out = vec![];
+            for f in &known.temporary.files {
+                let conversation = known.conversation(f.part);
+                for s in &f.secrets {
+                    let (over, moved_to) = f.over.clone().unzip();
+                    out.push(Left {
+                        recording: id.clone(),
+                        conversation: conversation.to_owned(),
+                        title: titles.get(conversation).map(|(_, name)| (*name).to_owned()),
+                        agent: known.agent.clone(),
+                        folder: known.folder.clone(),
+                        program: f.program.clone(),
+                        names: f.names.clone(),
+                        over,
+                        moved_to: moved_to.flatten(),
+                        name: s.name.clone(),
+                        kind: s.kind.clone(),
+                        from: s.from.clone(),
+                        at: s.at,
+                    });
+                }
+            }
+            out
+        };
+        ids.iter().flat_map(of).collect()
     })
 }
 
@@ -211,50 +276,43 @@ pub fn list(config: &Path) -> Result<Option<Vec<Value>>> {
 }
 
 fn list_at(at: &Path, config: &Path) -> Result<Option<Vec<Value>>> {
+    let Some(mut all) = left_at(at)? else {
+        return Ok(None);
+    };
+    all.sort_by_key(|l| std::cmp::Reverse(l.at));
     let dismissed = dismissed(config);
-    local::all_at(at, |all, ids| {
-        let titles = local::titles(all);
-        let mut out: Vec<Shown<'_>> = each(all, ids)
-            .map(|(id, f, s)| {
-                let known = &all[id];
-                let conversation = known.conversation(f.part);
-                let key = key_of(id, f, s);
-                let (state, gone_at, moved_to) = match &f.over {
-                    Some((t, Some(to))) => ("moved", Some(*t), Some(to.as_str())),
-                    Some((t, None)) => ("deleted", Some(*t), None),
-                    // It can go without anybody seeing it, such as when the computer starts again.
-                    None if Path::new(f.path()).symlink_metadata().is_ok() => ("there", None, None),
-                    None => ("deleted", None, None),
-                };
-                Shown {
-                    dismissed: dismissed.value.contains_key(&key),
-                    key,
-                    name: &s.name,
-                    kind: &s.kind,
-                    from: &s.from,
-                    path: f.path(),
-                    at: s.at / 1_000_000,
-                    state,
-                    gone_at: gone_at.map(|t| t / 1_000_000),
-                    moved_to,
-                    program: &f.program,
-                    agent: &known.agent,
-                    folder: &known.folder,
-                    recording: if conversation.is_empty() {
-                        id
-                    } else {
-                        conversation
-                    },
-                    title: titles.get(conversation).map(|(_, name)| *name),
-                }
-            })
-            .collect();
-        out.sort_by_key(|s| std::cmp::Reverse(s.at));
-        out.iter()
-            .map(|s| serde_json::to_value(s).map_err(|_| unknown()))
-            .collect::<Result<Vec<_>>>()
-    })?
-    .transpose()
+    let show = |l: &Left| {
+        let key = l.key();
+        let state = match (&l.over, &l.moved_to) {
+            (Some(_), Some(_)) => "moved",
+            // It can go without anybody seeing it, such as when the computer starts again.
+            (None, _) if Path::new(l.path()).symlink_metadata().is_ok() => "there",
+            _ => "deleted",
+        };
+        let shown = Shown {
+            dismissed: dismissed.value.contains_key(&key),
+            key,
+            name: &l.name,
+            kind: &l.kind,
+            from: &l.from,
+            path: l.path(),
+            at: l.at / 1_000_000,
+            state,
+            gone_at: l.over.map(|t| t / 1_000_000),
+            moved_to: l.moved_to.as_deref(),
+            program: &l.program,
+            agent: &l.agent,
+            folder: &l.folder,
+            recording: if l.conversation.is_empty() {
+                &l.recording
+            } else {
+                &l.conversation
+            },
+            title: l.title.as_deref(),
+        };
+        serde_json::to_value(shown).map_err(|_| unknown())
+    };
+    all.iter().map(show).collect::<Result<_>>().map(Some)
 }
 
 fn unknown() -> crate::error::Error {
@@ -287,14 +345,11 @@ pub fn about(key: &str) -> Result<Value> {
 }
 
 fn about_at(at: &Path, key: &str) -> Result<Value> {
-    let found = local::all_at(at, |all, ids| {
-        let mut all = each(all, ids);
-        all.find(|(id, f, s)| key_of(id, f, s) == key)
-            .map(|(id, f, s)| (id.to_owned(), f.names.clone(), s.at))
-    })?;
-    let (id, names, since) = found.flatten().ok_or_else(unknown)?;
-    let mut reader = Reader::new(names, since);
-    lines_at(at, &id, |line| reader.line(line))?;
+    let all = left_at(at)?.unwrap_or_default();
+    let found = all.into_iter().find(|l| l.key() == key);
+    let found = found.ok_or_else(unknown)?;
+    let mut reader = Reader::new(found.names, found.at);
+    lines_at(at, &found.recording, |line| reader.line(line))?;
     serde_json::to_value(reader.about).map_err(|_| unknown())
 }
 

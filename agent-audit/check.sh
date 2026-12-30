@@ -8,7 +8,9 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 if [ "$(uname)" = Linux ]; then
   for target in x86_64-pc-windows-gnu aarch64-apple-darwin; do
     rustup target add "$target" >/dev/null 2>&1 || true
-    cargo clippy --workspace --locked --target "$target" -- -D warnings
+    # Nothing is linked, so SQLite's C code needs no compiler for the Mac here.
+    CC_aarch64_apple_darwin=true AR_aarch64_apple_darwin=true \
+      cargo clippy --workspace --locked --target "$target" -- -D warnings
   done
 fi
 cargo deny --config ../deny.toml check licenses bans sources advisories

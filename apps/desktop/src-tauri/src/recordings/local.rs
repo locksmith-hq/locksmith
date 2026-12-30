@@ -1,6 +1,10 @@
 //! The recordings that are on this computer, on every plan. The recorder hands out this user's own over a socket
 //! (`agent-audit/crates/locksmith-agent-audit/src/local.rs`), and here they become what the server would answer, so the page
-//! draws both alike. Nothing of them goes to the server, and nothing is written down: what was read is kept in memory.
+//! draws both alike. Nothing of them goes to the server.
+//!
+//! The recorder has an index of them and answers from that (`src/asked.rs` there, [`asked`] here). One from before the index
+//! only hands out whole recordings: then each is read, and what it says is kept in memory. All of that ([`Known`]) can go
+//! once no such recorder is installed any more.
 
 use super::Looking;
 use super::names::{FAILED, FILE, Found, KINDS, SENT, SITE, found, was_read};
@@ -136,7 +140,7 @@ struct Deed {
 }
 
 /// What happened with one secret, in the words of the window (`Happened` in `src/pages/recordings/secrets.tsx`).
-#[derive(Deserialize, Hash)]
+#[derive(Serialize, Deserialize)]
 pub struct Secret {
     /// `read`, `denied`, `blocked` or `sent`.
     kind: String,
@@ -198,8 +202,6 @@ struct Part {
     calls: u64,
     lost: u64,
     deeds: Vec<Deed>,
-    /// Where the line ends that last tells of a secret, by the number of a [`Secret`].
-    places: HashMap<u64, u64>,
     turn: Turn,
     /// In nanoseconds since 1970.
     began: u64,
@@ -400,6 +402,14 @@ fn list_at(
     if let Some(before) = before {
         good_id(before)?;
     }
+    let mut about = serde_json::to_value(looking).map_err(|_| unread())?;
+    (about["before"], about["most"]) = (before.into(), most.into());
+    if let Some(mut rows) = asked(at, "recordings", &about)? {
+        for r in &mut rows {
+            r["computer_id"] = computer.into();
+        }
+        return Ok(rows);
+    }
     // Without a recorder there is nothing to show. The page says what it needs.
     let Some(files) = files_at(at, all)? else {
         return Ok(vec![]);
@@ -479,6 +489,9 @@ pub fn working() -> Result<Option<Vec<Value>>> {
 }
 
 fn working_at(at: &Path, all: &mut All) -> Result<Option<Vec<Value>>> {
+    if let Some(rows) = asked(at, "working", &Value::Null)? {
+        return Ok(Some(rows));
+    }
     let Some(files) = files_at(at, all)? else {
         return Ok(None);
     };
@@ -506,6 +519,9 @@ pub fn recorded() -> Result<Option<Vec<Value>>> {
 }
 
 fn recorded_at(at: &Path, all: &mut All) -> Result<Option<Vec<Value>>> {
+    if let Some(rows) = asked(at, "secrets", &Value::Null)? {
+        return Ok(Some(rows));
+    }
     let Some(files) = files_at(at, all)? else {
         return Ok(None);
     };
@@ -649,25 +665,23 @@ pub fn page(id: &str, before: Option<u64>) -> Result<Value> {
 }
 
 /// The page of a recording that tells of the last time this happened, so that nobody has to read back to it. None when the
-/// recording is not here or does not tell of it.
+/// recording is not here or does not tell of it, or when the recorder has no index.
 pub fn about(id: &str, conversation: Option<&str>, secret: &Secret) -> Result<Option<Value>> {
-    let place = {
-        let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
-        place_of(all.get_or_insert_default(), id, conversation, secret)
-    };
-    place
-        .map(|place| around(Path::new(SOCKET), id, place, PAGE))
-        .transpose()
+    about_at(Path::new(SOCKET), id, conversation, secret, PAGE)
 }
 
-/// The list read all of it before, and remembers the place.
-fn place_of(all: &All, id: &str, conversation: Option<&str>, secret: &Secret) -> Option<u64> {
-    let parts = all.get(id)?.parts.iter();
-    parts
-        .filter(|p| conversation.is_none_or(|c| p.conversation == c))
-        .filter_map(|p| p.places.get(&number(secret)))
-        .max()
-        .copied()
+fn about_at(
+    at: &Path,
+    id: &str,
+    conversation: Option<&str>,
+    secret: &Secret,
+    most: u64,
+) -> Result<Option<Value>> {
+    let mut about = serde_json::to_value(secret).map_err(|_| unread())?;
+    about["id"] = id.into();
+    about["conversation"] = conversation.into();
+    let place = asked(at, "place", &about)?.and_then(|p| p.first()?.as_u64());
+    place.map(|p| around(at, id, p, most)).transpose()
 }
 
 /// The page that ends a little after this place.
@@ -765,6 +779,23 @@ fn page_at(at: &Path, id: &str, before: Option<u64>, most: u64) -> Result<Value>
         }
         return Ok(page);
     }
+}
+
+/// What the recorder's index says, a line for each thing. None when there is no recorder, or one without an index.
+pub fn asked(at: &Path, what: &str, about: &Value) -> Result<Option<Vec<Value>>> {
+    let Some(answer) = ask(at, &format!("{what} {about}"))? else {
+        return Ok(None);
+    };
+    let mut lines = answer.lines();
+    // An old one may hang up in the middle of a question that is longer than any it knows.
+    let head = lines.next().and_then(std::io::Result::ok);
+    if !head.is_some_and(|h| h.starts_with("ok ")) {
+        return Ok(None);
+    }
+    let row = |line: std::io::Result<String>| {
+        serde_json::from_str(&line.map_err(|_| unread())?).map_err(|_| unread())
+    };
+    lines.map(row).collect::<Result<_>>().map(Some)
 }
 
 /// Asks the recorder. None when nobody answers there: it is off, or from before it could.
@@ -907,7 +938,6 @@ impl Known {
         };
         let text = |key: &str| row[key].as_str().unwrap_or_default().to_owned();
         let other = self.other(&row);
-        let place = self.read;
         // What the agent did not start is not of the agent.
         self.temporary.follow(&row, self.now, other.is_none());
         let part = self.part();
@@ -920,12 +950,6 @@ impl Known {
             Some("secret_read") => {
                 let refused = row["refused"].as_bool().unwrap_or(false);
                 let agents = other.is_none();
-                let kind = match (refused, text("by").is_empty()) {
-                    (false, _) => "read",
-                    (true, true) => "denied",
-                    (true, false) => "blocked",
-                };
-                part.place(kind, other.clone(), text("path"), place);
                 let (reads, tries, blocks) = match other {
                     None => (&mut part.reads, &mut part.tries, &mut part.blocks),
                     Some(by) => {
@@ -971,7 +995,6 @@ impl Known {
                         for f in &from {
                             part.sent(f, &site);
                         }
-                        part.place("sent", None, site.clone(), place);
                         part.deed(&row, "sent", site, from.clone());
                     }
                 }
@@ -996,14 +1019,6 @@ impl Known {
 }
 
 impl Part {
-    fn place(&mut self, kind: &str, by: Option<String>, what: String, place: u64) {
-        let kind = kind.to_owned();
-        let secret = number(&Secret { kind, by, what });
-        if self.places.len() < MOST_NAMES || self.places.contains_key(&secret) {
-            self.places.insert(secret, place);
-        }
-    }
-
     fn sent(&mut self, from: &str, site: &str) {
         if let Some(s) = self.sent.iter_mut().find(|s| s.from == from) {
             if s.to.len() < MOST_SENT && !s.to.iter().any(|to| to == site) {
@@ -1523,67 +1538,85 @@ pub mod tests {
         assert_eq!(row["secret_sent_to"], json!(["evil.test", "paste.test"]));
     }
 
+    /// A recorder with an index, which says this to a question that begins so. The rest is as in [`Fake`].
+    fn with_index(f: &Fake, says: &'static [(&str, &str)]) -> PathBuf {
+        let (at, plain) = (f.folder.join("index-sock"), f.at());
+        let listener = UnixListener::bind(&at).unwrap();
+        std::thread::spawn(move || {
+            for c in listener.incoming() {
+                let mut c = c.unwrap();
+                let mut asked = String::new();
+                BufReader::new(c.try_clone().unwrap())
+                    .read_line(&mut asked)
+                    .unwrap();
+                if let Some((_, said)) = says.iter().find(|s| asked.trim() == s.0) {
+                    c.write_all(said.as_bytes()).unwrap();
+                } else {
+                    let mut other = UnixStream::connect(&plain).unwrap();
+                    other.write_all(asked.as_bytes()).unwrap();
+                    std::io::copy(&mut other, &mut c).unwrap();
+                }
+            }
+        });
+        at
+    }
+
     #[test]
-    fn the_last_time_of_a_secret_is_found_without_reading_back_to_it() {
-        let f = Fake::new("about");
-        let session =
-            |id: &str| json!({ "t": T, "do": "session", "agent": "codex", "session": id });
-        let read = |path: &str, n: u64| json!({ "t": T + n, "do": "secret_read", "path": path, "program": "cat" });
-        let noise = json!({ "t": T, "do": "content", "of": "read", "name": "/p/a", "bytes": 3, "text": "x".repeat(400 << 10) });
-        let mut by_an_app = read("/p/.env", 4);
-        by_an_app["linked"] = json!(true);
-        let mut refused = read("/p/key.pem", 5);
-        refused["refused"] = json!(true);
-        f.write(
-            A,
+    fn a_recorder_with_an_index_is_asked_and_no_recording_is_read() {
+        let f = two("index");
+        let at = with_index(
+            &f,
             &[
-                begun("Codex", "/p"),
-                session("one"),
-                read("/p/.env", 1),
-                noise.clone(),
-                read("/p/.env", 2),
-                noise.clone(),
-                session("two"),
-                read("/p/.env", 3),
-                by_an_app,
-                refused,
-                json!({ "t": T, "do": "content", "of": "sent", "name": "evil.test:443", "bytes": 3, "holds": ["/p/.env"] }),
-                noise.clone(),
-                noise,
+                (
+                    r#"recordings {"agent":null,"before":null,"conversation":null,"did":null,"most":9,"project":null,"q":"x\ny","secrets":null,"since":null}"#,
+                    "ok 0\n{\"id\":\"1\"}\n",
+                ),
+                ("working null", "ok 2\n{\"agent\":\"Codex\"}\n"),
+                ("secrets null", "ok 0\n"),
             ],
         );
-        let mut all = All::new();
-        f.list(&mut all, json!({}));
-        let page = |id: &str, talk: Option<&str>, kind: &str, by: Option<&str>, what: &str| {
-            let secret = json!({ "kind": kind, "by": by, "what": what });
+        let all = &mut All::new();
+        let looking = Looking {
+            q: Some("x\ny".into()),
+            ..Looking::default()
+        };
+        let list = list_at(&at, all, "rcc_1", None, 9, &looking).unwrap();
+        assert_eq!(list, [json!({ "id": "1", "computer_id": "rcc_1" })]);
+        let working = working_at(&at, all).unwrap().unwrap();
+        assert_eq!(working, [json!({ "agent": "Codex" })]);
+        assert_eq!(recorded_at(&at, all).unwrap(), Some(vec![]));
+        assert_eq!(f.gave.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn the_last_time_of_a_secret_is_read_from_the_place_that_the_index_knows() {
+        let f = Fake::new("about");
+        let read = |n: u64| json!({ "t": T + n, "do": "secret_read", "path": "/p/.env", "program": "cat" });
+        let noise = json!({ "t": T, "do": "content", "of": "read", "name": "/p/a", "bytes": 3, "text": "x".repeat(400 << 10) });
+        let mut rows = vec![begun("Codex", "/p"), noise.clone(), read(1)];
+        let place: usize = rows.iter().map(|r| line(r).len() + 1).sum();
+        rows.extend([noise.clone(), noise]);
+        f.write(A, &rows);
+        let said = |place: usize| -> &'static str { format!("ok 0\n{place}\n").leak() };
+        let asks = |by: &str| -> &'static str {
+            let asks = json!({ "id": A, "conversation": "one", "kind": "read", "by": by, "what": "/p/.env" });
+            format!("place {asks}").leak()
+        };
+        let says = vec![(asks("cat"), said(place)), (asks("cp"), "ok 0\n")];
+        let at = with_index(&f, says.leak());
+        let about = |at: &Path, by: &str| {
+            let secret = json!({ "kind": "read", "by": by, "what": "/p/.env" });
             let secret = serde_json::from_value(secret).unwrap();
-            place_of(&all, id, talk, &secret).map(|at| around(&f.at(), id, at, 1000).unwrap())
+            about_at(at, A, Some("one"), &secret, 300 << 10).unwrap()
         };
-        let last = |page: Option<Value>| {
-            let page = page.unwrap();
-            // It says how the recording began, and no more than a page is read.
-            let start = page["start"]["body"].as_str().unwrap().to_owned();
-            assert!(start.contains("\"agent\":\"Codex\""));
-            let body = page["body"].as_str().unwrap().to_owned();
-            assert!(body.len() < 1000);
-            serde_json::from_str::<Value>(body.lines().last().unwrap()).unwrap()
-        };
-        assert_eq!(
-            last(page(A, Some("one"), "read", None, "/p/.env"))["t"],
-            T + 2
-        );
-        for (kind, by, what) in [
-            ("read", None, "/p/.env"),
-            ("read", Some("cat"), "/p/.env"),
-            ("denied", None, "/p/key.pem"),
-            ("sent", None, "evil.test"),
-        ] {
-            assert_eq!(last(page(A, Some("two"), kind, by, what))["do"], "content");
-            assert!(page(A, None, kind, by, what).is_some());
-        }
-        assert!(page(A, Some("one"), "sent", None, "evil.test").is_none());
-        assert!(page(A, None, "blocked", None, "/p/.env").is_none());
-        assert!(page("rec_1", None, "read", None, "/p/.env").is_none());
+        let page = about(&at, "cat").unwrap();
+        // It says how the recording began, and no more than a page is read.
+        let of = |v: &Value| v.as_str().unwrap().to_owned();
+        assert!(of(&page["start"]["body"]).contains("\"agent\":\"Codex\""));
+        assert_eq!(of(&page["body"]), format!("{}\n", line(&read(1))));
+        assert_eq!(about(&at, "cp"), None);
+        // One from before the index: the window reads back to it.
+        assert_eq!(about(&f.at(), "cat"), None);
     }
 
     #[test]

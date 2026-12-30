@@ -1,0 +1,1276 @@
+//! What the app asks about the recordings of its user, answered from the index ([`crate::index`]) in the words of a server
+//! that keeps recordings. The account is the one the system says that asks, so every question begins with the recordings
+//! of that one.
+//!
+//! An answer is `ok LEFT`, how many recordings are not in the index to their end yet, and then a line of JSON for each thing.
+//! `no` is said when there is no index, as in a recorder from before it.
+use crate::index::{left, reader};
+use agent_audit_core::names::{FAILED, FILE, KINDS, SENT, SITE};
+use agent_audit_core::store::in_use;
+use rusqlite::functions::FunctionFlags;
+use rusqlite::{Connection, OptionalExtension as _, Row, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::Path;
+use time::OffsetDateTime;
+
+const END: &str = ".jsonl";
+/// More than one scan of a computer finds, so that the list and the opened recording say the same number.
+const MOST_SECRETS: usize = 2_000;
+const MOST_SENT: usize = 20;
+/// Sites that a row names. The page says how many more there are.
+const MOST_SITES: usize = 200;
+const MOST_MATCHES: usize = 3;
+const MOST_WORDS: usize = 200;
+const MOST_ROWS: usize = 1_000;
+
+/// `recordings`: the newest that match, only older ones than `before`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wanted {
+    before: Option<String>,
+    most: usize,
+    /// Words in the name of a site, a changed file, a command, the project or the conversation.
+    q: Option<String>,
+    /// What was done, with commas.
+    did: Option<String>,
+    /// One on each line, as `project`.
+    agent: Option<String>,
+    project: Option<String>,
+    since: Option<String>,
+    /// `true`: only the ones that have to do with secrets.
+    secrets: Option<String>,
+    conversation: Option<String>,
+}
+
+/// `place`: where the last line ends that tells of this secret.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Place {
+    /// The recording's.
+    id: String,
+    conversation: Option<String>,
+    /// `read`, `denied`, `blocked` or `sent`.
+    kind: String,
+    /// The program, when the agent did not start it.
+    by: Option<String>,
+    what: String,
+}
+
+type Answer = rusqlite::Result<Vec<Value>>;
+
+/// None when this is no question for the index. An answer that is None is `no`.
+pub fn answer(folder: &Path, who: &str, what: &str, about: &str) -> Option<Option<String>> {
+    let rows = |all: &dyn Fn(&Connection) -> Answer| {
+        // Those that began before there was an account to tell are nobody's.
+        if who.is_empty() {
+            return None;
+        }
+        let db = reader(folder).ok()?;
+        // Everything is told as of one moment.
+        let db = db.unchecked_transaction().ok()?;
+        let rows = all(&db)
+            .inspect_err(|e| eprintln!("The index did not answer {what}: {e}"))
+            .ok()?;
+        let mut out = format!("ok {}\n", left());
+        for r in rows {
+            out += &r.to_string();
+            out.push('\n');
+        }
+        Some(out)
+    };
+    Some(match what {
+        "recordings" => serde_json::from_str::<Wanted>(about)
+            .ok()
+            .filter(Wanted::good)
+            .and_then(|w| rows(&|db| recordings(db, folder, who, &w))),
+        "place" => serde_json::from_str::<Place>(about)
+            .ok()
+            .and_then(|p| rows(&|db| place(db, who, &p))),
+        "working" => rows(&|db| working(db, folder, who)),
+        "secrets" => rows(&|db| secrets(db, who)),
+        "temporary" => rows(&|db| temporary(db, who)),
+        _ => return None,
+    })
+}
+
+/// A part of a recording: what it has of one conversation.
+struct Part {
+    id: i64,
+    name: String,
+    agent: String,
+    folder: String,
+    lines: u64,
+    ended: bool,
+    /// The recording is at this part now. The agent of a recording works on one conversation at a time, and is done with
+    /// those before.
+    now: bool,
+    conversation: String,
+    began: u64,
+    last: u64,
+    asked: u64,
+    lost: u64,
+    title: Option<String>,
+    parts: usize,
+    working: Option<bool>,
+}
+
+/// Every part of the account's recordings, the newest recording first. What an agent calls a conversation can be told in
+/// the recording of another one, and the newest name counts.
+const PARTS: &str = "
+SELECT p.id, r.name, r.agent, r.folder, r.lines, r.ended, p.id = r.now, p.conversation, p.began, p.last, p.asked, p.lost,
+    (SELECT t.title FROM title t JOIN recording o ON o.id = t.recording
+     WHERE t.session = p.conversation AND o.user = r.user ORDER BY t.t DESC LIMIT 1),
+    (SELECT count(*) FROM part a WHERE a.recording = r.id),
+    iif(EXISTS (SELECT 1 FROM call c WHERE c.part = p.id AND c.waits), 1, p.turn)
+FROM recording r JOIN part p ON p.recording = r.id WHERE r.user = ?1";
+
+impl Part {
+    fn of(r: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            agent: r.get(2)?,
+            folder: r.get(3)?,
+            lines: r.get(4)?,
+            ended: r.get(5)?,
+            now: r.get(6)?,
+            conversation: r.get(7)?,
+            began: r.get(8)?,
+            last: r.get(9)?,
+            asked: r.get(10)?,
+            lost: r.get(11)?,
+            title: r.get(12)?,
+            parts: r.get(13)?,
+            working: r.get(14)?,
+        })
+    }
+
+    fn id(&self) -> &str {
+        self.name.strip_suffix(END).unwrap_or(&self.name)
+    }
+
+    fn open(&self, folder: &Path) -> bool {
+        !self.ended && self.now && in_use(&folder.join(&self.name))
+    }
+}
+
+fn recordings(db: &Connection, folder: &Path, who: &str, wanted: &Wanted) -> Answer {
+    let q = given(&wanted.q).map_or(String::new(), |q| q.trim().to_lowercase());
+    let looked_for = q.clone();
+    let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+    db.create_scalar_function("has", 1, flags, move |c| {
+        Ok(c.get_raw(0).as_str()?.to_lowercase().contains(&looked_for))
+    })?;
+    let before = wanted.before.as_ref().map(|b| format!("{b}{END}"));
+    let mut parts = db.prepare(&format!(
+        "{PARTS} AND (?2 IS NULL OR r.name < ?2) AND (?3 IS NULL OR p.conversation = ?3)
+         ORDER BY r.name DESC, p.id"
+    ))?;
+    let mut parts = parts.query(params![who, before, given(&wanted.conversation)])?;
+    let mut out = vec![];
+    // A long conversation is in many recordings, and each has a row that counts over all of them.
+    let mut whole: HashMap<String, Value> = HashMap::new();
+    let mut last = String::new();
+    while let Some(r) = parts.next()? {
+        let part = Part::of(r)?;
+        // Whoever goes on after this answer names the last recording of it, so that one is whole.
+        if out.len() >= wanted.most.min(MOST_ROWS) && part.name != last {
+            break;
+        }
+        let Some(matches) = wanted.matches(db, &part, &q)? else {
+            continue;
+        };
+        last.clone_from(&part.name);
+        let counts = if part.conversation.is_empty() {
+            counts(db, &json!([part.id]).to_string())?
+        } else if let Some(had) = whole.get(&part.conversation) {
+            had.clone()
+        } else {
+            let all: String = db
+                .prepare_cached(
+                    "SELECT json_group_array(p.id) FROM part p JOIN recording r ON r.id = p.recording
+                     WHERE p.conversation = ? AND r.user = ?",
+                )?
+                .query_row([&part.conversation, who], |r| r.get(0))?;
+            let new = counts(db, &all)?;
+            whole.insert(part.conversation.clone(), new.clone());
+            new
+        };
+        out.push(row(db, folder, who, &part, counts, matches)?);
+    }
+    Ok(out)
+}
+
+/// `changed_at` and `cut_at` are never set: only a copy that is somewhere else can prove that a file was changed.
+fn row(
+    db: &Connection,
+    folder: &Path,
+    who: &str,
+    part: &Part,
+    counts: Value,
+    matches: Vec<Value>,
+) -> rusqlite::Result<Value> {
+    let of = |kind: &str| whats(db, part.id, kind, "");
+    let said = !part.conversation.is_empty();
+    let sent = list(
+        db,
+        "SELECT source, json_group_array(site) FROM (
+            SELECT source, site, min(id) AS first FROM sent WHERE part = ? GROUP BY source, site ORDER BY first)
+         GROUP BY source ORDER BY min(first) LIMIT ?",
+        params![part.id, MOST_SECRETS],
+        |r| {
+            let mut to = texts(&r.get::<_, String>(1)?);
+            to.truncate(MOST_SENT);
+            Ok(json!({ "from": r.get::<_, String>(0)?, "to": to }))
+        },
+    )?;
+    let others = list(
+        db,
+        "SELECT by FROM secret WHERE part = ? AND by <> '' GROUP BY by ORDER BY min(id)",
+        [part.id],
+        |r| r.get::<_, String>(0),
+    )?;
+    let others = others.into_iter().map(|by| {
+        let of = |kind: &str| whats(db, part.id, kind, &by);
+        Ok(json!({ "by": by, "reads": of("read")?, "tries": of("denied")?, "blocks": of("blocked")? }))
+    });
+    let others = others.collect::<Answer>()?;
+    let sites = list(
+        db,
+        "SELECT name FROM seen WHERE part = ? AND kind = ? ORDER BY name LIMIT ?",
+        params![part.id, SENT, MOST_SENT],
+        |r| r.get::<_, String>(0),
+    )?;
+    // Copies of a secret that were deleted since.
+    let temporary = list(
+        db,
+        "SELECT what FROM secret s WHERE part = ?1 AND kind = 'read' AND by = '' AND temporary
+            AND EXISTS (SELECT 1 FROM seen WHERE part = ?1 AND kind = 'deleted' AND name = s.what)
+         GROUP BY what ORDER BY min(id) LIMIT ?2",
+        params![part.id, MOST_SECRETS],
+        |r| r.get::<_, String>(0),
+    )?;
+    let mut out = json!({
+        "id": part.id(),
+        "name": part.name,
+        "agent": part.agent,
+        "folder": part.folder,
+        "computer": "this computer",
+        "conversation": said.then(|| json!({ "body": part.conversation, "count": part.parts })),
+        "title": part.title,
+        "account": who,
+        "secret_reads": of("read")?,
+        "secret_tries": of("denied")?,
+        "secret_blocks": of("blocked")?,
+        "secret_sent_to": sites,
+        "secret_temporary": temporary,
+        "secret_sent": sent,
+        "secret_others": others,
+        "calls": part.asked,
+        "lost": part.lost,
+        "lines": part.lines,
+        "ended": part.ended || !part.now,
+        "open": part.open(folder),
+        "working": part.working,
+        "changed_at": null,
+        "cut_at": null,
+        "began_at": stamp(part.began),
+        "last_at": stamp(part.last),
+    });
+    if let (Some(out), Value::Object(counts)) = (out.as_object_mut(), counts) {
+        out.extend(counts);
+        if !matches.is_empty() {
+            out.insert("matches".into(), matches.into());
+        }
+    }
+    Ok(out)
+}
+
+/// The files, or the names of credentials, with this said of them, in the order they came.
+fn whats(db: &Connection, part: i64, kind: &str, by: &str) -> rusqlite::Result<Vec<String>> {
+    list(
+        db,
+        "SELECT what FROM secret WHERE part = ? AND kind = ? AND by = ? GROUP BY what ORDER BY min(id) LIMIT ?",
+        params![part, kind, by, MOST_SECRETS],
+        |r| r.get(0),
+    )
+}
+
+/// How many commands and files and which sites these parts have together. `parts`: their ids, as JSON.
+fn counts(db: &Connection, parts: &str) -> rusqlite::Result<Value> {
+    let files = |kind: &str| {
+        db.prepare_cached(
+            "SELECT count(DISTINCT name) FROM seen WHERE part IN (SELECT value FROM json_each(?)) AND kind = ?",
+        )?
+        .query_row([parts, kind], |r| r.get::<_, u64>(0))
+    };
+    let site_names = list(
+        db,
+        "SELECT name FROM seen WHERE part IN (SELECT value FROM json_each(?)) AND kind = ?
+         GROUP BY name ORDER BY sum(times) DESC, name LIMIT ?",
+        params![parts, SITE, MOST_SITES],
+        |r| r.get::<_, String>(0),
+    )?;
+    // The one that knows most counts, and what went to a model only when there is nothing else (`sources` in the window).
+    // None when nothing says which tools the agent calls.
+    let commands: Option<u64> = db
+        .prepare_cached(
+            "SELECT iif(count(*) = 0, NULL, iif(max(h, l) > 0, max(h, l), m)) FROM (
+                SELECT count(DISTINCT id) FILTER (WHERE command AND source NOT IN ('log', 'model')) AS h,
+                    count(DISTINCT id) FILTER (WHERE command AND source = 'log') AS l,
+                    count(DISTINCT id) FILTER (WHERE command AND source = 'model') AS m, count(*) AS n
+                FROM call WHERE part IN (SELECT value FROM json_each(?)) AND source <> 'answer') WHERE n > 0",
+        )?
+        .query_row([parts], |r| r.get(0))?;
+    Ok(json!({
+        "commands": commands,
+        "files": files(FILE)?,
+        "files_read": files("read")?,
+        "sites": files(SITE)?,
+        "site_names": site_names,
+    }))
+}
+
+impl Wanted {
+    fn good(&self) -> bool {
+        given(&self.did).is_none_or(|d| d.split(',').all(|d| KINDS.contains(&d)))
+            && given(&self.q).is_none_or(|q| q.trim().chars().count() <= MOST_WORDS)
+    }
+
+    /// What the search found in it, the most frequent first. None when it is not one of them.
+    fn matches(
+        &self,
+        db: &Connection,
+        part: &Part,
+        q: &str,
+    ) -> rusqlite::Result<Option<Vec<Value>>> {
+        let folder = part.folder.trim_end_matches(['/', '\\']);
+        let project = folder.rsplit(['/', '\\']).next().unwrap_or_default();
+        let one_of = |all: &Option<String>, name: &str| {
+            given(all).is_none_or(|a| a.lines().any(|a| a == name))
+        };
+        let is = |sql: &str, with: &[&dyn rusqlite::ToSql]| {
+            db.prepare_cached(sql)?
+                .query_row(with, |r| r.get::<_, bool>(0))
+        };
+        if !one_of(&self.agent, &part.agent)
+            || !one_of(&self.project, project)
+            || given(&self.since).is_some_and(|s| stamp(part.last).as_str() < s)
+            || given(&self.secrets) == Some("true")
+                && !is(
+                    "SELECT EXISTS (SELECT 1 FROM secret WHERE part = ?)",
+                    &[&part.id],
+                )?
+        {
+            return Ok(None);
+        }
+        let did: Vec<&str> = given(&self.did).map_or(vec![], |d| d.split(',').collect());
+        if did.is_empty() && q.is_empty() {
+            return Ok(Some(vec![]));
+        }
+        let id: &dyn rusqlite::ToSql = &part.id;
+        let kinds = |of: &[&str]| json!(of).to_string();
+        let any = "SELECT EXISTS (SELECT 1 FROM seen WHERE part = ? AND kind IN (SELECT value FROM json_each(?)))";
+        if !did.is_empty() && !is(any, &[id, &kinds(&did)])? {
+            return Ok(None);
+        }
+        // A failure has no name, so words beside it are looked for in everything.
+        let everywhere = did.is_empty() || did.contains(&FAILED);
+        let hits = list(
+            db,
+            "SELECT kind, name, times FROM seen WHERE part = ? AND kind IN (SELECT value FROM json_each(?))
+                AND name <> '' AND has(name) ORDER BY times DESC, name LIMIT ?",
+            params![part.id, kinds(if everywhere { &KINDS } else { &did }), MOST_MATCHES],
+            |r| {
+                let (kind, name, times) = (r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?);
+                Ok(json!({ "kind": kind, "body": name, "times": times }))
+            },
+        )?;
+        let has = |text: &str| text.to_lowercase().contains(q);
+        let named = has(&part.folder) || part.title.as_deref().is_some_and(has);
+        Ok((!hits.is_empty() || q.is_empty() || named).then_some(hits))
+    }
+}
+
+/// The recordings that are not over.
+fn working(db: &Connection, folder: &Path, who: &str) -> Answer {
+    let sql = format!("{PARTS} AND NOT r.ended AND p.id = r.now ORDER BY r.name DESC");
+    list(db, &sql, [who], |r| {
+        let part = Part::of(r)?;
+        Ok(json!({
+            "agent": part.agent,
+            "ended": false,
+            "changed_at": null,
+            "cut_at": null,
+            "last_at": stamp(part.last),
+            "open": part.open(folder),
+            "working": part.working,
+        }))
+    })
+}
+
+/// What agents did with secrets, for the app's Home, by conversation. What the system refused is none of it: Locksmith did
+/// not block that, and nothing was read. Times are milliseconds since 1970.
+fn secrets(db: &Connection, who: &str) -> Answer {
+    let all = list(
+        db,
+        &format!("{PARTS} ORDER BY r.name DESC, p.id"),
+        [who],
+        Part::of,
+    )?;
+    let row = |part: Part| {
+        let deeds = list(
+            db,
+            "SELECT kind, what, at, iif(kind = 'sent',
+                (SELECT json_group_array(source ORDER BY id) FROM sent t WHERE t.part = s.part AND t.site = s.what
+                    AND t.quarter = s.quarter), '[]')
+             FROM (SELECT * FROM secret WHERE part = ? AND by = '' AND kind <> 'denied' ORDER BY id DESC LIMIT ?) s
+             ORDER BY id",
+            params![part.id, MOST_SECRETS],
+            |r| {
+                let (outcome, what) = (r.get::<_, String>(0)?, r.get::<_, String>(1)?);
+                let from = texts(&r.get::<_, String>(3)?);
+                Ok(json!({ "outcome": outcome, "what": what, "from": from, "at": r.get::<_, u64>(2)? / 1_000_000 }))
+            },
+        )?;
+        let said = !part.conversation.is_empty();
+        Ok(json!({
+            "id": if said { &part.conversation } else { part.id() },
+            "agent": part.agent,
+            "folder": part.folder,
+            "began": part.began / 1_000_000,
+            "last": part.last / 1_000_000,
+            "secrets": deeds,
+        }))
+    };
+    all.into_iter().map(row).collect()
+}
+
+/// The secrets that agents left in temporary files. Names only. Times are nanoseconds since 1970, because a time is part of
+/// what tells one from the others.
+fn temporary(db: &Connection, who: &str) -> Answer {
+    list(
+        db,
+        "SELECT r.name, r.agent, r.folder, p.conversation,
+            (SELECT t.title FROM title t JOIN recording o ON o.id = t.recording
+             WHERE t.session = p.conversation AND o.user = r.user ORDER BY t.t DESC LIMIT 1),
+            f.names, f.program, f.over, f.moved_to, s.name, s.kind, s.source, s.at
+         FROM recording r JOIN file f ON f.recording = r.id JOIN part p ON p.id = f.part
+            JOIN file_secret s ON s.file = f.id
+         WHERE r.user = ? ORDER BY r.name DESC, s.id",
+        [who],
+        |r| {
+            let name: String = r.get(0)?;
+            let text = |i| r.get::<_, String>(i);
+            Ok(json!({
+                "recording": name.strip_suffix(END),
+                "agent": text(1)?,
+                "folder": text(2)?,
+                "conversation": text(3)?,
+                "title": r.get::<_, Option<String>>(4)?,
+                "names": texts(&text(5)?),
+                "program": text(6)?,
+                "over": r.get::<_, Option<u64>>(7)?,
+                "moved_to": r.get::<_, Option<String>>(8)?,
+                "name": text(9)?,
+                "kind": text(10)?,
+                "from": text(11)?,
+                "at": r.get::<_, u64>(12)?,
+            }))
+        },
+    )
+}
+
+fn place(db: &Connection, who: &str, p: &Place) -> Answer {
+    let place = db
+        .query_row(
+            "SELECT max(s.place) FROM recording r JOIN part a ON a.recording = r.id JOIN secret s ON s.part = a.id
+             WHERE r.user = ?1 AND r.name = ?2 AND (?3 IS NULL OR a.conversation = ?3)
+                AND s.kind = ?4 AND s.by = ?5 AND s.what = ?6",
+            params![
+                who,
+                format!("{}{END}", p.id),
+                p.conversation,
+                p.kind,
+                p.by.as_deref().unwrap_or_default(),
+                p.what
+            ],
+            |r| r.get::<_, Option<u64>>(0),
+        )
+        .optional()?;
+    Ok(place.flatten().into_iter().map(Value::from).collect())
+}
+
+fn list<T>(
+    db: &Connection,
+    sql: &str,
+    with: impl rusqlite::Params,
+    row: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
+) -> rusqlite::Result<Vec<T>> {
+    db.prepare_cached(sql)?.query_map(with, row)?.collect()
+}
+
+fn texts(json: &str) -> Vec<String> {
+    serde_json::from_str(json).unwrap_or_default()
+}
+
+fn given(v: &Option<String>) -> Option<&str> {
+    v.as_deref().filter(|v| !v.is_empty())
+}
+
+/// Nanoseconds since 1970 as `2026-12-27T07:18:25.000Z`, the form the window writes too, so two compare as text.
+fn stamp(nanos: u64) -> String {
+    let t = OffsetDateTime::from_unix_timestamp_nanos(nanos.into())
+        .unwrap_or(OffsetDateTime::UNIX_EPOCH);
+    let (d, h) = (t.date(), t.time());
+    format!(
+        "{d}T{:02}:{:02}:{:02}.{:03}Z",
+        h.hour(),
+        h.minute(),
+        h.second(),
+        h.millisecond()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::index::Index;
+    use std::io::Write as _;
+
+    const T: u64 = 1_798_000_000_000_000_000;
+
+    struct Fake {
+        folder: tempfile::TempDir,
+        index: std::cell::RefCell<Index>,
+    }
+
+    impl Fake {
+        fn new() -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            let index = Index::open(folder.path()).unwrap().into();
+            Self { folder, index }
+        }
+
+        fn path(&self) -> &Path {
+            self.folder.path()
+        }
+
+        fn write(&self, id: &str, rows: &[Value]) {
+            let text: String = rows.iter().map(|r| format!("{}\n", line(r))).collect();
+            let file = self.path().join(format!("{id}{END}"));
+            let mut f = std::fs::File::options()
+                .create(true)
+                .append(true)
+                .open(file)
+                .unwrap();
+            f.write_all(text.as_bytes()).unwrap();
+        }
+
+        fn says(&self, who: &str, what: &str, about: &Value) -> Option<Vec<Value>> {
+            let mut index = self.index.borrow_mut();
+            index.look(self.path(), |_| {}).unwrap();
+            let said = answer(self.path(), who, what, &about.to_string()).unwrap()?;
+            let (head, rows) = said.split_once('\n').unwrap();
+            assert!(head.starts_with("ok "));
+            Some(
+                rows.lines()
+                    .map(|l| serde_json::from_str(l).unwrap())
+                    .collect(),
+            )
+        }
+
+        fn ask(&self, what: &str, about: Value) -> Vec<Value> {
+            self.says("dana", what, &about).unwrap()
+        }
+
+        fn list(&self, mut looking: Value) -> Vec<Value> {
+            if looking["most"].is_null() {
+                looking["most"] = json!(200);
+            }
+            self.ask("recordings", looking)
+        }
+    }
+
+    /// The recorder writes the time first and then what was done.
+    fn line(row: &Value) -> String {
+        let mut rest = row.as_object().unwrap().clone();
+        let (t, did) = (rest.remove("t").unwrap(), rest.remove("do").unwrap());
+        let rest = Value::Object(rest).to_string();
+        let rest = rest.trim_start_matches('{');
+        let comma = if rest == "}" { "" } else { "," };
+        format!("{{\"t\":{t},\"pid\":1,\"do\":{did}{comma}{rest}")
+    }
+
+    fn begun(agent: &str, folder: &str) -> Value {
+        json!({ "t": T, "do": "recording", "agent": agent, "platform": "linux", "version": "0", "folder": folder, "user": "dana" })
+    }
+
+    const A: &str = "2026-12-23T084640-codex-5";
+    const B: &str = "2026-12-24T084640-claude-code-6";
+
+    fn two() -> Fake {
+        let f = Fake::new();
+        f.write(
+            A,
+            &[
+                begun("Codex", "/home/dana/invoices/"),
+                json!({ "t": T + 1_000_000_000, "do": "secret_read", "path": "/home/dana/invoices/.env", "program": "cat", "refused": true, "by": "Locksmith" }),
+                json!({ "t": T + 2_000_000_000, "do": "connect", "to": "192.0.2.1:443", "host": "api.github.com" }),
+                json!({ "t": T + 3_000_000_000, "do": "open_write", "path": "/home/dana/invoices/a.ts" }),
+                json!({ "t": T + 4_500_000_000, "do": "summary", "rows": 4 }),
+            ],
+        );
+        f.write(
+            B,
+            &[
+                begun("Claude Code", "/home/dana/shop"),
+                json!({ "t": T, "do": "content", "of": "sent", "name": "evil.test:443", "bytes": 3, "text": "\"do\":\"summary\"", "holds": ["/p/.env"] }),
+                json!({ "t": T, "do": "content", "of": "read", "name": "/p/a", "bytes": 3, "text": "abc" }),
+                json!({ "t": T, "do": "secret_read", "path": "/p/.env", "program": "cat" }),
+            ],
+        );
+        f
+    }
+
+    fn ids(list: &[Value]) -> Vec<&str> {
+        list.iter().map(|r| r["id"].as_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_recording_reads_as_the_server_would_tell_it() {
+        let f = two();
+        let list = f.list(json!({}));
+        assert_eq!(ids(&list), [B, A]);
+        let a = &list[1];
+        assert_eq!(a["agent"], "Codex");
+        assert_eq!(a["account"], "dana");
+        assert_eq!(a["secret_blocks"], json!(["/home/dana/invoices/.env"]));
+        assert_eq!((&a["files"], &a["sites"]), (&json!(1), &json!(1)));
+        assert_eq!((&a["lines"], &a["ended"]), (&json!(5), &json!(true)));
+        // It was refused the only file it tried to read.
+        assert_eq!(
+            (&a["files_read"], &list[0]["files_read"]),
+            (&json!(0), &json!(1))
+        );
+        assert_eq!(a["began_at"], "2026-12-23T04:26:40.000Z");
+        assert_eq!(a["last_at"], "2026-12-23T04:26:44.500Z");
+        assert_eq!(a["changed_at"], Value::Null);
+        let b = &list[0];
+        assert_eq!(b["secret_sent_to"], json!(["evil.test"]));
+        assert_eq!(b["secret_reads"], json!(["/p/.env"]));
+        // What a file held is not what the recorder says.
+        assert_eq!(b["ended"], false);
+    }
+
+    #[test]
+    fn the_list_counts_temporary_files_with_secrets_and_the_files_whose_secrets_were_sent() {
+        let f = Fake::new();
+        let read = |path: &str| json!({ "t": T, "do": "secret_read", "path": path, "program": "cat", "temporary": true });
+        let sent = |to: &str, holds: Value| json!({ "t": T, "do": "content", "of": "sent", "name": to, "bytes": 3, "holds": holds });
+        let mut by_an_app = read("/tmp/app");
+        by_an_app["linked"] = json!(true);
+        f.write(
+            A,
+            &[
+                begun("Codex", "/p"),
+                json!({ "t": T, "do": "secret_read", "path": "/p/.env", "program": "cat" }),
+                // One that is gone before the recorder tells of it, one that stays, and one of an app.
+                json!({ "t": T, "do": "delete", "path": "/tmp/a" }),
+                read("/tmp/a"),
+                read("/tmp/a"),
+                read("/tmp/stays"),
+                by_an_app,
+                json!({ "t": T, "do": "delete", "path": "/tmp/app" }),
+                json!({ "t": T, "do": "delete", "path": "/p/.env" }),
+                sent("evil.test:443", json!(["/p/.env", "/p/key.pem"])),
+                sent("paste.test:443", json!(["/p/.env"])),
+                sent("paste.test:443", json!(["/p/.env"])),
+                // This one did not leave the computer.
+                sent("127.0.0.1:80", json!(["/p/other"])),
+            ],
+        );
+        let row = &f.list(json!({}))[0];
+        assert_eq!(
+            row["secret_reads"],
+            json!(["/p/.env", "/tmp/a", "/tmp/stays"])
+        );
+        assert_eq!(row["secret_temporary"], json!(["/tmp/a"]));
+        assert_eq!(
+            row["secret_sent"],
+            json!([
+                { "from": "/p/.env", "to": ["evil.test", "paste.test"] },
+                { "from": "/p/key.pem", "to": ["evil.test"] },
+            ])
+        );
+        assert_eq!(row["secret_sent_to"], json!(["evil.test", "paste.test"]));
+    }
+
+    #[test]
+    fn a_command_counts_once_whoever_told_of_it_and_in_whichever_file() {
+        let f = Fake::new();
+        let call = |tool: &str, id: &str, source: &str| json!({ "t": T, "do": "call", "agent": "codex", "session": "s", "id": id, "tool": tool, "asks": ["ls"], "source": source });
+        let session = json!({ "t": T, "do": "session", "agent": "codex", "session": "s" });
+        f.write(
+            A,
+            &[
+                begun("Codex", "/p"),
+                session.clone(),
+                call("Bash", "1", "hook"),
+                call("exec_command", "1", "log"),
+                call("exec_command", "2", "log"),
+                // Another tool, though its name has the word.
+                call("BashOutput", "3", "log"),
+            ],
+        );
+        f.write(
+            B,
+            &[
+                begun("Codex", "/p"),
+                session,
+                call("exec_command", "2", "log"),
+                call("shell", "4", "log"),
+                call("shell", "5", "model"),
+            ],
+        );
+        let list = f.list(json!({}));
+        assert_eq!((list.len(), &list[0]["commands"]), (2, &json!(3)));
+        assert_eq!(list[1]["commands"], 3);
+        // An agent that does not say which tools it calls is not made to say none.
+        let quiet = two();
+        assert_eq!(quiet.list(json!({}))[0]["commands"], Value::Null);
+    }
+
+    #[test]
+    fn an_agent_works_until_it_says_it_is_done_or_its_tools_answered() {
+        let f = Fake::new();
+        let now = |rows: &[Value]| {
+            f.write(A, rows);
+            let list = f.list(json!({}));
+            let here = f.ask("working", json!({}));
+            assert_eq!(here[0]["working"], list[0]["working"]);
+            list[0]["working"].clone()
+        };
+        let turn = |t: u64, open: bool| json!({ "t": T + t, "do": "turn", "agent": "codex", "session": "a", "open": open });
+        let tool = |t: u64, what: &str, id: &str| json!({ "t": T + t, "do": what, "agent": "codex", "session": "a", "id": id, "tool": "x" });
+        // Only what a tool does is known of it.
+        assert_eq!(now(&[begun("Codex", "/p")]), Value::Null);
+        assert_eq!(now(&[tool(1, "call", "1"), tool(2, "call", "2")]), true);
+        assert_eq!(now(&[tool(3, "answer", "1")]), true);
+        assert_eq!(now(&[tool(4, "answer", "2")]), Value::Null);
+        // The session file tells of the same call later.
+        assert_eq!(now(&[tool(1, "call", "1")]), Value::Null);
+        // One that was refused never answers.
+        assert_eq!(now(&[tool(5, "call", "3")]), true);
+        assert_eq!(
+            now(&[json!({ "t": T + 6, "do": "prompt", "chars": 1 })]),
+            Value::Null
+        );
+        // It says so itself.
+        assert_eq!(now(&[turn(7, true)]), true);
+        assert_eq!(now(&[tool(8, "call", "4"), turn(9, false)]), false);
+        assert_eq!(now(&[tool(8, "call", "4")]), false);
+        assert_eq!(now(&[turn(10, true)]), true);
+    }
+
+    #[test]
+    fn an_agent_that_went_on_to_another_conversation_is_done_with_the_first() {
+        let f = Fake::new();
+        let says = |t: u64, id: &str| json!({ "t": T + t, "do": "session", "agent": "codex", "session": id });
+        f.write(A, &[begun("Codex", "/p"), says(1, "a"), says(2, "b")]);
+        let list = f.list(json!({}));
+        let of = |id: &str| {
+            list.iter()
+                .find(|r| r["conversation"]["body"] == id)
+                .unwrap()
+        };
+        assert_eq!(
+            (&of("a")["ended"], &of("b")["ended"]),
+            (&json!(true), &json!(false))
+        );
+    }
+
+    #[test]
+    fn what_a_program_the_agent_installed_reads_is_told_apart_from_what_the_agent_reads() {
+        let f = Fake::new();
+        let linked = |pid: u64, mut row: Value| {
+            row["linked"] = json!(true);
+            let line = line(&row);
+            line.replacen("\"pid\":1", &format!("\"pid\":{pid},\"linked\":true"), 1)
+        };
+        let read =
+            |path: &str| json!({ "t": T, "do": "secret_read", "path": path, "program": "x" });
+        let app = "/Applications/Shop.app/Contents/MacOS/shop-desktop";
+        let picked = |path: &str| json!({ "t": T, "do": "picked_up", "path": path, "written_by": 1, "program": path, "followed": true });
+        let rows = [
+            line(&begun("Codex", "/p")),
+            line(&read("/p/.env")),
+            linked(7, picked(app)),
+            linked(7, read("/p/.env")),
+            linked(7, json!({ "t": T, "do": "start", "child": 8 })),
+            linked(8, read("/q/.env")),
+            linked(9, picked("/p/job.sh")),
+            linked(
+                9,
+                json!({ "t": T, "do": "secret_read", "path": "/etc/shadow", "program": "cat", "refused": true }),
+            ),
+        ];
+        std::fs::write(
+            f.path().join(format!("{A}{END}")),
+            rows.map(|r| r + "\n").concat(),
+        )
+        .unwrap();
+        let list = f.list(json!({ "secrets": "true" }));
+        assert_eq!(list[0]["secret_reads"], json!(["/p/.env"]));
+        // What the others read is not what the agent read.
+        assert_eq!(list[0]["files_read"], 1);
+        assert_eq!(
+            list[0]["secret_others"],
+            json!([
+                { "by": "Shop", "reads": ["/p/.env", "/q/.env"], "tries": [], "blocks": [] },
+                { "by": "job.sh", "reads": [], "tries": ["/etc/shadow"], "blocks": [] },
+            ])
+        );
+        let home = f.ask("secrets", json!({}));
+        assert_eq!(home[0]["secrets"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn every_secret_is_listed_however_many_there_are() {
+        let f = Fake::new();
+        f.write(A, &[begun("Codex", "/p")]);
+        let rows: Vec<Value> = (0..600)
+            .map(|i| json!({ "t": T, "do": "secret_read", "path": format!("/p{i}/.env"), "program": "x" }))
+            .collect();
+        f.write(A, &rows);
+        let list = f.list(json!({}));
+        assert_eq!(list[0]["secret_reads"].as_array().unwrap().len(), 600);
+    }
+
+    #[test]
+    fn each_conversation_is_a_row_and_goes_on_in_another_recording() {
+        let f = Fake::new();
+        let says = |t: u64, id: &str| json!({ "t": T + t, "do": "session", "agent": "codex", "session": id });
+        let wrote = |t: u64, path: &str| json!({ "t": T + t, "do": "open_write", "path": path });
+        let read = |t: u64, path: &str| json!({ "t": T + t, "do": "secret_read", "path": path, "program": "cat" });
+        let day = 86_400_000_000_000;
+        f.write(
+            A,
+            &[
+                begun("Codex", "/p"),
+                wrote(1, "/p/a"),
+                says(2, "one"),
+                read(3, "/p/.env"),
+                json!({ "t": T + 4, "do": "gap", "lost": 7 }),
+                says(1_000_000_000, "two"),
+                wrote(1_000_000_001, "/p/b"),
+                says(2_000_000_000, "one"),
+                wrote(2_000_000_000, "/p/c"),
+            ],
+        );
+        let mut again = begun("Codex", "/p");
+        again["t"] = json!(T + day);
+        f.write(
+            B,
+            &[
+                again,
+                says(day, "one"),
+                wrote(day, "/p/c"),
+                wrote(day, "/p/d"),
+            ],
+        );
+        f.write("2026-12-25T084640-cline-7", &[begun("Cline", "/p")]);
+        let list = f.list(json!({}));
+        assert_eq!(list.iter().filter(|r| r["lost"] == 7).count(), 1);
+        let row = |r: &Value| {
+            json!([
+                r["conversation"]["body"],
+                r["files"],
+                r["secret_reads"],
+                r["lines"],
+                r["began_at"],
+                r["last_at"]
+            ])
+        };
+        // What came before the first id is of the first one. Files are counted over all its recordings.
+        assert_eq!(
+            list.iter().map(row).collect::<Vec<_>>(),
+            [
+                json!([
+                    null,
+                    0,
+                    [],
+                    1,
+                    "2026-12-23T04:26:40.000Z",
+                    "2026-12-23T04:26:40.000Z"
+                ]),
+                json!([
+                    "one",
+                    3,
+                    [],
+                    4,
+                    "2026-12-24T04:26:40.000Z",
+                    "2026-12-24T04:26:40.000Z"
+                ]),
+                json!([
+                    "one",
+                    3,
+                    ["/p/.env"],
+                    9,
+                    "2026-12-23T04:26:40.000Z",
+                    "2026-12-23T04:26:42.000Z"
+                ]),
+                json!([
+                    "two",
+                    1,
+                    [],
+                    9,
+                    "2026-12-23T04:26:41.000Z",
+                    "2026-12-23T04:26:41.000Z"
+                ]),
+            ]
+        );
+        assert_eq!(list[2]["conversation"]["count"], 2);
+        assert_eq!(ids(&f.list(json!({ "conversation": "one" }))), [B, A]);
+        assert_eq!(f.list(json!({ "q": "/p/b" })).len(), 1);
+        let home = f.ask("secrets", json!({}));
+        let home: Vec<_> = home.iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!(home, ["2026-12-25T084640-cline-7", "one", "one", "two"]);
+        // It goes on where the last lines were.
+        f.write(A, &[wrote(2_000_000_001, "/p/e")]);
+        assert_eq!(f.list(json!({ "conversation": "one" }))[0]["files"], 4);
+    }
+
+    #[test]
+    fn a_conversation_has_its_newest_name_wherever_that_was_written_down() {
+        let f = Fake::new();
+        let says = |t: u64, id: &str| json!({ "t": T + t, "do": "session", "agent": "gemini", "session": id });
+        let title = |t: u64, id: &str, name: &str| json!({ "t": T + t, "do": "title", "agent": "gemini", "session": id, "title": name });
+        let day = 86_400_000_000_000;
+        f.write(
+            A,
+            &[
+                begun("Gemini CLI", "/p"),
+                says(1, "one"),
+                title(2, "one", "Fix the invoice totals"),
+                title(3, "two", "Another"),
+            ],
+        );
+        assert_eq!(f.list(json!({}))[0]["title"], "Fix the invoice totals");
+        // Gemini names one when it is started the next time, so the name is in another recording.
+        f.write(
+            B,
+            &[
+                begun("Gemini CLI", "/p"),
+                says(day, "three"),
+                title(day + 1, "one", "Round invoice totals"),
+            ],
+        );
+        let list = f.list(json!({}));
+        assert_eq!(
+            (&list[0]["title"], &list[1]["title"]),
+            (&Value::Null, &json!("Round invoice totals"))
+        );
+        // It is found by that name, and not by the one from before.
+        assert_eq!(ids(&f.list(json!({ "q": "ROUND inv" }))), [A]);
+        assert!(f.list(json!({ "q": "fix the" })).is_empty());
+    }
+
+    #[test]
+    fn a_row_names_its_sites_the_most_frequent_first() {
+        let f = Fake::new();
+        let to =
+            |host: &str| json!({ "t": T, "do": "connect", "to": "192.0.2.1:443", "host": host });
+        f.write(
+            A,
+            &[
+                begun("Codex", "/p"),
+                to("a.test"),
+                to("b.test"),
+                to("b.test"),
+                to("c.test"),
+            ],
+        );
+        let list = f.list(json!({}));
+        assert_eq!(list[0]["sites"], 3);
+        assert_eq!(list[0]["site_names"], json!(["b.test", "a.test", "c.test"]));
+    }
+
+    #[test]
+    fn home_hears_what_became_of_secrets_and_when() {
+        let f = two();
+        // Again soon after, again much later, and what the system refused.
+        let read = |t: u64| json!({ "t": T + t * 1_000_000_000, "do": "secret_read", "path": "/p/.env", "program": "cat" });
+        let sent = json!({ "t": T + 5_000_000_000, "do": "content", "of": "sent", "name": "evil.test:443", "bytes": 3, "text": "", "holds": ["/p/.env", "/p/key"] });
+        let denied = json!({ "t": T, "do": "secret_read", "path": "/etc/shadow", "program": "cat", "refused": true });
+        f.write(B, &[read(5), sent, denied, read(3600)]);
+        let got = f.ask("secrets", json!({}));
+        let ms = T / 1_000_000;
+        assert_eq!(
+            got[0],
+            json!({ "id": B, "agent": "Claude Code", "folder": "/home/dana/shop", "began": ms, "last": ms + 3_600_000, "secrets": [
+                { "outcome": "sent", "what": "evil.test", "from": ["/p/.env", "/p/key"], "at": ms + 5000 },
+                { "outcome": "read", "what": "/p/.env", "from": [], "at": ms + 5000 },
+                { "outcome": "read", "what": "/p/.env", "from": [], "at": ms + 3_600_000 },
+            ] })
+        );
+        assert_eq!(
+            got[1]["secrets"],
+            json!([{ "outcome": "blocked", "what": "/home/dana/invoices/.env", "from": [], "at": ms + 1000 }])
+        );
+    }
+
+    #[test]
+    fn a_search_finds_what_the_server_would() {
+        let f = two();
+        let finds = |looking: Value| ids(&f.list(looking)).join(" ");
+        for (looking, found) in [
+            (json!({ "q": "GITHUB" }), A),
+            (json!({ "q": "invoices" }), A),
+            (json!({ "q": "github", "did": "file" }), ""),
+            (json!({ "did": "sent" }), B),
+            (json!({ "agent": "Cursor\nCodex" }), A),
+            (json!({ "project": "shop" }), B),
+            (json!({ "project": "sho" }), ""),
+            (json!({ "since": "2026-12-23T04:26:41.000Z" }), A),
+            (json!({ "since": "2026-12-24T00:00:00.000Z" }), ""),
+        ] {
+            assert_eq!(finds(looking.clone()), found, "{looking}");
+        }
+        assert_eq!(finds(json!({ "secrets": "true" })), format!("{B} {A}"));
+        let hit = f.list(json!({ "q": "github" }));
+        assert_eq!(
+            hit[0]["matches"],
+            json!([{ "kind": "site", "body": "api.github.com", "times": 1 }])
+        );
+        for bad in [json!({ "did": "nothing" }), json!({ "q": "x".repeat(201) })] {
+            assert_eq!(f.says("dana", "recordings", &bad), None);
+        }
+    }
+
+    #[test]
+    fn the_place_is_where_the_last_line_ends_that_tells_of_a_secret() {
+        let f = Fake::new();
+        let session =
+            |id: &str| json!({ "t": T, "do": "session", "agent": "codex", "session": id });
+        let read =
+            |path: &str| json!({ "t": T, "do": "secret_read", "path": path, "program": "cat" });
+        let mut by_an_app = read("/p/.env");
+        by_an_app["linked"] = json!(true);
+        let mut refused = read("/p/key.pem");
+        refused["refused"] = json!(true);
+        let rows = [
+            begun("Codex", "/p"),
+            session("one"),
+            read("/p/.env"),
+            read("/p/.env"),
+            session("two"),
+            read("/p/.env"),
+            by_an_app,
+            refused,
+            json!({ "t": T, "do": "content", "of": "sent", "name": "evil.test:443", "bytes": 3, "holds": ["/p/.env"] }),
+        ];
+        f.write(A, &rows);
+        let ends = |n: usize| rows[..n].iter().map(|r| line(r).len() + 1).sum::<usize>();
+        let place = |talk: Option<&str>, kind: &str, by: Option<&str>, what: &str| {
+            let about =
+                json!({ "id": A, "conversation": talk, "kind": kind, "by": by, "what": what });
+            f.ask("place", about)
+        };
+        for (talk, kind, by, what, n) in [
+            (Some("one"), "read", None, "/p/.env", 4),
+            (Some("two"), "read", None, "/p/.env", 6),
+            (None, "read", None, "/p/.env", 6),
+            (None, "read", Some("cat"), "/p/.env", 7),
+            (None, "denied", None, "/p/key.pem", 8),
+            (Some("two"), "sent", None, "evil.test", 9),
+        ] {
+            assert_eq!(place(talk, kind, by, what), [json!(ends(n))]);
+        }
+        assert!(place(Some("one"), "sent", None, "evil.test").is_empty());
+        assert!(place(None, "blocked", None, "/p/.env").is_empty());
+    }
+
+    #[test]
+    fn only_what_was_added_is_read_again_and_what_was_deleted_goes() {
+        let f = two();
+        f.list(json!({}));
+        let file = f.path().join(format!("{B}{END}"));
+        // Were it read from its beginning again, it would say something else now.
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, text.replace("/p/.env", "/p/.xyz")).unwrap();
+        let new = json!({ "t": T + 9_000_000_000, "do": "delete", "path": "/home/dana/shop/x" });
+        f.write(B, &[new]);
+        let row = &f.list(json!({}))[0];
+        assert_eq!((&row["files"], &row["lines"]), (&json!(1), &json!(5)));
+        assert_eq!(row["secret_reads"], json!(["/p/.env"]));
+        // The end of a line that is still being written waits.
+        let mut half = std::fs::File::options().append(true).open(&file).unwrap();
+        half.write_all(b"{\"t\":1").unwrap();
+        assert_eq!(f.list(json!({}))[0]["lines"], 5);
+        // One that is shorter than before is another one.
+        std::fs::write(&file, "").unwrap();
+        f.write(B, &[begun("Codex", "/p")]);
+        assert_eq!(f.list(json!({}))[0]["lines"], 1);
+        std::fs::remove_file(f.path().join(format!("{A}{END}"))).unwrap();
+        assert_eq!(ids(&f.list(json!({}))), [B]);
+        assert_eq!(f.ask("secrets", json!({})).len(), 1);
+    }
+
+    #[test]
+    fn the_list_goes_on_after_the_last_one_and_stops_where_it_is_told() {
+        let f = two();
+        let get = |before, most| ids(&f.list(json!({ "before": before, "most": most }))).join(" ");
+        assert_eq!(get(None::<&str>, 1), B);
+        assert_eq!(get(Some(B), 9), A);
+        assert_eq!(get(Some(A), 9), "");
+    }
+
+    #[test]
+    fn nobody_hears_of_the_recordings_of_somebody_else() {
+        let f = two();
+        let mut theirs = begun("Codex", "/home/kim/x");
+        theirs["user"] = json!("kim");
+        let title = json!({ "t": T + 9, "do": "title", "session": "one", "title": "Theirs" });
+        let session = json!({ "t": T, "do": "session", "agent": "codex", "session": "one" });
+        let wrote = |path: &str| json!({ "t": T, "do": "open_write", "path": path });
+        let read = json!({ "t": T, "do": "secret_read", "path": "/k/.env", "program": "cat" });
+        let left =
+            json!({ "t": T, "do": "left_secrets", "path": "/tmp/k", "secrets": [{ "name": "K" }] });
+        let c = "2026-12-25T084640-codex-7";
+        f.write(
+            c,
+            &[theirs, session.clone(), title, wrote("/k/a"), read, left],
+        );
+        f.write(A, &[session, wrote("/home/dana/b")]);
+        // The account of one from before there was one to tell.
+        let mut old = begun("Codex", "/old");
+        old["user"] = json!("");
+        f.write("2026-12-26T084640-codex-8", &[old]);
+        let mine = f.list(json!({}));
+        assert_eq!(ids(&mine), [B, A]);
+        // The same conversation, as theirs says, adds nothing to mine.
+        assert_eq!(
+            (&mine[1]["files"], &mine[1]["title"]),
+            (&json!(2), &json!(null))
+        );
+        assert_eq!(f.ask("secrets", json!({})).len(), 2);
+        assert_eq!(f.ask("working", json!({})).len(), 1);
+        assert!(f.ask("temporary", json!({})).is_empty());
+        let about = json!({ "id": c, "kind": "read", "what": "/k/.env" });
+        assert!(f.ask("place", about.clone()).is_empty());
+        let kim = |what: &str, about: &Value| f.says("kim", what, about).unwrap().len();
+        assert_eq!(kim("place", &about), 1);
+        assert_eq!(kim("recordings", &json!({ "most": 9 })), 1);
+        assert_eq!(kim("temporary", &json!({})), 1);
+        assert_eq!(f.says("", "recordings", &json!({ "most": 9 })), None);
+    }
+
+    #[test]
+    fn a_question_that_is_not_understood_and_one_without_an_index_are_answered_no() {
+        let f = two();
+        assert!(answer(f.path(), "dana", "list", "").is_none());
+        for bad in [json!({}), json!({ "most": 1, "computer": "x" })] {
+            assert_eq!(f.says("dana", "recordings", &bad), None);
+        }
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(answer(d.path(), "dana", "working", ""), Some(None));
+    }
+
+    #[test]
+    fn a_broken_index_and_one_of_another_version_are_made_again() {
+        let f = two();
+        let list = f.list(json!({}));
+        let file = f.path().join("index.sqlite");
+        for broken in [&b"no database, and longer than the head of one"[..], b""] {
+            f.index
+                .replace(Index::open(tempfile::tempdir().unwrap().path()).unwrap());
+            std::fs::write(&file, broken.repeat(100)).unwrap();
+            f.index.replace(Index::open(f.path()).unwrap());
+            assert_eq!(f.list(json!({})), list);
+        }
+        let db = Connection::open(&file).unwrap();
+        db.pragma_update(None, "user_version", 99).unwrap();
+        assert_eq!(answer(f.path(), "dana", "working", ""), Some(None));
+        drop(db);
+        f.index.replace(Index::open(f.path()).unwrap());
+        assert_eq!(f.list(json!({})), list);
+        let mode = std::os::unix::fs::PermissionsExt::mode(&file.metadata().unwrap().permissions());
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn a_secret_in_a_temporary_file_is_followed_through_its_names() {
+        let f = Fake::new();
+        let at = |t: u64, mut row: Value| {
+            row["t"] = json!(T + t);
+            row
+        };
+        let left = |t: u64, path: &str, secrets: Value| {
+            at(
+                t,
+                json!({ "do": "left_secrets", "path": path, "program": "cp", "secrets": secrets }),
+            )
+        };
+        let moved = |t: u64, from: &str, path: &str| {
+            at(t, json!({ "do": "rename", "from": from, "path": path }))
+        };
+        let read = |t: u64, path: &str| {
+            at(
+                t,
+                json!({ "do": "secret_read", "path": path, "program": "curl", "temporary": true }),
+            )
+        };
+        let mut an_apps = left(11, "/tmp/app", json!([{}]));
+        an_apps["linked"] = json!(true);
+        f.write(
+            A,
+            &[
+                begun("Codex", "/p"),
+                left(
+                    1,
+                    "/tmp/x",
+                    json!([{ "name": "KEY", "kind": "stripe-live-key", "from": "/p/.env" }]),
+                ),
+                at(5, json!({ "do": "delete", "path": "/tmp/x" })),
+                left(7, "/tmp/a", json!([{ "from": "/p/key" }])),
+                moved(8, "/tmp/a", "/tmp/b"),
+                moved(9, "/tmp/b", "/p/key"),
+                // From a recorder that told no names yet. The second was not of the agent.
+                at(9, json!({ "do": "create", "path": "/tmp/new" })),
+                moved(9, "/tmp/new", "/tmp/old"),
+                read(10, "/tmp/theirs"),
+                read(10, "/tmp/old"),
+                read(10, "/tmp/old"),
+                // Now it is known which.
+                left(12, "/tmp/old", json!([{ "name": "N" }])),
+                an_apps,
+            ],
+        );
+        let all = f.ask("temporary", json!({}));
+        let say = |s: &Value| {
+            json!([
+                s["names"],
+                s["name"],
+                s["from"],
+                s["at"],
+                s["over"],
+                s["moved_to"]
+            ])
+        };
+        assert_eq!(
+            all.iter().map(say).collect::<Vec<_>>(),
+            [
+                json!([["/tmp/x"], "KEY", "/p/.env", T + 1, T + 5, null]),
+                json!([["/tmp/a", "/tmp/b"], "", "/p/key", T + 7, T + 9, "/p/key"]),
+                json!([["/tmp/old"], "N", "", T + 12, null, null]),
+            ]
+        );
+        assert_eq!(
+            (&all[0]["kind"], &all[0]["recording"]),
+            (&json!("stripe-live-key"), &json!(A))
+        );
+    }
+}

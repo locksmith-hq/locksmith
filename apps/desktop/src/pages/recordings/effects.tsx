@@ -52,16 +52,29 @@ function middle(folder: string): string {
   return folder.length > 40 && parts.length > 5 ? [...parts.slice(0, 3), "…", parts.at(-1)].join("/") : folder;
 }
 
-/** A path by its name, and the folder it is in. A new name keeps the old one beside it. */
-function placeOf(path: string): { name: string; at?: string } {
-  const [from, to] = path.split(" to ");
-  if (from && to && /[\\/]/.test(from)) {
-    const now = placeOf(to);
-    return { ...now, name: `${nameOf(from)} to ${now.name}` };
-  }
+interface Place {
+  name: string;
+  at?: string;
+  /** The same with nothing left out, for the tooltip. */
+  whole?: string;
+}
+/** A path by its name, and the folder it is in. */
+function placeOf(path: string): Place {
   const name = nameOf(path);
   const folder = path.replace(/[\\/]+$/, "").slice(0, -name.length - 1);
-  return { name, ...(folder && { at: folder }) };
+  return { name, ...(folder && { at: middle(folder), whole: folder }) };
+}
+
+/** "a to b": the name it had beside the new one, and both folders when it moved. */
+function renamed(paths: string, short: (path: string) => string): Place {
+  // The second path is a whole one too, so a folder called "how to" is not where it starts.
+  const [from = "", to = ""] = paths.split(/ to (?=[\\/]|[a-z]:[\\/])/i);
+  if (!to) return { name: short(paths) };
+  const [was, is] = [placeOf(short(from)), placeOf(short(to))];
+  const name = was.name === is.name ? is.name : `${was.name} to ${is.name}`;
+  if (was.whole === is.whole) return { ...is, name };
+  const both = (a = "the project", b = "the project") => `${a} to ${b}`;
+  return { name, at: both(was.at, is.at), whole: both(was.whole, is.whole) };
 }
 
 /** Rows before a button. */
@@ -87,15 +100,16 @@ export function Effects({ effects, short }: { effects: Effect[]; short: (path: s
     .filter((e) => e.verb !== STARTUP && !counted(e))
     .flatMap((e) => {
       const from = /^Sent a secret from (.*) to$/.exec(e.verb)?.[1];
-      return e.names.map((name) => ({
+      return e.names.map((name): Place & { key: string; look: Look } => ({
         key: `${e.kind} ${e.verb} ${name}`,
         look: lookOf(e),
-        whole: name,
         ...(e.kind === "network" || e.kind === "process"
           ? { name }
           : from
             ? { name, at: `from ${short(from)}` }
-            : placeOf(short(name))),
+            : e.verb === "Renamed"
+              ? renamed(name, short)
+              : placeOf(short(name))),
       }));
     });
   if (rows.length === 0) return null;
@@ -105,7 +119,7 @@ export function Effects({ effects, short }: { effects: Effect[]; short: (path: s
         className="m-0 grid list-none grid-cols-[max-content_minmax(0,1fr)] gap-x-3 divide-y divide-border border-t border-border p-0"
         aria-label="What it did"
       >
-        {rows.slice(0, most).map(({ key, look: { label, icon: Icon, tone }, name, at }) => (
+        {rows.slice(0, most).map(({ key, look: { label, icon: Icon, tone }, name, at, whole }) => (
           <li key={key} className="col-span-2 grid grid-cols-subgrid items-center px-3 py-2 text-sm">
             <span
               className={`inline-flex w-fit items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-semibold ${tone}`}
@@ -115,7 +129,11 @@ export function Effects({ effects, short }: { effects: Effect[]; short: (path: s
             </span>{" "}
             <span className="flex min-w-0 flex-wrap items-baseline gap-x-2.5">
               <Cut className="max-w-full truncate font-medium text-foreground">{name}</Cut>{" "}
-              {at && <Cut className="max-w-full truncate font-mono text-xs text-muted-foreground">{middle(at)}</Cut>}
+              {at && (
+                <Cut whole={whole} className="max-w-full truncate font-mono text-xs text-muted-foreground">
+                  {at}
+                </Cut>
+              )}
             </span>
           </li>
         ))}

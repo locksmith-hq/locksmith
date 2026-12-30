@@ -1,13 +1,24 @@
 import { useRef, useState } from "react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
 
-/** Up to two lines of a text of any length. What is cut shows in full in a tooltip. */
-export function Cut({ children, className = "line-clamp-2 wrap-anywhere" }: { children: string; className?: string }) {
+/** Up to two lines of a text of any length. What is cut shows in full in a tooltip.
+ * `whole`: the full text, when the one given is shortened already. */
+export function Cut({
+  children,
+  whole = children,
+  className = "line-clamp-2 wrap-anywhere",
+}: {
+  children: string;
+  whole?: string;
+  className?: string;
+}) {
   const text = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
   const isCut = () => {
     const el = text.current;
-    return !!el && (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
+    return (
+      whole !== children || (!!el && (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1))
+    );
   };
   return (
     <TooltipProvider delayDuration={300}>
@@ -18,7 +29,7 @@ export function Cut({ children, className = "line-clamp-2 wrap-anywhere" }: { ch
           </span>
         </TooltipTrigger>
         <TooltipContent className="max-w-lg" side="bottom" align="start" collisionPadding={12}>
-          <span className="block max-h-80 overflow-y-auto text-left whitespace-pre-wrap wrap-anywhere">{children}</span>
+          <span className="block max-h-80 overflow-y-auto text-left whitespace-pre-wrap wrap-anywhere">{whole}</span>
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>

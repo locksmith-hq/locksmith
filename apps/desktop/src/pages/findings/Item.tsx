@@ -1,7 +1,7 @@
 // The page of one finding, open or resolved: what is known about it, what to do, and what agents did with its file. Other
 // pages link to it as `findings/<page>`.
 import { useMemo } from "react";
-import { Bot, ChevronRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import {
   Breadcrumb,
@@ -104,10 +104,7 @@ function Agents({ file, go }: { file: string; go: Go }) {
   const tries = useMemo(() => data && triesOf(data).filter((t) => t.files.includes(file)), [data, file]);
   return (
     <section className="mt-8" aria-label="Agent activity">
-      <h2 className="mb-2 flex items-center gap-3 text-base font-semibold">
-        <Bot className="size-4 flex-none text-muted-foreground" aria-hidden="true" />
-        Agent activity
-      </h2>
+      <h2 className="mb-2 text-base font-semibold">Agent activity</h2>
       {error && (
         <Alert variant="destructive" className="mb-3">
           <AlertDescription>{error}</AlertDescription>

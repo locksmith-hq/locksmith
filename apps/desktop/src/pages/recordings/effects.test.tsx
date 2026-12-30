@@ -1,4 +1,5 @@
 import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test } from "vitest";
 import { Effects, quietOf } from "./effects";
 import { home } from "./recordings-moments";
@@ -6,12 +7,13 @@ import { BRIEF, STARTUP, type Effect } from "./recordings-steps";
 
 afterEach(cleanup);
 
-const rows = (...effects: Effect[]) => {
-  render(<Effects effects={effects} short={home} />);
+const rows = (...effects: Effect[]) => rowsIn(home, ...effects);
+const rowsIn = (short: (path: string) => string, ...effects: Effect[]) => {
+  render(<Effects effects={effects} short={short} />);
   return screen.queryAllByRole("listitem").map((r) => r.textContent);
 };
 
-test("each thing a step did has a row: what happened, its name and where it is", () => {
+test("each thing a step did has a row: what happened, its name and where it is", async () => {
   expect(
     rows(
       { kind: "secret", verb: "Sent a secret from /home/dana/shop/.env to", names: ["paste.test"] },
@@ -36,6 +38,29 @@ test("each thing a step did has a row: what happened, its name and where it is",
     "Reached a.test/x ",
   ]);
   expect(screen.getByRole("button", { name: "Show 2 more" })).toBeVisible();
+  // A folder that is shortened is whole in its tooltip.
+  await userEvent.hover(screen.getByText("/private/tmp/…/tasks"));
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("/private/tmp/agent-501/work/run/session-2/tasks");
+});
+
+test('a file that got another name or folder says both, and a folder called "how to" is no rename', () => {
+  const inProject = (path: string) => path.replaceAll("/p/", "");
+  expect(
+    rowsIn(
+      inProject,
+      {
+        kind: "file",
+        verb: "Renamed",
+        names: ["/p/old.ts to /p/src/new.ts", "/p/src/a/x.ts to /p/src/b/x.ts", "/p/a.ts to /p/b.ts"],
+      },
+      { kind: "file", verb: "Changed", names: ["/home/dana/how to/guide/.env"] },
+    ),
+  ).toEqual([
+    "Renamed old.ts to new.ts the project to src",
+    "Renamed x.ts src/a to src/b",
+    "Renamed a.ts to b.ts ",
+    "Changed .env /home/dana/how to/guide",
+  ]);
 });
 
 test("many files that were only read, or gone again at once, are a number in the last line", () => {

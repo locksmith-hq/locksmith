@@ -49,21 +49,45 @@ is not a failure.
 
 ### Alert on a failure
 
-Send logs and metrics to your collector, as above, and make an alert rule in your own monitoring. In Grafana with Loki,
-this query counts the failures of each flow. Alert when it is above 0:
+Send logs and metrics to your collector, as above, and make alert rules in your own monitoring. The queries below are
+for Grafana with Loki and Prometheus. They return nothing while all is well, so in each rule set **Alert state if no
+data or all values are null** to **Normal**, or Grafana alerts on a healthy install.
+
+Some flows should never fail. This query counts their failures. Alert when it is above 0:
 
 ```logql
 sum by (critical_flow) (count_over_time(
-  {service_name=~".+"} | critical_flow!="" | (detected_level=~"critical|fatal" or critical="true") [5m]
+  {service_name=~".+"} | critical_flow=~"secret.read|secret.write|audit.append|kms.operation"
+    | (detected_level=~"critical|fatal" or critical="true") [5m]
 ))
 ```
 
-For flows where some failures are normal, such as the gateway relay (`gateway.relay`), alert on the share of failed
-runs instead. This Prometheus query is above 0.05 when more than 5% failed:
+Other flows fail now and then for reasons outside Locksmith, such as a target that is down. Give each of them two rules,
+one on the share of runs that failed and one on the number of failures:
+
+| Flow | Share that failed | Failures in 30 minutes |
+| --- | --- | --- |
+| `gateway.relay` | above 5% in 5 minutes | 5 or more |
+| `mcp.tool_call` | above 10% in 10 minutes | 5 or more |
+| `auth.sign_in` | above 20% in 10 minutes | 5 or more |
+| `audit.checkpoint` | above 50% in 15 minutes | 3 or more |
+
+This Prometheus query is the share for `gateway.relay`. Alert when it is above 0.05:
 
 ```promql
-sum(increase(locksmith_critical_flow_total{flow="gateway.relay",outcome=~"failure|abandoned"}[5m]))
+(sum(increase(locksmith_critical_flow_total{flow="gateway.relay",outcome=~"failure|abandoned"}[5m]))
+  or sum(increase(locksmith_critical_flow_total{flow="gateway.relay"}[5m])) * 0)
   / sum(increase(locksmith_critical_flow_total{flow="gateway.relay"}[5m]))
+```
+
+On an install with little traffic the share can miss failures. This Loki query counts them, without the targets that were
+down. Alert when it is above 4:
+
+```logql
+sum(count_over_time(
+  {service_name=~".+"} | critical_flow="gateway.relay"
+    | (detected_level=~"critical|fatal" or critical="true") | error_type!~"upstream_.*" [30m]
+))
 ```
 
 ### The Critical flows dashboard

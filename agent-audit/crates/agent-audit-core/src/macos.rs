@@ -81,7 +81,7 @@ fn as_app(exec: &Value) -> Option<String> {
     let flags = target["codesigning_flags"].as_u64()?;
     let whole =
         flags & (VALID | RUNTIME) == VALID | RUNTIME && flags & (DEBUGGABLE | DEBUGGED) == 0;
-    let mut env = exec["env"].as_array().into_iter().flatten();
+    let mut env = exec["env"].as_array()?.iter();
     if env.any(|v| v.as_str().is_none_or(|v| v.starts_with("DYLD_"))) {
         return None;
     }
@@ -602,7 +602,11 @@ mod tests {
         let usual = || json!(["HOME=/Users/dana", "NOT_DYLD_=1"]);
         assert_eq!(app(APP, 0x1_0001, hash, usual()).as_deref(), Some(hash));
         // A library of the agent's comes with it, or it cannot be told.
-        for env in [json!(["A=1", "DYLD_INSERT_LIBRARIES=/x.dylib"]), json!([7])] {
+        for env in [
+            json!(["A=1", "DYLD_INSERT_LIBRARIES=/x.dylib"]),
+            json!([7]),
+            Value::Null,
+        ] {
             assert_eq!(app(APP, 0x1_0001, hash, env), None);
         }
         for (id, flags, hash) in [

@@ -24,7 +24,6 @@ const agent = (name: string, rest: Partial<Agent> = {}): Agent => ({
   open: 1,
   since: null,
   seen: null,
-  put_back: null,
   problem: null,
   ...rest,
 });
@@ -278,14 +277,8 @@ test("only agents that cannot read secret files are called protected", async () 
 
 test("it starts with what waits for the user", async () => {
   approvals.body = { items: [{ id: "apv_1", agent_name: "Codex" }] };
-  agents = [
-    agent("Cursor", { put_back: Date.now() / 1000 - 120 }),
-    agent("Kiro", { put_back: Date.now() / 1000 - 3 * 86_400 }),
-  ];
   render(<home.Page go={go} />);
   expect(await screen.findByText("Codex waits for your answer")).toBeVisible();
-  expect(await screen.findByText(/The hook of Cursor was removed/)).toBeVisible();
-  expect(screen.queryByText(/The hook of Kiro/)).toBeNull(); // old news
   await userEvent.click(screen.getByRole("button", { name: "Review" }));
   expect(go).toHaveBeenCalledWith("approvals");
   approvals.body = { items: [1, 2].map((n) => ({ id: `apv_${n}`, agent_name: `Agent ${n}` })) };

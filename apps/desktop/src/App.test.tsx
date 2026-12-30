@@ -366,7 +366,7 @@ test("a first workspace that could not be saved is tried again", async () => {
 });
 
 test("the top bar names this computer and the agents working on it, and opens Agents", async () => {
-  const agent = { protected: "yes", folders: [], seen: null, put_back: null, problem: null };
+  const agent = { protected: "yes", folders: [], seen: null, problem: null };
   agents = [
     { ...agent, id: "codex", name: "Codex", open: 1, since: 1 },
     { ...agent, id: "kiro", name: "Kiro", since: null },

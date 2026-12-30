@@ -15,7 +15,6 @@ const agent = (id: string, name: string, rest: Partial<Agent> = {}): Agent => ({
   open: 1,
   since: null,
   seen: null,
-  put_back: null,
   problem: null,
   ...rest,
 });

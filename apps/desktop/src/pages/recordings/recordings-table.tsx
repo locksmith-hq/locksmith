@@ -6,26 +6,13 @@ import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { PagerBar } from "@locksmith-hq/ui/pager-bar";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import {
-  AppWindow,
-  Ban,
-  CircleAlert,
-  CircleQuestionMark,
-  FileClock,
-  FilePen,
-  Globe,
-  KeyRound,
-  Send,
-  ShieldCheck,
-  Terminal,
-  type LucideIcon,
-} from "lucide-react";
+import { CircleAlert, FilePen, Globe, KeyRound, Send, Terminal, type LucideIcon } from "lucide-react";
 import type { Conversation, Part } from "./recordings-conversations";
 import { plain } from "./recordings-model";
 import { home, nameOf } from "./recordings-moments";
 import { projectOf, timesOf, titleOf, type Did, type Match } from "./recordings-search";
-import { STATUS, activityOf, secretsOf, stateOf, type SecretAmount, type SecretLine } from "./recordings-state";
-import { Tip } from "./recordings-tip";
+import { STATUS, activityOf, secretsOf, stateOf } from "./recordings-state";
+import { Amount, Amounts } from "./secret-amount";
 
 /** What a row is made of. */
 export interface Listed extends Part {
@@ -85,67 +72,20 @@ const SecretAmounts = ({ r }: { r: Listed }) => {
   const all = secretsOf(r);
   if (!all.length) return <span className="text-muted-foreground">None</span>;
   return (
-    <span className="-mx-1.5 flex items-center gap-1 whitespace-nowrap">
-      {ORDER.flatMap((kind) => all.filter((x) => x.kind === kind)).map((x) => {
-        const { icon: Icon, text, weak } = LOOK[x.kind];
-        return (
-          <Tip
-            key={x.kind}
-            label={x.title}
-            header={
-              <span
-                className={`flex items-center gap-2.5 bg-linear-to-r to-transparent px-3 py-2.5 text-[13px] leading-5 font-semibold ${weak} ${x.lines.length ? "border-b" : ""}`}
-              >
-                <Icon className={`size-4.5 flex-none ${text}`} aria-hidden="true" />
-                {x.title}
-              </span>
-            }
-            lines={x.lines.map((line, i) => ({ key: `${i}`, body: <Line line={line} tone={text} /> }))}
-            className={`gap-1.5 font-medium tabular-nums transition-colors hover:bg-muted ${text}`}
-          >
-            <Icon className="size-4 flex-none" aria-hidden="true" />
-            {x.count === null ? "Unknown" : x.count.toLocaleString()}
-          </Tip>
-        );
-      })}
-    </span>
+    <Amounts>
+      {ORDER.flatMap((kind) => all.filter((x) => x.kind === kind)).map(({ kind, count, title, lines }) => (
+        <Amount
+          key={kind}
+          kind={kind}
+          count={count}
+          title={title}
+          lines={lines.map(({ name, folder, to, note }) => ({ name, aside: folder, to, note }))}
+        />
+      ))}
+    </Amounts>
   );
 };
-/** A secret, and below it, on a line that leads there, each site it went to. */
-const Line = ({ line, tone }: { line: SecretLine; tone: string }) => (
-  <span className="block text-[13px] leading-5">
-    <span className="flex items-baseline gap-2.5">
-      <span className={`size-1.5 flex-none -translate-y-0.5 rounded-full bg-current ${tone}`} aria-hidden="true" />
-      <span className="font-medium">{line.name}</span>
-      {line.folder && (
-        <span className="ml-auto pl-4 text-right text-xs leading-5 text-muted-foreground">{line.folder}</span>
-      )}
-    </span>
-    {line.note && <span className="block pl-4 text-xs leading-5 text-muted-foreground">{line.note}</span>}
-    {line.to?.map((site, i) => (
-      <span key={site} className={`relative flex items-center gap-1.5 pt-1 pl-5 ${tone}`}>
-        <span
-          className={`absolute left-[2.5px] w-3 rounded-bl-md border-b border-l border-current opacity-50 ${i ? "-top-3 h-6.5" : "-top-1.5 h-5"}`}
-          aria-hidden="true"
-        />
-        <Globe className="size-3.5 flex-none" aria-hidden="true" />
-        {site}
-      </span>
-    ))}
-  </span>
-);
 const ORDER = ["read", "temporary", "sent", "blocked", "denied", "others", "unknown"] as const;
-const GREY = { text: "text-muted-foreground", weak: "from-muted" };
-/** Only what left the computer is red. What was blocked is good news, in the green of a running recording. */
-const LOOK: Record<SecretAmount["kind"], { icon: LucideIcon; text: string; weak: string }> = {
-  read: { icon: KeyRound, text: "text-(--warning-text)", weak: "from-(--warning-chip)" },
-  temporary: { icon: FileClock, ...GREY },
-  sent: { icon: Send, text: "text-destructive", weak: "from-(--destructive-weak)" },
-  blocked: { icon: ShieldCheck, text: "text-(--brand-text)", weak: "from-(--brand-weak)" },
-  denied: { icon: Ban, ...GREY },
-  others: { icon: AppWindow, ...GREY },
-  unknown: { icon: CircleQuestionMark, ...GREY },
-};
 
 const FOUND: Record<Did, LucideIcon> = {
   site: Globe,

@@ -74,7 +74,8 @@ keeps that), and like its project when there is no name. The agent is told by it
 reader or when it has no icon of its own. "Sites reached" names the sites in a tooltip (`recordings-sites.tsx`).
 
 **Findings count what agents did with each file** (`findings/Counts.tsx`): "Agent reads" and "Sent out", from what the
-recorder here kept in the last 30 days. A count is the
+recorder here kept in the last 30 days. In the table they are one Secrets column, which also has what was blocked and looks
+like that of the recordings (`recordings/secret-amount.tsx`); its cards name the agents, when, and the sites. A count is the
 least it can be: the same read or destination in one recording counts once in 15 minutes, and a read once for each process.
 It is of the file, so two keys in one file have the same. The recorder tells of reads only for files that
 `ls-secret-files` names, so a `.zshrc` that nobody was seen to read has a dash, not a zero. It leaves out a program that

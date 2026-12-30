@@ -155,7 +155,7 @@ test("a first scan that fails says why, and scanning again shows what is there",
   refuse = {};
   await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
   const rows = within(await screen.findByRole("table")).getAllByRole("row");
-  expect(rows[0]).toHaveTextContent("File pathTypeConfidenceSeverityAgent readsSent outActions");
+  expect(rows[0]).toHaveTextContent("File pathTypeConfidenceSeveritySecretsActions");
   expect(rows[1]).toHaveTextContent(
     "~/code/acme-api/.env.stagingLine 4, Stripe live key, high confidenceStripe live keyHighCritical",
   );
@@ -386,7 +386,7 @@ test("a finding says when its secrets were sent out, where to and by whom", asyn
   expect(go).toHaveBeenCalledWith("recordings/c1");
 });
 
-test("the list counts reads and sends of each file, and never says none where nobody knows", async () => {
+test("the list says what agents did with each file, and never says none where nobody knows", async () => {
   const file = (id: number, name: string, watched: Finding["watched"] = "yes"): Finding => ({
     ...KEY,
     id,
@@ -394,53 +394,92 @@ test("the list counts reads and sends of each file, and never says none where no
     file: name,
     watched,
   });
-  found = report(file(1, "~/a/.env"), file(2, "~/b/.env"), file(3, "~/.zshrc", "no"), file(4, "~/c/.env"));
+  found = report(
+    { ...file(1, "~/a/.env"), blocked: { agent: "Claude Code", at: 5000, times: 6 } },
+    file(2, "~/b/.env"),
+    file(3, "~/.zshrc", "no"),
+    file(4, "~/c/.env"),
+    file(6, "~/.npmrc", "no"),
+  );
   activity = {
-    kept: [],
+    kept: [
+      ...[1, 2, 3, 4, 5].map((at) => ({ agent: "Codex", what: "/home/dana/a/.env", at })),
+      { agent: "Claude Code", what: "/home/dana/a/.env", at: 5000 },
+      { agent: "Cursor", what: "/home/dana/b/.env", at: 6000 },
+    ],
     recorded: [
       recording("c1", "Codex", [
         did("read", "/home/dana/a/.env", 1000),
         did("read", "/home/dana/b/.env", 1000),
         did("read", "/home/dana/b/.env", 9_000_000),
         did("sent", "x.example", 2000, ["/home/dana/.zshrc"]),
+        did("sent", "a.example", 3000, ["/home/dana/a/.env"]),
+        did("sent", "c.example", 4000, ["/home/dana/a/.env"]),
       ]),
+      recording("c2", "Cursor", [did("sent", "b.example", 5000, ["/home/dana/a/.env"])]),
     ],
   };
   act(() => show(found));
   const { unmount } = render(<Page go={go} />);
-  const count = (name: string) => screen.findByRole("img", { name });
-  expect(await count("Agent reads of ~/b/.env: 2")).toHaveTextContent("2");
-  expect(await count("Agent reads of ~/c/.env: 0")).toHaveTextContent("0");
-  expect(await count("Agent reads of ~/.zshrc: not known")).toHaveTextContent("–");
-  expect(await count("Sent out of ~/.zshrc: 1")).toHaveTextContent("1");
-  const order = () => screen.getAllByRole("img", { name: /^Agent reads of/ }).map((e) => e.textContent);
-  const head = screen.getByRole("button", { name: "Agent reads" });
+  const secrets = async (name: string) => {
+    const row = (await screen.findByRole("button", { name: `Open ${name}` })).closest("tr")!;
+    return row.querySelectorAll("td")[5]!;
+  };
+  const press = async (name: RegExp, at: string) =>
+    userEvent.click(within(await secrets(at)).getByRole("button", { name }));
+  const tip = (text: string | RegExp) => waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent(text));
+  await waitFor(async () => expect(await secrets("~/b/.env")).toHaveTextContent(/^2$/));
+  expect(await secrets("~/a/.env")).toHaveTextContent(/^136$/);
+  expect(await secrets("~/c/.env")).toHaveTextContent(/^None$/);
+  // It is known that one was sent, and not whether one was read.
+  expect(await secrets("~/.zshrc")).toHaveTextContent(/^1Unknown$/);
+  expect(await secrets("~/.npmrc")).toHaveTextContent(/^Unknown$/);
+
+  // Each agent once, with every site, the one that did it last first.
+  await press(/^Sent out/, "~/a/.env");
+  await tip(
+    /^Sent out at least 3 times in the last 30 days.*Cursor.*agob\.example.*Codex2 times, last .*agoc\.examplea\.example$/,
+  );
+  await press(/^Read by agents at least once/, "~/a/.env");
+  await tip(/^Read by agents at least once in the last 30 days.*Codex/);
+  await press(/^Blocked by Locksmith 6 times/, "~/a/.env");
+  await tip(/Claude Code.* agoCodex5 times, last .* ago$/);
+  expect(go).not.toHaveBeenCalled();
+
+  // Sent is worse than read, and what nobody knows is last both ways.
+  const order = () => [...document.querySelectorAll("tbody tr td:nth-child(6)")].map((e) => e.textContent);
+  const head = screen.getByRole("button", { name: "Secrets" });
   await userEvent.click(head);
-  expect(order()).toEqual(["2", "1", "0", "–"]);
+  expect(order()).toEqual(["136", "1Unknown", "2", "None", "Unknown"]);
   await userEvent.click(head);
-  expect(order()).toEqual(["0", "1", "2", "–"]);
-  await userEvent.hover(await count("Agent reads of ~/.zshrc: not known"));
-  expect(await screen.findByRole("tooltip")).toHaveTextContent("Reads of this file are not recorded");
+  expect(order()).toEqual(["None", "2", "1Unknown", "136", "Unknown"]);
+  await press(/not recorded/, "~/.npmrc");
+  await tip("Reads of this file are not recorded");
   unmount();
 
   // The hooks' log says nothing of what is recorded.
   refuse = { "plugin:findings|refused": "The log cannot be read." };
-  found = report(file(5, "~/.aws/credentials", "not_sign_in"), file(3, "~/.zshrc", "no"));
+  found = report(file(5, "~/.aws/credentials", "not_sign_in"));
   act(() => show(found));
   const failing = render(<Page go={go} />);
-  await userEvent.hover(await count("Agent reads of ~/.aws/credentials: 0"));
-  expect(await screen.findByRole("tooltip")).toHaveTextContent(/other than to sign in with it/);
-  await userEvent.hover(await count("Agent reads of ~/.zshrc: not known"));
-  await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent("Reads of this file are not recorded"));
+  await userEvent.hover(await within(await secrets("~/.aws/credentials")).findByText("None"));
+  await tip(/other than to sign in with it/);
   failing.unmount();
   refuse = {};
-  found = report(file(1, "~/a/.env"));
+  // A block does not hide that nobody knows of reads and sends, and one named in another way has its last agent.
+  found = report(file(1, "~/a/.env"), { ...file(2, "~/b/.env"), blocked: { agent: "Cursor", at: 5000, times: 2 } });
   act(() => show(found));
 
   activity = { kept: [], recorded: null };
   render(<Page go={go} />);
-  await userEvent.hover(await count("Sent out of ~/a/.env: not known"));
-  expect(await screen.findByRole("tooltip")).toHaveTextContent("Known only once this computer is recorded");
+  expect(
+    await within(await secrets("~/a/.env")).findByRole("button", {
+      name: "Known only once this computer is recorded",
+    }),
+  ).toHaveTextContent("Unknown");
+  expect(await secrets("~/b/.env")).toHaveTextContent(/^2Unknown$/);
+  await press(/^Blocked by Locksmith 2 times/, "~/b/.env");
+  await tip(/Cursorthe last, .* ago$/);
 });
 
 test("a finding's file opens, and one that cannot says why beside it", async () => {

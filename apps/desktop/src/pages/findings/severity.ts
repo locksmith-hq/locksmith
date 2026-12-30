@@ -60,8 +60,7 @@ export const SORTS = {
   type: { label: "Type", first: "ascending", by: byType },
   confidence: { label: "Confidence", first: "descending", by: surest },
   severity: { label: "Severity", first: "descending", by: worst },
-  read: { label: "Agent reads", first: "descending", by: undefined },
-  sent: { label: "Sent out", first: "descending", by: undefined },
+  secrets: { label: "Secrets", first: "descending", by: undefined },
 } as const;
 
 export interface Sort {
@@ -71,12 +70,19 @@ export interface Sort {
 }
 
 export const sorted = (findings: Finding[], { key, turned }: Sort, timesOf: (f: Finding) => Times) => {
+  // What left the computer is the worst, then what was read, then what was blocked.
+  const amounts = (f: Finding) => {
+    const { read, sent } = timesOf(f);
+    const blocked = f.blocked?.times ?? 0;
+    return read === null && !sent && !blocked ? undefined : [sent ?? 0, read ?? 0, blocked];
+  };
   const order = (a: Finding, b: Finding) => {
-    if (key !== "read" && key !== "sent") return turned ? SORTS[key].by(b, a) : SORTS[key].by(a, b);
-    const [x, y] = [timesOf(a)[key], timesOf(b)[key]];
+    if (key !== "secrets") return turned ? SORTS[key].by(b, a) : SORTS[key].by(a, b);
+    const [x, y] = [amounts(a), amounts(b)];
     // What nobody knows is last, whichever way it is sorted.
-    if (x === null || y === null) return Number(x === null) - Number(y === null);
-    return turned ? x - y : y - x;
+    if (!x || !y) return Number(!x) - Number(!y);
+    const by = x.map((n, i) => y[i]! - n).find(Boolean) ?? 0;
+    return turned ? -by : by;
   };
   return [...findings].sort((a, b) => order(a, b) || worst(a, b) || surest(a, b));
 };

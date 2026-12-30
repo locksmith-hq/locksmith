@@ -3,6 +3,7 @@ found
 move_key
 remove_keys
 open_file
+lines_around
 add_folder
 states
 refused

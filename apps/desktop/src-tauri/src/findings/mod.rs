@@ -1,11 +1,12 @@
 //! Part of the app: keys left in files on this computer, and moving them to the workspace. A Tauri plugin; its commands
 //! are named in `commands.txt`. The window hears `findings` when the list changed.
 //!
-//! A key is read here, sealed and sent, and its memory is wiped. The window learns the file, the line and the kind of
-//! key, never the key, and names a finding by its number: it cannot name a file, except to ask how one that was read here
+//! A key is read here, sealed and sent, and its memory is wiped. The window learns the file, the line, the kind of key and
+//! the lines around it with every secret masked (`around.rs`), never the key, and names a finding by its number: it cannot name a file, except to ask how one that was read here
 //! already is now (`states`). A file is changed only after the
 //! workspace has the key, or when the user says to remove it.
 
+mod around;
 mod blocks;
 mod history;
 mod kept;
@@ -51,6 +52,7 @@ pub fn init() -> TauriPlugin<Wry> {
             move_key,
             remove_keys,
             open_file,
+            lines_around,
             add_folder,
             states,
             refused
@@ -511,6 +513,12 @@ impl Scan {
         Err(changed())
     }
 
+    /// The lines around the key of finding `id`, with every secret masked.
+    fn around(&mut self, id: u64) -> Result<Vec<around::Line>> {
+        let (file, data, keys) = self.current(&[id])?;
+        Ok(around::around(&file, &data, &keys[0]))
+    }
+
     /// Takes keys out of their files for good. A file changes once, for all its keys or for none.
     fn remove_keys(&mut self, ids: &[u64], home: &Path) -> Vec<Unchanged> {
         // By file, as they are before any of the numbers change.
@@ -822,6 +830,16 @@ async fn move_key(
         })
     })
     .await
+}
+
+/// The lines around the key of finding `id`, as its file is now.
+#[tauri::command]
+async fn lines_around(
+    app: AppHandle,
+    state: State<'_, Arc<Findings>>,
+    id: u64,
+) -> Result<Vec<around::Line>> {
+    with(&app, &state, move |scan, _| scan.around(id)).await
 }
 
 /// Opens the file of finding `id` in the user's text editor.

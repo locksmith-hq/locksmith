@@ -128,6 +128,15 @@ export async function removeKeys(ids: number[]): Promise<Kept[]> {
 /** Opens the finding's file in the user's text editor. */
 export const openFile = (id: number) => call<void>("plugin:findings|open_file", { id });
 
+/** A line of a finding's file. Rust masks every secret on it: the finding's own is `key`, any other `hidden`. */
+export interface Line {
+  number: number;
+  parts: ({ text: string } | "key" | "hidden")[];
+}
+
+/** The lines around a finding's key, as its file is now. */
+export const linesAround = (id: number) => call<Line[]>("plugin:findings|lines_around", { id });
+
 /** Adds a folder to the scan, or takes it out again. The system may ask the user first. */
 export const addFolder = async (name: string, on: boolean) =>
   show(await call<Report>("plugin:findings|add_folder", { name, on }));

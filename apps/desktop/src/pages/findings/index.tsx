@@ -20,6 +20,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs"
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
 import { messageOf, remembered } from "../../lib/bridge";
+import { useActivity } from "../home/overview";
+import { Count, useMoments } from "./Counts";
 import { intoView, useActions } from "./actions";
 import { kindOf, linesText, list, lookOf } from "./kind";
 import { Resolved } from "./Resolved";
@@ -38,12 +40,12 @@ function KindIcon({ rule }: { rule: string }) {
 }
 
 /** A column's name, which sorts by it, and the other way round when it already does. */
-function SortHead(p: { of: Sort["key"]; sort: Sort; onSort: (s: Sort) => void }) {
+function SortHead(p: { of: Sort["key"]; sort: Sort; onSort: (s: Sort) => void; className?: string }) {
   const { label, first } = SORTS[p.of];
   const on = p.sort.key === p.of;
   const now = p.sort.turned ? (first === "ascending" ? "descending" : "ascending") : first;
   return (
-    <TableHead aria-sort={on ? now : undefined}>
+    <TableHead aria-sort={on ? now : undefined} className={p.className}>
       <button
         type="button"
         className="ls-sort"
@@ -88,6 +90,7 @@ export function Page({ go }: { go: (page: string) => void }) {
 function Open({ go }: { go: (page: string) => void }) {
   const { report, error, scanning } = useFindings();
   const { actionsOf, open, remove, failed, setFailed, dialogs } = useActions();
+  const { timesOf, unknown } = useMoments(useActivity());
   const [picked, setPicked] = useState(new Set<number>());
   const [sort, setSort] = useState<Sort>(left().sort ?? { key: "severity", turned: false });
   const sortBy = (next: Sort) => {
@@ -191,14 +194,16 @@ function Open({ go }: { go: (page: string) => void }) {
                   />
                 </TableHead>
                 <SortHead of="file" sort={sort} onSort={sortBy} />
-                <SortHead of="type" sort={sort} onSort={sortBy} />
-                <SortHead of="confidence" sort={sort} onSort={sortBy} />
+                <SortHead of="type" sort={sort} onSort={sortBy} className="max-lg:hidden" />
+                <SortHead of="confidence" sort={sort} onSort={sortBy} className="max-lg:hidden" />
                 <SortHead of="severity" sort={sort} onSort={sortBy} />
+                <SortHead of="read" sort={sort} onSort={sortBy} />
+                <SortHead of="sent" sort={sort} onSort={sortBy} />
                 <TableHead className="w-px">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {sorted(report.findings, sort).map((f) => {
+              {sorted(report.findings, sort, timesOf).map((f) => {
                 const name = `${f.file}, ${linesText(f.lines)}`;
                 const severity = severityOf(f.rule);
                 const why = failed?.id === f.id ? failed.why : undefined;
@@ -233,16 +238,26 @@ function Open({ go }: { go: (page: string) => void }) {
                             <span className="block font-mono text-xs font-medium wrap-anywhere">{f.file}</span>
                             <span className="block text-xs text-muted-foreground">
                               {linesText(f.lines).replace("l", "L")}
+                              {/* A narrow window has no room for these columns. */}
+                              <span className="lg:hidden">
+                                , {kindOf(f.rule)}, {f.sure ? "high" : "medium"} confidence
+                              </span>
                             </span>
                           </span>
                         </button>
                       </TableCell>
-                      <TableCell className="whitespace-normal lg:min-w-36">{kindOf(f.rule)}</TableCell>
-                      <TableCell>{f.sure ? "High" : "Medium"}</TableCell>
+                      <TableCell className="min-w-36 whitespace-normal max-lg:hidden">{kindOf(f.rule)}</TableCell>
+                      <TableCell className="max-lg:hidden">{f.sure ? "High" : "Medium"}</TableCell>
                       <TableCell>
                         <Pill tone={severity.tone} className={severity.look}>
                           {severity.name}
                         </Pill>
+                      </TableCell>
+                      <TableCell>
+                        <Count of="read" file={f} times={timesOf(f)} unknown={unknown} />
+                      </TableCell>
+                      <TableCell>
+                        <Count of="sent" file={f} times={timesOf(f)} unknown={unknown} />
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-1">
@@ -267,7 +282,7 @@ function Open({ go }: { go: (page: string) => void }) {
                     {why && (
                       <TableRow className="hover:bg-transparent!">
                         <TableCell />
-                        <TableCell colSpan={5} className="pt-0 pb-4 whitespace-normal">
+                        <TableCell colSpan={7} className="pt-0 pb-4 whitespace-normal">
                           <Alert variant="destructive">
                             <AlertDescription>{why}</AlertDescription>
                           </Alert>

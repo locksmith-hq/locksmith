@@ -51,12 +51,17 @@ const byType = (a: Finding, b: Finding) => kindOf(a.rule).localeCompare(kindOf(b
 const surest = (a: Finding, b: Finding) => Number(b.sure) - Number(a.sure);
 const worst = (a: Finding, b: Finding) => rank(a) - rank(b);
 
+/** How often agents read the file or sent a secret of it out; null when nobody knows. */
+export type Times = Record<"read" | "sent", number | null>;
+
 /** The columns the table sorts by, each with the order it starts in. Equal ones stay the worst and surest first. */
 export const SORTS = {
   file: { label: "File path", first: "ascending", by: byFile },
   type: { label: "Type", first: "ascending", by: byType },
   confidence: { label: "Confidence", first: "descending", by: surest },
   severity: { label: "Severity", first: "descending", by: worst },
+  read: { label: "Agent reads", first: "descending", by: undefined },
+  sent: { label: "Sent out", first: "descending", by: undefined },
 } as const;
 
 export interface Sort {
@@ -65,7 +70,13 @@ export interface Sort {
   turned: boolean;
 }
 
-export const sorted = (findings: Finding[], { key, turned }: Sort) => {
-  const by = SORTS[key].by;
-  return [...findings].sort((a, b) => (turned ? by(b, a) : by(a, b)) || worst(a, b) || surest(a, b));
+export const sorted = (findings: Finding[], { key, turned }: Sort, timesOf: (f: Finding) => Times) => {
+  const order = (a: Finding, b: Finding) => {
+    if (key !== "read" && key !== "sent") return turned ? SORTS[key].by(b, a) : SORTS[key].by(a, b);
+    const [x, y] = [timesOf(a)[key], timesOf(b)[key]];
+    // What nobody knows is last, whichever way it is sorted.
+    if (x === null || y === null) return Number(x === null) - Number(y === null);
+    return turned ? x - y : y - x;
+  };
+  return [...findings].sort((a, b) => order(a, b) || worst(a, b) || surest(a, b));
 };

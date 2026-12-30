@@ -13,6 +13,9 @@ export interface Change {
   }[];
 }
 
+/** Which reads of its file by agents are recorded: all, all but those of programs that sign in with it, or none. */
+type Watched = "yes" | "not_sign_in" | "no";
+
 export interface Finding {
   id: number;
   /** Names its page (`findings/<page>`), which stays when it is resolved. */
@@ -36,6 +39,7 @@ export interface Finding {
   removes: number | null;
   /** The last time an agent was refused its file, and how often that happened. */
   blocked: { agent: string; at: number; times: number } | null;
+  watched: Watched;
 }
 
 export interface Report {
@@ -57,6 +61,7 @@ export interface Resolved {
   name: string | null;
   how: "moved" | "removed";
   at: number;
+  watched: Watched;
 }
 
 export type Outcome = "moved" | "waits_for_approval" | "still_in_file";

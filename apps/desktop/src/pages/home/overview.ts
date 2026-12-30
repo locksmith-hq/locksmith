@@ -37,6 +37,9 @@ export interface Try {
   where: string;
   /** The last time that day. */
   at: number;
+  /** How often it was recorded that day, which is the least it can have been: the same thing is told once in 15 minutes, and
+   *  a read once for each process. */
+  times: number;
   /** The files it is about, as the findings name them. */
   files: string[];
   /** The conversation it was recorded in. */
@@ -97,6 +100,8 @@ export function useActivity() {
   return {
     data: read ? { kept: kept.data ?? [], recorded: recorded.data ?? null } : undefined,
     error: kept.error ?? recorded.error,
+    /** Why reads and sends are not known, when that is a failure. */
+    unheard: recorded.error,
   };
 }
 
@@ -113,9 +118,10 @@ const listed = (names: string[]) => (names.length > 2 ? `${names.length} secrets
 /** Every try there is, the newest first. */
 export function triesOf({ kept, recorded }: Activity): Try[] {
   const all = new Map<string, Try>();
-  const add = (key: string, one: Omit<Try, "key">) => {
+  const add = (key: string, one: Omit<Try, "key" | "times">) => {
     const had = all.get(key);
-    if (!had || had.at < one.at) all.set(key, { key, ...one });
+    const times = (had?.times ?? 0) + 1;
+    all.set(key, had && had.at >= one.at ? { ...had, times } : { key, ...one, times });
   };
   // The recorder hears of what the hooks refused too, which must not count twice. It names the agent that was started
   // first, and the hook the one that asked, when one agent runs another.
@@ -148,6 +154,34 @@ export function triesOf({ kept, recorded }: Activity): Try[] {
     });
   }
   return [...all.values()].sort((a, b) => b.at - a.at);
+}
+
+/** One time that an agent read a file, or sent a secret of it out. */
+export interface Moment {
+  outcome: "read" | "sent";
+  agent: string;
+  /** The site it was sent to; empty for a read. */
+  to: string;
+  at: number;
+  recording: string;
+}
+
+/** Each time that a file was read or a secret of it sent out, the newest first, by the file as the findings name it. */
+export function momentsOf(recorded: Recorded[]): Map<string, Moment[]> {
+  const all = new Map<string, Moment[]>();
+  for (const r of recorded)
+    for (const { outcome, what, from, at } of r.secrets) {
+      if (outcome === "blocked") continue;
+      const sent = outcome === "sent";
+      const one = { outcome, agent: r.agent, to: sent ? what : "", at, recording: r.id };
+      for (const file of new Set((sent ? from : [what]).map(short))) {
+        const had = all.get(file);
+        if (had) had.push(one);
+        else all.set(file, [one]);
+      }
+    }
+  for (const moments of all.values()) moments.sort((a, b) => b.at - a.at);
+  return all;
 }
 
 const count = (tries: Try[]): Counts => {

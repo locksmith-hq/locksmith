@@ -142,6 +142,7 @@ struct Gone {
     how: How,
     /// In milliseconds since 1970.
     at: u64,
+    watched: Watched,
 }
 
 #[derive(Serialize, Debug)]
@@ -170,6 +171,7 @@ struct Shown {
     removes: Option<usize>,
     /// The last time an agent was refused its file.
     blocked: Option<LastBlock>,
+    watched: Watched,
 }
 
 /// A line to add to a `.locksmithignore`.
@@ -434,6 +436,7 @@ impl Scan {
                     name: e.is.name.clone(),
                     how: r.how,
                     at: r.at,
+                    watched: Watched::of(&e.path),
                 })
                 .collect(),
         }
@@ -636,6 +639,28 @@ impl Finding {
             }),
             removes: (self.key.cuts()).map(|_| self.key.spots.iter().map(|s| s.lines).sum()),
             blocked,
+            watched: Watched::of(&self.path),
+        }
+    }
+}
+
+/// Which reads of a file by an agent the recorder tells of. It goes by the file's name (`secret.rs` in `agent-audit`): that
+/// nobody read a `.zshrc` is not known.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Watched {
+    Yes,
+    /// Not of the programs that sign in with it, such as `aws` with `~/.aws/credentials`.
+    NotSignIn,
+    No,
+}
+
+impl Watched {
+    fn of(path: &Path) -> Self {
+        match ls_secret_files::find(&path.to_string_lossy()) {
+            Some(f) if f.tools.is_empty() => Self::Yes,
+            Some(_) => Self::NotSignIn,
+            None => Self::No,
         }
     }
 }

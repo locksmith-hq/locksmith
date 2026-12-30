@@ -9,7 +9,7 @@
 mod around;
 mod blocks;
 mod history;
-mod kept;
+pub mod kept;
 mod place;
 mod refusals;
 mod scan;

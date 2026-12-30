@@ -19,7 +19,7 @@ import { Lines } from "./Lines";
 import { Ratings } from "./Ratings";
 import type { Finding, Resolved } from "./store";
 
-const Mono = ({ children }: { children: string }) => <span className="font-mono text-xs">{children}</span>;
+export const Mono = ({ children }: { children: string }) => <span className="font-mono text-xs">{children}</span>;
 
 const Do = ({ label, icon: Icon, run, danger, main }: Action) => (
   <Button type="button" size="sm" variant={danger ? "destructive" : main ? "default" : "outline"} onClick={run}>
@@ -29,7 +29,7 @@ const Do = ({ label, icon: Icon, run, danger, main }: Action) => (
 );
 
 /** The file, what can be done with it, and under it what is or was in it. */
-const File = ({
+export const File = ({
   file,
   lines,
   actions = [],
@@ -59,7 +59,7 @@ const File = ({
   </div>
 );
 
-const Known = ({ icon: Icon, label, children }: { icon: LucideIcon; label: string; children: ReactNode }) => (
+export const Known = ({ icon: Icon, label, children }: { icon: LucideIcon; label: string; children: ReactNode }) => (
   <div className="flex min-w-0 items-start gap-3">
     <Icon className="mt-0.5 size-4 flex-none text-muted-foreground" aria-hidden="true" />
     <div className="min-w-0">
@@ -68,7 +68,7 @@ const Known = ({ icon: Icon, label, children }: { icon: LucideIcon; label: strin
     </div>
   </div>
 );
-const Facts = ({ children }: { children: ReactNode }) => (
+export const Facts = ({ children }: { children: ReactNode }) => (
   <dl className="m-0 mt-6 grid gap-x-8 gap-y-4 text-sm sm:grid-cols-3">{children}</dl>
 );
 

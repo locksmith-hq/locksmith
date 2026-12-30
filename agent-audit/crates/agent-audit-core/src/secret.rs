@@ -4,7 +4,7 @@ use crate::agents::KNOWN;
 use crate::content::{holds_secrets, routine, telling};
 use crate::row::Act;
 use ls_secret_files::{At, Kind, Sure};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Whether this file has secrets in it. `found` is whether some were in the text that was looked at, and `None` when the
 /// text could not be seen: then the name has to do.
@@ -180,11 +180,14 @@ pub fn is_temporary(path: &str) -> bool {
 /// anybody can look into it: then only where it came from tells what an agent read there.
 #[derive(Debug, Default)]
 pub struct Copies {
-    /// The programs that only copy and read such a file last.
-    carries: HashSet<u32>,
+    /// The programs that only copy and read such files last, and which.
+    carries: HashMap<u32, Vec<String>>,
     /// The temporary files that each process opened to write, before it read what goes there: `cat .env > /tmp/x`.
     writes: HashMap<u32, Vec<String>>,
-    holds: HashSet<String>,
+    /// Each with the files that it got.
+    holds: HashMap<String, Vec<String>>,
+    /// Those that a process made, until it ends or somebody asks for them.
+    fresh: Vec<(u32, String)>,
 }
 
 /// So many are remembered.
@@ -195,7 +198,35 @@ const MOST_WRITES: usize = 20;
 impl Copies {
     /// Whether this file has what was in one with secrets.
     pub fn holds(&self, path: &str) -> bool {
-        self.holds.contains(path)
+        self.holds.contains_key(path)
+    }
+
+    /// The files whose secrets it has.
+    pub fn sources(&self, path: &str) -> &[String] {
+        self.holds.get(path).map_or(&[], Vec::as_slice)
+    }
+
+    /// The files with secrets that this process made and that are still there.
+    pub fn made_by(&mut self, pid: u32) -> Vec<String> {
+        let mut all: Vec<_> = self
+            .fresh
+            .extract_if(.., |f| f.0 == pid)
+            .map(|f| f.1)
+            .collect();
+        all.retain(|p| self.holds.contains_key(p));
+        all
+    }
+
+    fn put(&mut self, pid: u32, path: &str, from: Vec<String>) {
+        let had = self.holds.entry(path.to_owned()).or_default();
+        for f in from {
+            if had.len() < MOST_WRITES && !had.contains(&f) {
+                had.push(f);
+            }
+        }
+        if self.fresh.len() < MOST_COPIES && !self.fresh.iter().any(|f| f.1 == path) {
+            self.fresh.push((pid, path.to_owned()));
+        }
     }
 
     /// Follows what a program does. `reads_secrets`: this row reads a file with secrets in it.
@@ -203,28 +234,32 @@ impl Copies {
         match act {
             // `cp -r` goes on to the next file, whatever that one is.
             Act::Read { path } if routine(path) => _ = self.carries.remove(&pid),
-            Act::Read { .. } => {
+            Act::Read { path } => {
                 let name = program.map_or("", Program::name);
                 let joins = matches!(name, "cat" | "gcat" | "base64" | "dd");
                 let copies = joins || matches!(name, "cp" | "gcp" | "ditto" | "install");
                 if !(copies && reads_secrets) {
                     self.carries.remove(&pid);
                 } else if self.holds.len() < MOST_COPIES {
-                    self.carries.insert(pid);
+                    // A copy of a copy has what the first file had.
+                    let mut from = self.holds.get(path).cloned();
+                    let from = from.get_or_insert_with(|| vec![path.clone()]);
                     // One of these writes everything it reads into one file. `cp` begins the next file after each.
                     if joins {
-                        self.holds
-                            .extend(self.writes.remove(&pid).unwrap_or_default());
+                        for to in self.writes.get(&pid).cloned().unwrap_or_default() {
+                            self.put(pid, &to, from.clone());
+                        }
                     }
+                    self.carries.insert(pid, std::mem::take(from));
                 }
             }
             Act::Create { path } | Act::OpenWrite { path } if is_temporary(path) => {
-                if self.carries.contains(&pid) {
-                    self.holds.insert(path.clone());
-                    return;
-                }
                 if matches!(act, Act::Create { .. }) {
                     self.holds.remove(path);
+                }
+                if let Some(from) = self.carries.get(&pid).cloned() {
+                    self.put(pid, path, from);
+                    return;
                 }
                 if self.writes.len() < MOST_COPIES || self.writes.contains_key(&pid) {
                     let of = self.writes.entry(pid).or_default();
@@ -234,11 +269,14 @@ impl Copies {
                 }
             }
             Act::Rename { from, path } => {
-                let held = self.holds.remove(from) || is_secret(from, None);
-                if held && is_temporary(path) && self.holds.len() < MOST_COPIES {
-                    self.holds.insert(path.clone());
-                } else {
-                    self.holds.remove(path);
+                let held = self.holds.remove(from);
+                let held = held.or_else(|| is_secret(from, None).then(|| vec![from.clone()]));
+                self.holds.remove(path);
+                if let Some(of) = held
+                    && is_temporary(path)
+                    && self.holds.len() < MOST_COPIES
+                {
+                    self.put(pid, path, of);
                 }
             }
             Act::Delete { path } => _ = self.holds.remove(path),
@@ -282,6 +320,35 @@ mod tests {
     }
     fn create(path: &str) -> Act {
         Act::Create { path: path.into() }
+    }
+
+    #[test]
+    fn a_copy_knows_the_first_files_it_came_from() {
+        let (a, b) = ("/w/.env", "/h/.aws/credentials");
+        let (x, y) = ("/tmp/x", "/tmp/y");
+        // `cat a b > x` has both, and a copy of that has them too.
+        let mut c = copied("/bin/cat", &[create(x), read(a), read(b)]);
+        assert_eq!(c.sources(x), [a, b]);
+        let mut cp = Program::default();
+        cp.started("/bin/cp");
+        c.follow(8, Some(&cp), &read(x), true);
+        c.follow(8, Some(&cp), &create(y), false);
+        assert_eq!(c.sources(y), [a, b]);
+        // Written anew by another copy, it has only that one.
+        c.follow(9, Some(&cp), &read(b), true);
+        c.follow(9, Some(&cp), &create(y), false);
+        assert_eq!(c.sources(y), [b]);
+        // Asked once, and only for what is still there.
+        assert_eq!(c.made_by(7), [x]);
+        assert!(c.made_by(7).is_empty());
+        c.follow(9, Some(&cp), &Act::Delete { path: y.into() }, false);
+        assert!(c.made_by(8).is_empty() && c.sources(y).is_empty());
+        // The file itself was put there.
+        let moves = Act::Rename {
+            from: a.into(),
+            path: x.into(),
+        };
+        assert_eq!(copied("/bin/mv", &[moves]).sources(x), [a]);
     }
 
     #[test]

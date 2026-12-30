@@ -1,3 +1,4 @@
+import type { About, Saved } from "./saved";
 import type { Finding, Line, Report, Resolved } from "./store";
 
 const mask = "••••••••";
@@ -233,7 +234,75 @@ const report = (): Report => ({
   resolved,
 });
 
+/** Two secrets in a file that is gone, one that is still there, one that was moved, and one from an older recorder. */
+const MINUTE = 60_000;
+const temp = (key: string, minutes: number, seconds: number | null, more: Partial<Saved>): Saved => {
+  const at = Date.now() - minutes * MINUTE;
+  return {
+    key,
+    name: "",
+    kind: "",
+    from: "",
+    path: "/private/tmp/tmp.k3Jx81",
+    at,
+    state: seconds === null ? "there" : "deleted",
+    gone_at: seconds === null ? null : at + seconds * 1000,
+    moved_to: null,
+    program: "zsh",
+    agent: "Claude Code",
+    folder: "/home/dana/code/acme-api",
+    recording: "rec_1",
+    title: "Fix the rounding of invoice totals",
+    dismissed: false,
+    ...more,
+  };
+};
+const ENV = "/home/dana/code/acme-api/.env";
+const codex = { agent: "Codex", folder: "/home/dana/code/billing", title: "Move billing to the new API" };
+let saved: Saved[] = [
+  temp("a1", 6, 4, { name: "STRIPE_KEY", kind: "stripe-live-key", from: ENV }),
+  temp("a2", 6, 4, { name: "SMTP_PASSWORD", from: ENV }),
+  temp("a3", 9, null, { kind: "github-token", path: "/private/tmp/gh-login.json", program: "gh" }),
+  temp("a4", 31, 124, {
+    name: "AWS_SECRET_ACCESS_KEY",
+    from: "/home/dana/.aws/credentials",
+    path: "/tmp/aws-env.sh",
+    ...codex,
+  }),
+  temp("a5", 305, 11, {
+    name: "DATABASE_URL",
+    from: "/home/dana/code/billing/.env.local",
+    path: "/tmp/pg.92f",
+    ...codex,
+  }),
+  temp("a6", 1500, 60, { path: "/tmp/env.bak", program: "curl" }),
+];
+const story = (key: string): About => {
+  const { at, gone_at } = saved.find((s) => s.key === key)!;
+  const did = (after: number, what: About["events"][number]["did"], program: string, command: string) => ({
+    at: at + after * 1000,
+    did: what,
+    other: null,
+    program,
+    command,
+  });
+  return {
+    size: 148,
+    text: "PORT=3000\nLOG_LEVEL=debug\nSTRIPE_KEY=[REDACTED]\nSMTP_HOST=smtp.example.com\nSMTP_PASSWORD=[REDACTED]\n",
+    events: [
+      did(0, "created", "zsh", `zsh -c T=$(mktemp); cp .env $T; docker run --env-file $T acme-api npm test; rm $T`),
+      did(1, "read", "docker", "docker run --env-file /tmp/tmp.k3Jx81 acme-api npm test"),
+      ...(gone_at ? [did((gone_at - at) / 1000, "deleted", "rm", "rm /tmp/tmp.k3Jx81")] : []),
+    ],
+  };
+};
+
 export default {
+  "plugin:recordings|temporary_here": () => saved,
+  "plugin:recordings|temporary_file": ({ key }: { key: string }) => story(key),
+  "plugin:recordings|temporary_dismiss": ({ keys, on }: { keys: string[]; on: boolean }) => {
+    saved = saved.map((s) => (keys.includes(s.key) ? { ...s, dismissed: on } : s));
+  },
   "plugin:findings|found": report,
   "plugin:findings|remove_keys": ({ ids }: { ids: number[] }) => {
     resolve(ids, "removed");

@@ -12,7 +12,7 @@ use agent_audit_core::secret::{
 use agent_audit_core::shared::Shared;
 use agent_audit_core::store::{Private, Writer, in_use};
 use agent_audit_core::wire::{Piece, Wire};
-use agent_audit_core::{Act, Row, Source};
+use agent_audit_core::{Act, Left, Row, Source};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -132,6 +132,10 @@ struct Open {
     secrets: HashSet<(u32, String, bool)>,
     /// The temporary files that got what was in a file with secrets.
     copies: Copies,
+    /// What was told of the temporary files with secrets that are still there.
+    left: HashMap<String, HashSet<Left>>,
+    /// The temporary files that were written here and are still there. One that was only read was left by somebody else.
+    made: HashSet<String>,
     /// The conversations that were worked on here, and what each was called last.
     titles: HashMap<String, Named>,
     /// Calls to read a secret that nothing came of yet.
@@ -553,6 +557,8 @@ impl Sink {
                         calls: HashMap::new(),
                         secrets: HashSet::new(),
                         copies: Copies::default(),
+                        left: HashMap::new(),
+                        made: HashSet::new(),
                         titles: HashMap::new(),
                         asked: vec![],
                         agent: agent.into(),
@@ -614,6 +620,17 @@ impl Sink {
                     }
                 }
                 Act::End { .. } => _ = o.calls.remove(&row.pid),
+                Act::Create { path } | Act::OpenWrite { path } | Act::Saved { path, .. }
+                    if is_temporary(path) && o.made.len() < REMEMBERED =>
+                {
+                    o.made.insert(path.clone());
+                }
+                Act::Rename { from, path } => {
+                    let made = o.made.remove(from) || is_secret(from, None);
+                    if made && is_temporary(path) {
+                        o.made.insert(path.clone());
+                    }
+                }
                 _ => {}
             }
         }
@@ -647,8 +664,32 @@ impl Sink {
         let quiet = ours && matches!(row.act, Act::Read { .. });
         let held = self.held(root, row.pid, row.t, &row.act).filter(|_| !quiet);
         let (t, pid, ppid, linked) = (row.t, row.pid, row.ppid, row.linked);
+        // Before its file is forgotten, or the process that made it.
+        let left = match &row.act {
+            Act::Delete { path } => self.left(root, &row, path),
+            Act::End { .. } => self.unsaid(root, &row),
+            _ => vec![],
+        };
+        for r in left {
+            self.put(root, r);
+        }
         let secret = self.secret(root, &mut row);
+        let left = match &row.act {
+            Act::Rename { from, path } => {
+                if let Some(o) = self.open.get_mut(&root)
+                    && let Some(told) = o.left.remove(from).filter(|_| is_temporary(path))
+                {
+                    o.left.insert(path.clone(), told);
+                }
+                self.left(root, &row, path)
+            }
+            Act::Read { path } | Act::Saved { path, .. } => self.left(root, &row, path),
+            _ => vec![],
+        };
         self.put(root, row);
+        for r in left {
+            self.put(root, r);
+        }
         if let Some(r) = app {
             self.put(root, r);
         }
@@ -1052,6 +1093,67 @@ impl Sink {
         None
     }
 
+    /// The files with secrets that a process made and that nothing was told of before its end: a system that copies a file
+    /// at once tells of no writing.
+    fn unsaid(&mut self, root: u32, row: &Row) -> Vec<Row> {
+        let Some(o) = self.open.get_mut(&root) else {
+            return vec![];
+        };
+        let mut out = vec![];
+        for path in o.copies.made_by(row.pid) {
+            if self
+                .open
+                .get(&root)
+                .is_some_and(|o| o.left.contains_key(&path))
+            {
+                continue;
+            }
+            let saved = Act::Saved { path, size: None };
+            let text = self.held(root, row.pid, row.t, &saved);
+            out.extend(text.map(|act| Row { act, ..row.clone() }));
+            if let Act::Saved { path, .. } = &saved {
+                out.extend(self.left(root, row, path));
+            }
+        }
+        out
+    }
+
+    /// The row that says which secrets are in this temporary file, when there are some that it was not told of before.
+    fn left(&mut self, root: u32, row: &Row, path: &str) -> Vec<Row> {
+        let Some(o) = self.open.get_mut(&root) else {
+            return vec![];
+        };
+        let over = matches!(row.act, Act::Delete { .. });
+        let had = if over { o.left.remove(path) } else { None };
+        let made = if over {
+            o.made.remove(path)
+        } else {
+            o.made.contains(path)
+        };
+        let project = !o.folder.as_os_str().is_empty() && Path::new(path).starts_with(&o.folder);
+        if project || !made || o.ours.contains_key(&row.pid) {
+            return vec![];
+        }
+        let mut secrets = o.contents.left_in(path, o.copies.sources(path));
+        if let Some(told) = had.as_ref().or(o.left.get(path)) {
+            secrets.retain(|s| !told.contains(s));
+        }
+        if secrets.is_empty() || o.left.len() >= REMEMBERED {
+            return vec![];
+        }
+        if !over {
+            let told = o.left.entry(path.to_owned()).or_default();
+            told.extend(secrets.iter().cloned());
+        }
+        let program = o.programs.get(&row.pid);
+        let act = Act::LeftSecrets {
+            path: path.to_owned(),
+            program: program.map_or_else(String::new, |p| p.name().to_owned()),
+            secrets,
+        };
+        vec![Row { act, ..row.clone() }]
+    }
+
     /// Remembers a call to read a secret, and says so when its answer is that it did not work.
     fn asks(&mut self, root: u32, row: &Row) {
         let Some(o) = self.open.get_mut(&root) else {
@@ -1305,6 +1407,9 @@ impl Sink {
                     .missed
                     .iter()
                     .rposition(|m| m.0 == root && m.1 == *from);
+                if let Some(o) = self.open.get_mut(&root) {
+                    o.contents.renamed(from, path);
+                }
                 self.missed.remove(missed?);
                 ("saved", path)
             }
@@ -1329,11 +1434,9 @@ impl Sink {
         if of == "read" && bytes.is_empty() {
             return None;
         }
-        let mut act = self
-            .open
-            .get_mut(&root)?
-            .contents
-            .file(of, path, &bytes, size)?;
+        let o = self.open.get_mut(&root)?;
+        let copy = o.copies.holds(path);
+        let mut act = o.contents.file(of, path, &bytes, size, copy)?;
         if let Act::Content { later, .. } = &mut act {
             // The system may note the time of saving a little after it told of it. And Linux's clock for files is up to
             // 10 ms behind, so what an agent read and changed at once may be either text: that is said too.
@@ -1571,7 +1674,12 @@ impl Sink {
                     std::mem::take(&mut o.asked),
                     o.whose.clone(),
                     (std::mem::take(&mut o.logs), std::mem::take(&mut o.models)),
-                    (std::mem::take(&mut o.ours), std::mem::take(&mut o.copies)),
+                    (
+                        std::mem::take(&mut o.ours),
+                        std::mem::take(&mut o.copies),
+                        std::mem::take(&mut o.left),
+                        std::mem::take(&mut o.made),
+                    ),
                 )
             });
             let picked_up = self.open.get_mut(&root);
@@ -1608,7 +1716,7 @@ impl Sink {
                     o.asked,
                     o.whose,
                     (o.logs, o.models),
-                    (o.ours, o.copies),
+                    (o.ours, o.copies, o.left, o.made),
                 ) = known;
                 let ours: Vec<_> = (o.ours.iter())
                     .map(|(pid, path)| (*pid, path.clone(), o.picked_up.contains_key(pid)))
@@ -3030,6 +3138,100 @@ mod tests {
             })
             .collect();
         assert_eq!(told, [(env.as_str(), "cp", false), (copy, "curl", true)]);
+    }
+
+    #[test]
+    fn a_temporary_file_is_told_with_the_names_of_its_secrets() {
+        let d = folder();
+        let file = |name: &str, text: &str| {
+            let p = d.path().join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        std::fs::create_dir_all(d.path().join("r")).unwrap();
+        let value = "purple-monkey-dishwasher/9";
+        let env = file("w/.env", &format!("DB_PASSWORD={value}\nPORT=3000\n"));
+        // The folder of this test is a temporary one, so these can be read.
+        let there = file("t/there", &format!("DB_PASSWORD={value}\n"));
+        let found = file("t/.env", "OTHER_PASSWORD=green-parrot-cage/7\n");
+        let gone = "/tmp/tmp.never-there-3";
+        let mut s = Sink::new(d.path().join("r"), Keep::default());
+        s.begin(5, "x", 1);
+        let mut t = 1;
+        let mut see = |pid, act| {
+            t += 1;
+            s.row(5, did(t, pid, act));
+        };
+        let program = |p: &str| Act::Program { path: p.into() };
+        let read = |p: &str| Act::Read { path: p.into() };
+        let create = |p: &str| Act::Create { path: p.into() };
+        let delete = |p: &str| Act::Delete { path: p.into() };
+        let saved = |p: &str| Act::Saved {
+            path: p.into(),
+            size: None,
+        };
+        let end = || Act::End { code: 0, signal: 0 };
+        // Written and closed, then read: told once.
+        // Somebody else left this one there.
+        see(6, read(&found));
+        see(6, program("/bin/cp"));
+        see(6, read(&env));
+        see(6, create(&there));
+        see(6, saved(&there));
+        see(6, end());
+        see(7, read(&there));
+        see(7, delete(&there));
+        // Copied at once, without a word of writing: told when the program ends.
+        see(8, program("/bin/cp"));
+        see(8, read(&env));
+        see(8, create(&there));
+        see(8, end());
+        // Gone before its program ended.
+        see(9, program("/bin/cp"));
+        see(9, read(&env));
+        see(9, create(gone));
+        see(9, delete(gone));
+        see(9, end());
+        // A name for a while, as programs write a file.
+        let moved = "/tmp/tmp.never-there-4";
+        see(
+            8,
+            Act::Rename {
+                from: there.clone(),
+                path: moved.into(),
+            },
+        );
+        see(8, delete(moved));
+        s.end(5, 0);
+        let rows = load(&s.done[0].0).unwrap().rows;
+        let all = serde_json::to_string(&rows).unwrap();
+        assert!(!all.contains("monkey"), "{all}");
+        let told: Vec<_> = rows
+            .iter()
+            .filter_map(|r| match &r.act {
+                Act::LeftSecrets {
+                    path,
+                    program,
+                    secrets,
+                } => Some((path.as_str(), program.as_str(), secrets.as_slice())),
+                _ => None,
+            })
+            .collect();
+        let is = [Left {
+            name: "DB_PASSWORD".into(),
+            kind: String::new(),
+            from: env.clone(),
+        }];
+        let there = there.as_str();
+        assert_eq!(
+            told,
+            [
+                (there, "cp", &is[..]),
+                (there, "cp", &is),
+                (gone, "cp", &is)
+            ]
+        );
     }
 
     #[test]

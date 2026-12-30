@@ -81,6 +81,14 @@ It is of the file, so two keys in one file have the same. The recorder tells of 
 `ls-secret-files` names, so a `.zshrc` that nobody was seen to read has a dash, not a zero. It leaves out a program that
 signs in with its own file, such as `aws`, and the text beside such a zero says so.
 
+**Findings has the secrets that agents saved in temporary files on a tab of their own** (`findings/Temporary.tsx`, read by
+`recordings/temporary.rs`). They come from the recordings, not from the scan, which never sees such a file. The recorder
+writes a `left_secrets` row with the name each secret has in the file it came from, or its type when its format says so,
+before the file is deleted; a recording from an older recorder has none, so there the secret has no name. Each has a page
+(`findings/temporary-<key>`) with all that was recorded of the file: its text without the secrets, its size, and who
+created, read and deleted it. The key is a hash, so it stays the same when the app starts again. What the user dismissed is
+in `dismissed.json` in the config folder: these keys and times only.
+
 **The page is a table, and each recording opens on a page of its own** (`Page` and `Item`). The table
 (`recordings-table.tsx`) is the console's too, which adds the machine and the user and lists only recordings in which
 secrets were read or sent out. Here it has all of this computer. Whoever comes back from a recording finds the search,

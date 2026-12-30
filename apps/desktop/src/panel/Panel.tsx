@@ -87,7 +87,7 @@ function SignedIn({ session }: { session: Session }) {
           {names?.find((w) => w.id === session.workspace)?.name}
         </span>
       </header>
-      <main className="grid min-h-0 flex-1 content-start gap-5 overflow-auto p-4">
+      <main className="relative grid min-h-0 flex-1 content-start gap-5 overflow-auto p-4">
         {offline && (
           <Alert>
             <AlertDescription>Locksmith cannot be reached. This updates when it can.</AlertDescription>

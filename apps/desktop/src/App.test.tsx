@@ -281,6 +281,14 @@ test("every page opens from the sidebar under its own name", async () => {
   }
 });
 
+// A hidden label in a long page is placed absolutely. When `main`, which scrolls, is not what it is placed in, it makes
+// the window longer than its frame, and the whole app scrolls away. There is no layout here, so this checks the class.
+test("what a page places absolutely stays in the part that scrolls", async () => {
+  render(<App />);
+  await workspaceMenu();
+  expect(screen.getByRole("main")).toHaveClass("relative", "overflow-auto");
+});
+
 test("the menu bar opens a page, and one that does not exist changes nothing", async () => {
   render(<App />);
   await screen.findByRole("heading", { level: 1, name: "Home" });

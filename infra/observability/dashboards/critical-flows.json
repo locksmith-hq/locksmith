@@ -173,5 +173,5 @@
       }
     }
   ],
-  "description": "Critical flows declared in crates/ls-flows: runs, failure share, failure events and firing alerts. Generated rules: infra/observability/rules/critical-flows.yaml."
+  "description": "Critical flows declared in crates/ls-flows: runs, failure share, failure events and firing alerts."
 }

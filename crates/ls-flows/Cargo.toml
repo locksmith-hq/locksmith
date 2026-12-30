@@ -1,6 +1,6 @@
 [package]
 name = "ls-flows"
-description = "Critical flows: one declaration gives a flow its span, its failure event, its counter and its Grafana alert rule."
+description = "Critical flows: one declaration gives a flow its span, its failure event and its counter."
 edition.workspace = true
 version.workspace = true
 license.workspace = true

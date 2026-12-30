@@ -1,11 +1,11 @@
 ---
 name: critical-flow-alerts
-description: Declares a critical flow with `ls-flows` so its failures page a person with the full error, and keeps the generated Grafana alert rules in step. Load when building or changing a user-critical feature (reading, unlocking, exporting or writing secrets, the gateway relay, the audit ledger, sign-in, MCP, KMS), when someone asks for an alert on a failure, or when changing `crates/ls-flows` or `infra/observability`.
+description: Declares a critical flow with `ls-flows` so its failures page a person with the full error, and says where its Grafana alert rule and runbook are made. Load when building or changing a user-critical feature (reading, unlocking, exporting or writing secrets, the gateway relay, the audit ledger, sign-in, MCP, KMS), when someone asks for an alert on a failure, or when changing `crates/ls-flows` or `infra/observability`.
 ---
 
 # Critical-flow alerts
 
-A critical flow is declared once in Rust and that one declaration gives it a span tag, a failure event, a counter and a Grafana alert rule. The crate is `crates/ls-flows`; the free core's flows are in `crates/ls-flows/src/catalog.rs`; the generated rules are `infra/observability/rules/critical-flows.yaml`.
+A critical flow is declared once in Rust and that one declaration gives it a span tag, a failure event and a counter. The crate is `crates/ls-flows`; the free core's flows are in `crates/ls-flows/src/catalog.rs`. Its Grafana alert rule and its runbook are in the private `locksmith-cloud` repository (`infra/observability/rules`, `docs/runbooks`), generated and written there from the declaration here.
 
 ## When a flow deserves to be critical
 
@@ -43,18 +43,14 @@ pub static SECRET_READ: CriticalFlow = CriticalFlow {
     name: "Read a secret",
     priority: Priority::P1,
     trigger: Trigger::EveryFailure,
-    runbook: "docs/runbooks/secret.read.md", // always docs/runbooks/<id>.md
+    runbook: "docs/runbooks/secret.read.md", // always docs/runbooks/<id>.md, in locksmith-cloud
 };
 register!(SECRET_READ);
 ```
 
-Then write `docs/runbooks/<id>.md` (what the flow is, impact, how to find the failure, what to check: copy the shape of `docs/runbooks/secret.read.md`) and regenerate:
+`cargo test -p ls-flows` fails while an id repeats or while a flow with a Grafana rule has no `<FLOW>.start()` call site in `services/` or `crates/` (a rule nothing can trigger). Name the static for the id (`secret.read` is `SECRET_READ`).
 
-```sh
-cargo run -p ls-flows --bin flow-rules
-```
-
-It rewrites the rules file and the TypeScript list; `cargo test -p ls-flows` fails while either is stale, while an id repeats, while a runbook is missing, or while a flow with a Grafana rule has no `<FLOW>.start()` call site in `services/` or `crates/` (a rule nothing can trigger). Name the static for the id (`secret.read` is `SECRET_READ`). Commit all three.
+The alert rule and the runbook come after the merge, in `locksmith-cloud`: the pull request that moves its pin of this repository past your change regenerates the rules and adds `docs/runbooks/<id>.md`, and its tests fail until both are there. Its `cloud-observability` skill has the command. Put no alert rule and no runbook in this repository. Say in your pull request what the flow is, the impact when it fails and what to check, so the runbook can be written from it.
 
 ## Use it at the call site
 
@@ -87,9 +83,9 @@ Run a browser flow's code inside `withFlow("<flow id>", fn)` from `@locksmith/br
 
 ## Check it locally
 
-1. `just up`: the `lgtm` Grafana (http://localhost:3000) provisions the rules (Alerting > Alert rules, folder "Critical flows") and the Critical flows dashboard.
+1. `just up`: the `lgtm` Grafana (http://localhost:3000) provisions the Critical flows dashboard.
 2. Run the service with OTLP on (`just api`) and force a failure: stop the dependency (`docker compose -f infra/compose/compose.yaml stop openbao` breaks unwrap for secret.read), or return an error from the call in a scratch change.
 3. In Explore (Loki): `{service_name=~".+"} | critical_flow="<id>"` shows the event with `error_message`, `error_cause_chain` and `exception_stacktrace`. The counter: `sum by (outcome) (increase(locksmith_critical_flow_total{flow="<id>"}[15m]))`.
-4. Within a minute or two the rule goes Pending then Firing. Revert any scratch change.
+4. Revert any scratch change.
 
-The cloud applies the same generated file to Grafana Cloud through OpenTofu (locksmith-cloud) and routes by the `priority` label; on-premise Grafana can provision the file as is.
+`locksmith-cloud` applies the rules to Grafana Cloud through OpenTofu and routes them by the `priority` label.

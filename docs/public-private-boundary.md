@@ -15,6 +15,8 @@ repository. This page says what goes where and how the checks enforce it.
 - The hosted service's own code and operations: the license server, billing, the plan catalog and SaaS-only
   features. Paid features of any kind, hosted or self-hosted, are private too (owner decision 2026-11-28,
   replacing the `ee/` layer): console pages, API modules and Rust code that belong to a paid plan.
+- The Grafana alert rules and the runbooks of the critical flows, the free ones included (owner decision 2026-12-30).
+  The flows themselves are declared here, in `crates/ls-flows`.
 - Owner or staff personal email addresses.
 
 Examples in code and docs use AWS's documented fake IDs (`123456789012`, `111122223333`).

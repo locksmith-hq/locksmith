@@ -536,7 +536,7 @@ fn end_flow(flow: ls_flows::FlowGuard, result: &Result<rmcp::model::CallToolResu
 }
 
 /// The `error.type` of a failed tool call: the relay's own word when the target failed, since the fixed number of
-/// failures that alerts leaves those out (`ls_flows::rules`), else `tool_error`.
+/// failures that alerts leaves those out (`ls_flows::Trigger::Ratio`), else `tool_error`.
 fn failure_type(code: Option<&str>) -> &'static str {
     match code {
         Some("upstream_unreachable") => "upstream_unreachable",

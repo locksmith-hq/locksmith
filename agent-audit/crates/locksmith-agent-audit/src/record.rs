@@ -2067,7 +2067,10 @@ pub fn watch(place: &Place, agents: &[String], keep: Keep) -> Result<ExitCode, F
     #[cfg(unix)]
     crate::local::start(folder.clone());
     #[cfg(target_os = "macos")]
-    crate::leave::start();
+    {
+        crate::leave::start();
+        crate::renew::start();
+    }
     let mut sink = Sink::new(folder, keep);
     #[cfg(target_os = "macos")]
     {
@@ -2081,7 +2084,10 @@ pub fn watch(place: &Place, agents: &[String], keep: Keep) -> Result<ExitCode, F
     .inspect_err(|e| {
         crate::service::say(Some(&e.to_string()));
         #[cfg(target_os = "macos")]
-        crate::leave::cannot_record();
+        {
+            crate::leave::cannot_record();
+            crate::renew::once();
+        }
     })?;
     sink.close()?;
     only.says("")?;

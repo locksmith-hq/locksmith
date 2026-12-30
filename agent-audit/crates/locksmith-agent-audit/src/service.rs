@@ -58,10 +58,10 @@ const SAYS: &str = "/var/run/locksmith-agent-audit.state";
 /// On macOS the recorder is the program of a small app, so that the settings show it as Locksmith, with the icon. This is
 /// what tells that app from the big one, which has the same name.
 #[cfg(unix)]
-const APP_ID: &str = "com.withlocksmith.agent-audit";
+pub const APP_ID: &str = "com.withlocksmith.agent-audit";
 /// All there is in that app beside the program. Its signature covers them.
 #[cfg(unix)]
-const APP_FILES: [&str; 3] = [
+pub const APP_FILES: [&str; 3] = [
     "Info.plist",
     "Resources/icon.icns",
     "_CodeSignature/CodeResources",
@@ -179,7 +179,7 @@ fn installed() -> Option<PathBuf> {
 }
 
 /// The app a program of macOS is in: `X.app/Contents/MacOS/program`.
-fn app_of(program: &Path) -> Option<&Path> {
+pub fn app_of(program: &Path) -> Option<&Path> {
     let contents = program.parent()?.parent()?;
     (contents.file_name()? == "Contents").then(|| contents.parent())?
 }
@@ -561,9 +561,13 @@ pub fn update(more: &dyn Beside) -> Result<(), Fail> {
     for l in &p.stop {
         let _ = call(l);
     }
-    put_here(&std::env::current_exe()?)?;
+    let me = std::env::current_exe()?;
+    put_here(&me)?;
+    // One that the recorder checked and started itself is a copy, of the app that is known already.
     #[cfg(target_os = "macos")]
-    crate::leave::came_with(&std::env::current_exe()?);
+    if !crate::renew::is_staged(&me) {
+        crate::leave::came_with(&me);
+    }
     let was = std::fs::read_to_string(&p.file)?;
     let now = with_runtime(&moved(&was, &program(HERE)));
     if now != was {
@@ -650,9 +654,16 @@ pub fn status(place: &crate::place::Place, as_data: bool) -> Result<(), Fail> {
         let current =
             installed && same(&std::env::current_exe()?, &place)? && place == program(HERE);
         let running = state == State::On;
+        #[cfg(target_os = "macos")]
+        // It is stopped for a moment when the new one was just put in place.
+        let renewing = installed
+            && (!current || state == State::NotRunning)
+            && crate::renew::soon_here(&std::env::current_exe()?);
+        #[cfg(not(target_os = "macos"))]
+        let renewing = false;
         println!(
             "{}",
-            serde_json::json!({"version": version, "installed": installed, "current": current, "state": state, "program": place, "running": running, "recordings": folder, "server": server, "sending": sending})
+            serde_json::json!({"version": version, "installed": installed, "current": current, "renewing": renewing, "state": state, "program": place, "running": running, "recordings": folder, "server": server, "sending": sending})
         );
         return Ok(());
     }
@@ -696,7 +707,7 @@ fn words(state: State) -> &'static str {
     }
 }
 
-fn same(a: &Path, b: &Path) -> std::io::Result<bool> {
+pub fn same(a: &Path, b: &Path) -> std::io::Result<bool> {
     Ok(std::fs::metadata(a)?.len() == std::fs::metadata(b)?.len()
         && std::fs::read(a)? == std::fs::read(b)?)
 }

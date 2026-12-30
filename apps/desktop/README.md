@@ -102,10 +102,12 @@ that only the user can open, never on a command line, in a file or in the window
 
 **Agent Audit is updated with the app.** The installed recorder is a copy that only an administrator can replace, so a new
 version of the app does not change it by itself. The `.deb` and `.rpm` do: they are installed as root, and
-`recordings/after-install.sh` puts the new recorder in place without another question. On macOS the same banner asks to
-allow it, with the password. It is never taken from `Locksmith.app` without one: the user's own programs, agents too, can
-write there, and the recorder runs as root. The one from before goes on recording until then. After an update macOS may
-ask for Full Disk Access again, as the app has no certificate of Apple.
+`recordings/after-install.sh` puts the new recorder in place without another question. On macOS the recorder does it itself,
+some seconds after the new app is there, when the new one is signed with the certificate this one was built with and has a
+higher build number (`agent-audit`, `renew.rs`). It never runs what lies in `Locksmith.app` as it is: the user's own
+programs, agents too, can write there, and the recorder runs as root. When it does not take over in a minute and a half (a
+build signed by nobody, a recorder from before it could), the same banner asks to allow it, with the password, and the one
+from before goes on recording until then. macOS keeps Full Disk Access as long as the certificate is the same.
 
 **Removing the app removes all of it.** The recorder and its blocking, the app's programs, and the hooks, MCP servers,
 sandbox settings and login item it set up. The recordings on this computer stay.

@@ -36,6 +36,8 @@ pub struct Here {
     state: String,
     /// Whether the installed recorder is the one this app came with.
     current: bool,
+    /// Whether the installed recorder is about to put the new one in place by itself.
+    renewing: bool,
     /// The computer's id at the server, when this app turned it on.
     id: Option<String>,
     /// Whether its recordings also go to a server, this workspace's or another. None when the recorder cannot say.
@@ -49,6 +51,8 @@ pub struct Here {
 struct Status {
     state: String,
     current: bool,
+    #[serde(default)]
+    renewing: bool,
     program: PathBuf,
 }
 
@@ -117,6 +121,7 @@ pub async fn recorder_here<R: Runtime>(
             blocks: guard::read(&program),
             state: s.state,
             current: s.current,
+            renewing: s.renewing,
             id: read(&kept).filter(|k| !k.off && k.of(&view)).map(|k| k.id),
         }))
     })
@@ -682,6 +687,7 @@ mod tests {
             })
             .unwrap();
         assert_eq!((s.state.as_str(), s.current), ("needs_access", true));
+        assert!(!s.renewing, "one from before it could");
         settle(&program);
         assert!(status(&folder.0.join("none")).is_err());
     }

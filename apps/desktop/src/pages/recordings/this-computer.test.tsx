@@ -246,6 +246,19 @@ test("a new version of the app asks to update the recorder, on every page until 
   expect(asked("update")).toBeDefined();
 });
 
+test("a recorder that updates itself is not asked about, unless it did not work", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  here = { ...then, current: false, renewing: true };
+  const view = render(<Banner page="home" />);
+  await settled(1);
+  expect(view.container).toBeEmptyDOMElement();
+  // It had its time, and the old one is still there.
+  here = { ...then, current: false, renewing: false };
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  expect(await screen.findByText("Agent Audit needs your permission to update.")).toBeInTheDocument();
+  vi.useRealTimers();
+});
+
 test("Full Disk Access is asked for after the update, not before and after", async () => {
   here = { ...then, state: "needs_access", current: false };
   then = { ...then, state: "needs_access" };

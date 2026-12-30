@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # The reads of the Locksmith app are not marked, and those of every program that only says it is the app are. For a
 # throwaway Mac: tests/machine/macos-app.sh. It makes two certificates of its own and builds the recorder with the first.
+# Then the always-on recorder puts a newer version of itself in place, and none that is older, changed or signed by others.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"; work="$(cd "$work" && pwd -P)"; kept="$(mktemp -d)"
 keys="$work/keys.keychain-db"
 # `codesign` finds a key only in one of the keychains that the user's programs search.
 search=(); while IFS= read -r l; do l="${l#*\"}"; search+=("${l%\"}"); done < <(security list-keychains -d user)
-trap 'security list-keychains -d user -s ${search[@]+"${search[@]}"}; security delete-keychain "$keys" 2>/dev/null || true; rm -rf "$work"; sudo rm -rf "$kept"' EXIT
+trap 'security list-keychains -d user -s ${search[@]+"${search[@]}"}; security delete-keychain "$keys" 2>/dev/null || true; [ -z "${recorder:-}" ] || sudo "$recorder" uninstall >/dev/null 2>&1 || true; rm -rf "$work"; sudo rm -rf "$kept"' EXIT
 # The recorder keeps nothing in a folder that the agent could write in.
 sudo chown root "$kept"
 cd "$work"
@@ -108,3 +109,72 @@ for n in ["adhoc", "other", "open", "named", "swapped"]:
     if n not in marked: wrong.append(f"{n} is not marked")
 print("\n".join(wrong) or "only the app itself is known as the app")
 sys.exit(bool(wrong))' "$work"
+
+
+# A new version of the app brings a new recorder. No `sudo` from the first one on.
+installed=/Library/PrivilegedHelperTools/Locksmith.app/Contents
+log=/Library/Logs/locksmith-agent-audit.log
+app="$work/big/Locksmith.app"
+helper=Contents/Helpers/Locksmith.app
+says() { "$app/$helper/Contents/MacOS/locksmith-agent-audit" status --json | python3 -I -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+# release <build number> <certificate>: the app with a recorder of this build, ready beside the one in use.
+release() {
+  rm -rf next.app
+  mkdir -p "next.app/$helper/Contents/MacOS" "next.app/$helper/Contents/Resources"
+  cp "$recorder" "next.app/$helper/Contents/MacOS/"
+  echo icon >"next.app/$helper/Contents/Resources/icon.icns"
+  cat >"next.app/$helper/Contents/Info.plist" <<P
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.withlocksmith.agent-audit</string>
+<key>CFBundleExecutable</key><string>locksmith-agent-audit</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>$1</string>
+</dict></plist>
+P
+  codesign --force --options runtime --keychain "$keys" --sign "$2" "next.app/$helper"
+}
+put() { rm -rf "$app"; mkdir -p "$(dirname "$app")"; mv next.app "$app"; }
+number() { sed -n 's/.*CFBundleVersion<.key><string>\(.*\)<.string>.*/\1/p' "$installed/Info.plist"; }
+refusals() { sudo grep -c "does not take over by itself" "$log" || true; }
+is_on() { for _ in $(seq 40); do [ "$(says state)" = on ] && return; sleep 1; done; echo "the recorder is $(says state)"; return 1; }
+
+release 2026.1231.9 "$ours"; put
+sudo "$app/$helper/Contents/MacOS/locksmith-agent-audit" install
+if ! is_on; then
+  [ "${GITHUB_ACTIONS:-}" = true ] || exit 1
+  sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" \
+    "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags)
+     VALUES ('kTCCServiceSystemPolicyAllFiles', '$installed/MacOS/locksmith-agent-audit', 1, 2, 4, 1, 0),
+            ('kTCCServiceSystemPolicyAllFiles', 'com.withlocksmith.agent-audit', 0, 2, 4, 1, 0);"
+  sudo launchctl kickstart -k system/com.withlocksmith.agent-audit || true
+  is_on
+fi
+# refused <what it is>: it says so, and the one from before stays and records.
+refused() {
+  local before; before="$(refusals)"
+  put
+  for _ in $(seq 40); do [ "$(refusals)" -gt "$before" ] && break; sleep 1; done
+  [ "$(refusals)" -gt "$before" ] || { echo "nothing was said about one that is $1"; exit 1; }
+  [ "$(number)" = 2026.1231.9 ] || { echo "one that is $1 took over"; exit 1; }
+  is_on
+}
+release 2026.1231.10 "$theirs"; refused "signed by others"
+release 2026.1231.10 -; refused "signed by nobody"
+release 2026.1231.8 "$ours"; refused "older"
+release 2026.1231.8 "$ours"
+sed -i '' 's/2026.1231.8/2026.1231.10/' "next.app/$helper/Contents/Info.plist"; refused "changed after it was signed"
+# Newer as a number, not as a text.
+release 2026.1231.10 "$ours"; put
+[ "$(says renewing)" = True ] || { echo "the app would ask for the password"; exit 1; }
+for _ in $(seq 60); do [ "$(number)" = 2026.1231.10 ] && [ "$(says current)" = True ] && break; sleep 1; done
+[ "$(number)" = 2026.1231.10 ] || { echo "the newer one did not take over"; sudo tail -5 "$log"; exit 1; }
+is_on
+[ "$(says current)" = True ] || { echo "it is not the one of the app"; exit 1; }
+# It still knows its app: the next one takes over too.
+release 2027.101.1 "$ours"; put
+for _ in $(seq 60); do [ "$(number)" = 2027.101.1 ] && break; sleep 1; done
+[ "$(number)" = 2027.101.1 ] || { echo "the one after it did not take over"; sudo tail -5 "$log"; exit 1; }
+is_on
+echo "the recorder updated itself twice, and took none that is older, changed or signed by others"

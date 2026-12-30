@@ -37,6 +37,11 @@ begins by itself once it is allowed. There the program is inside a small app,
 `/Library/PrivilegedHelperTools/Locksmith.app`, so that System Settings shows Locksmith and its icon; `update` moves a
 recorder from before that app into it, and Full Disk Access is then asked for once more.
 
+On macOS a recorder that was built with a certificate (`LOCKSMITH_APP_CERTIFICATE`) follows new versions of its app without
+the password (`src/renew.rs`). It copies the one in the app to a folder that only root can enter, and starts it only when
+that copy is signed as the recorder with the same certificate and its `CFBundleVersion` (the time it was built, such as
+`2026.1231.94500`) is higher than its own. So whoever has the key of that certificate can change what runs as root there.
+
 While it records, each user can read their own recordings, and nobody else's, from a socket (`src/local.rs`):
 `/run/locksmith-agent-audit/recordings.sock` on Linux, `/var/run/locksmith-agent-audit.sock` on macOS. The system says who
 asks. An app can read them there. An agent runs as the user, so it can read them too, but not change them.

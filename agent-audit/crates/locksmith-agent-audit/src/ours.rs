@@ -12,7 +12,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// The SHA-1 of the certificate the app is signed with, as `codesign` compares it.
-const SIGNED_WITH: Option<&str> = option_env!("LOCKSMITH_APP_CERTIFICATE");
+pub const SIGNED_WITH: Option<&str> = option_env!("LOCKSMITH_APP_CERTIFICATE");
 /// Programs that say they are the app and are not. An agent that starts many must not keep the recorder busy.
 const MOST: usize = 50;
 

@@ -129,9 +129,10 @@ export const TERMS: LegalDoc = {
           </p>
           <p>
             If a renewal payment is declined three times, or is still unpaid when our payment provider stops trying, we
-            lock the workspace until it is paid: nothing in it can be changed, and its agents stop. Nothing is deleted.
-            Whatever the state of your bill or licence, you can always sign in, unlock, read and export your secrets:
-            billing never locks you out of them.
+            lock the workspace until it is paid: nothing can be added or edited in it, and its agents stop. You can
+            still revoke access, remove members and delete the workspace, and the lock itself deletes nothing. Whatever
+            the state of your bill or licence, you can always sign in, unlock, read and export your secrets: billing
+            never locks you out of them.
           </p>
         </>
       ),

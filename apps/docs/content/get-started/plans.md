@@ -84,5 +84,6 @@ what still works.
 ## When a renewal is not paid
 
 In Locksmith Cloud, a renewal that is declined three times, or is still unpaid when the payment provider stops trying,
-locks the workspace until it is paid. Nothing in it can be changed, saving a secret included, and its agents stop. You
-can still sign in, unlock, read and export your secrets, and nothing is deleted. Paying ends the lock.
+locks the workspace until it is paid. Nothing can be added or edited in it, secrets included, and its agents stop. You
+can still sign in, unlock, read and export your secrets, revoke access, remove members and delete the workspace. The
+lock itself deletes nothing, and paying ends it.

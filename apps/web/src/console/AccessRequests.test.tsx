@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { AccessRequest } from "@locksmith/control-plane-client";
 import { AccessRequests, matching, whatLine } from "./AccessRequests";
@@ -334,4 +334,32 @@ test("a long request can be given for any shorter length, from a list", async ()
   press("Approve", await screen.findByRole("listitem"));
   await choose("Give it for", "4 hours");
   expect(screen.getByRole("combobox", { name: "Give it for" })).toHaveTextContent("4 hours");
+});
+
+test("the answer's window says whose agent asks, by who the viewer is and not by a name", async () => {
+  const theirs: AccessRequest = { ...github, user_name: "You", can_withdraw: false };
+  show([theirs]);
+  press("Approve", await screen.findByRole("listitem"));
+  expect(screen.getByRole("dialog", { name: "Give release-notes access?" })).toHaveTextContent("Agent of You.");
+  cleanup();
+  show([{ ...theirs, user_name: "Dana Cohen", can_withdraw: true }]);
+  expect(await screen.findByText(/^Your agent · asked/)).toBeVisible();
+});
+
+test("a request the viewer may only deny waits for someone else, who can say yes", async () => {
+  show([{ ...github, state: "open", can_approve: false, can_deny: true }]);
+  const group = await screen.findByRole("region", { name: "Waits for someone else" });
+  expect(within(group).getByText(/Waits for a steward/)).toBeVisible();
+});
+
+test("long access shows its date, and only the last day counts down", async () => {
+  const ends = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+  show([
+    { ...mine, id: "acr_long", ends_at: ends(30) },
+    { ...mine, id: "acr_short", ends_at: ends(0.2) },
+  ]);
+  const [long, short] = await screen.findAllByRole("listitem");
+  expect(within(long!).getByText("Has access")).toBeVisible();
+  expect(within(short!).queryByText("Has access")).toBeNull();
+  for (const row of [long!, short!]) expect(within(row).getByText(/^Until /)).toBeVisible();
 });

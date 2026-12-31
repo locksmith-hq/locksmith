@@ -91,6 +91,7 @@ function nextLine(r: AccessRequest): string | null {
     return r.server
       ? "Waits for a steward of the server or an admin of the workspace"
       : "Waits for an admin of the project or the workspace";
+  if (r.state === "active" && r.ends_at) return `Until ${localDateTime(r.ends_at)}`;
   if (r.can_approve) return r.agent_id ? "Only this agent gets it" : "Their agents get it too";
   return null;
 }
@@ -503,9 +504,9 @@ function Answer({
           <ModalDescription>
             {approve
               ? r.agent_id
-                ? "Only this agent gets it."
+                ? `${ofWhom(r)}. Only this agent gets it.`
                 : "Their agents get it too."
-              : "The same request can be made again in an hour."}
+              : `${r.agent_id ? `${ofWhom(r)}. ` : ""}The same request can be made again in an hour.`}
           </ModalDescription>
         </ModalHeader>
         <ModalBody className="grid gap-4">

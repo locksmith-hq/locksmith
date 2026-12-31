@@ -20,8 +20,10 @@ export const asker = (r: Pick<AccessRequest, "agent_name" | "user_name">) =>
   r.agent_name ?? r.user_name ?? "A former user";
 
 const waits = (r: AccessRequest) => r.state === "draft" || r.state === "open";
-/** Whether the viewer is the one who acts next. */
-const isYours = (r: AccessRequest) => r.can_approve || r.can_send || (waits(r) && r.can_deny);
+/** No yes can give anything: there is no such MCP server, or its tools are open or closed already. */
+const givesNothing = ({ server }: AccessRequest) => !!server && (!server.id || server.opens === 0);
+/** Whether the viewer is the one who acts next: they can say yes or send it on, or a no is all there is to say. */
+const isYours = (r: AccessRequest) => r.can_approve || r.can_send || (waits(r) && r.can_deny && givesNothing(r));
 
 /** The list's groups, in the order they show. Every state is in exactly one. */
 const GROUPS: [title: string, has: (r: AccessRequest) => boolean][] = [
@@ -75,7 +77,7 @@ export function Mark({ r, size = 32 }: { r: AccessRequest; size?: 32 | 36 }) {
 export const ofWhom = (r: AccessRequest) =>
   !r.agent_id
     ? null
-    : r.user_name === "You"
+    : r.can_withdraw || r.can_extend
       ? "Your agent"
       : r.user_name
         ? `Agent of ${r.user_name}`
@@ -123,9 +125,12 @@ function Where({ r }: { r: AccessRequest }) {
   );
 }
 
+const DAY = 86_400_000;
+
 function StateMark({ r }: { r: AccessRequest }) {
+  // Only the last day counts down: before it, a number of hours says less than the date beside it.
   if (r.state === "active")
-    return r.ends_at ? (
+    return r.ends_at && Date.parse(r.ends_at) - Date.now() <= DAY ? (
       <LeaseTimer label="Access" expiresAt={Date.parse(r.ends_at)} total={minutesOf(r) * 60_000} />
     ) : (
       <Pill tone="live">Has access</Pill>

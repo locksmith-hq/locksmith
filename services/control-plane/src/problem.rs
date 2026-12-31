@@ -53,6 +53,8 @@ pub enum Kind {
     NoWorkspace,
     /// The user asked to delete their account: nothing is open to them until they undo it.
     AccountDeletionPending,
+    /// The account is suspended ([`crate::account_suspension`]): nothing is open to its user until that is lifted.
+    AccountSuspended,
     NotFound,
     Conflict,
     PayloadTooLarge,
@@ -80,7 +82,8 @@ impl Kind {
             | Kind::StepUpRequired
             | Kind::SignInMethodNotAllowed
             | Kind::NetworkNotAllowed
-            | Kind::AccountDeletionPending => StatusCode::FORBIDDEN,
+            | Kind::AccountDeletionPending
+            | Kind::AccountSuspended => StatusCode::FORBIDDEN,
             Kind::WorkspaceHeld => StatusCode::LOCKED,
             Kind::NotFound => StatusCode::NOT_FOUND,
             Kind::Conflict | Kind::NoWorkspace => StatusCode::CONFLICT,
@@ -113,6 +116,7 @@ impl Kind {
             Kind::NetworkNotAllowed => "network-not-allowed",
             Kind::NoWorkspace => "no-workspace",
             Kind::AccountDeletionPending => "account-deletion-pending",
+            Kind::AccountSuspended => "account-suspended",
             Kind::NotFound => "not-found",
             Kind::Conflict => "conflict",
             Kind::PayloadTooLarge => "payload-too-large",
@@ -143,6 +147,7 @@ impl Kind {
             Kind::NetworkNotAllowed => "Network not allowed",
             Kind::NoWorkspace => "No workspace",
             Kind::AccountDeletionPending => "Account waiting to be deleted",
+            Kind::AccountSuspended => "Account suspended",
             Kind::NotFound => "Resource not found",
             Kind::Conflict => "Conflict",
             Kind::PayloadTooLarge => "Request body too large",
@@ -307,6 +312,15 @@ impl ApiError {
         Self::new(
             Kind::AccountDeletionPending,
             "This account is waiting to be deleted. To keep it, sign in to Locksmith in your browser and undo the deletion.",
+        )
+    }
+
+    /// `403` account-suspended: whoever runs the service lifts it.
+    #[track_caller]
+    pub fn account_suspended() -> Self {
+        Self::new(
+            Kind::AccountSuspended,
+            "This account is suspended. If you think this is a mistake, contact Locksmith support.",
         )
     }
 

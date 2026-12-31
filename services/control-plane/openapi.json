@@ -659,7 +659,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "Static event code: `auth.sign_in`, `auth.sign_out`, `auth.email_code.sent`, `auth.email_code.passed`,\n`auth.email_code.failed`, `auth.email_code.switched`, `auth.authenticator.added`,\n`auth.authenticator.removed`, `auth.authenticator.passed`, `auth.authenticator.failed`, `auth.recovery_code.used`,\n`auth.device.added`, `auth.device.signed_out`, `auth.identity_linked`, `auth.verify_failed`,\n`account.deletion_requested` or `account.deletion_cancelled`.",
+            "description": "Static event code: `auth.sign_in`, `auth.sign_out`, `auth.email_code.sent`, `auth.email_code.passed`,\n`auth.email_code.failed`, `auth.email_code.switched`, `auth.authenticator.added`,\n`auth.authenticator.removed`, `auth.authenticator.passed`, `auth.authenticator.failed`, `auth.recovery_code.used`,\n`auth.device.added`, `auth.device.signed_out`, `auth.identity_linked`, `auth.verify_failed`,\n`account.deletion_requested`, `account.deletion_cancelled`, `account.suspended` or `account.reinstated`.",
             "type": "string"
           },
           "outcome": {
@@ -30439,7 +30439,7 @@
         ],
         "responses": {
           "302": {
-            "description": "Signed in: to the return path, with the session cookie set. Signed out from another device since: back to the issuer, to enter the password. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store)"
+            "description": "Signed in: to the return path, with the session cookie set. Signed out from another device since: back to the issuer, to enter the password. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified`, `suspended` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store)"
           },
           "404": {
             "description": "Cookie sign-in is not configured"

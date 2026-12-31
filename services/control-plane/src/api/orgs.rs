@@ -476,7 +476,8 @@ pub async fn delete(
                 .fetch_all(&mut *c)
                 .await?;
                 let change = told::change(c, org_id, me, &owners).await?;
-                account_deletion::delete_workspace(c, org_id, me, None).await?;
+                account_deletion::delete_workspace(c, org_id, ls_audit::Actor::User(me), None)
+                    .await?;
                 Ok::<_, ApiError>(change)
             })
         })
@@ -615,7 +616,13 @@ pub async fn restore(
                 if let Some(max) = max_owned.filter(|_| created_by == Some(user)) {
                     refuse_past_owned_cap(c, user, max).await?;
                 }
-                account_deletion::restore_workspace(c, org_id, user).await
+                account_deletion::restore_workspace(
+                    c,
+                    org_id,
+                    ls_audit::Actor::User(user),
+                    Some(user),
+                )
+                .await
             })
         })
         .await?;

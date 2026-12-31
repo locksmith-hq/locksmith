@@ -2,6 +2,7 @@
 
 pub use ls_agent_token as agent_token;
 pub mod account_deletion;
+pub mod account_suspension;
 pub mod agent_profile;
 pub mod agent_rights;
 pub mod announcements;

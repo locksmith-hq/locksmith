@@ -10,6 +10,7 @@
 //!
 //! No plan, unpaid bill or hold stops it.
 
+use ls_audit::Actor;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -158,11 +159,13 @@ pub async fn erase_after(
 }
 
 /// Deletes the account of `user`, whose rows the transaction has open ([`crate::db::Database::with_account`]), and says
-/// when it is erased. `409` naming the workspaces that stop it, with nothing changed.
+/// when it is erased. `by` is the user, or the service that does it for whoever runs it. `409` naming the workspaces that
+/// stop it, with nothing changed.
 pub async fn schedule(
     c: &mut PgConnection,
     user: Uuid,
     install: Option<Uuid>,
+    by: Actor,
 ) -> Result<OffsetDateTime, ApiError> {
     if erase_after(c, user).await?.is_some() {
         return Err(ApiError::account_deletion_pending());
@@ -202,9 +205,9 @@ pub async fn schedule(
     for w in &workspaces {
         bind_org(c, w.id).await?;
         if w.fate == Fate::Deleted {
-            delete_workspace(c, w.id, user, Some(user)).await?;
+            delete_workspace(c, w.id, by, Some(user)).await?;
         } else {
-            leave(c, w.id, user, &principals).await?;
+            leave(c, w.id, user, by, &principals).await?;
         }
     }
     let at: OffsetDateTime = sql::query_scalar(
@@ -223,13 +226,13 @@ pub async fn schedule(
     .bind(user)
     .execute(&mut *c)
     .await?;
-    audit::append_account(c, user, &audit::account_deletion(user, true)).await?;
+    audit::append_account(c, user, &audit::account_deletion(by, true)).await?;
     Ok(at)
 }
 
 /// Keeps the account after all, and brings back the workspaces that went with it. `409` when it is not being deleted,
 /// or the time to undo it has passed.
-pub async fn undo(c: &mut PgConnection, user: Uuid) -> Result<(), ApiError> {
+pub async fn undo(c: &mut PgConnection, user: Uuid, by: Actor) -> Result<(), ApiError> {
     let at = erase_after(c, user)
         .await?
         .ok_or_else(|| ApiError::conflict("This account is not being deleted."))?;
@@ -247,7 +250,7 @@ pub async fn undo(c: &mut PgConnection, user: Uuid) -> Result<(), ApiError> {
     .await?;
     for (id,) in with_it {
         bind_org(c, id).await?;
-        restore_workspace(c, id, user).await?;
+        restore_workspace(c, id, by, Some(user)).await?;
     }
     sql::query(
         "UPDATE users SET deletion_requested_at = NULL, erase_after = NULL, erase_reminded_at = NULL WHERE id = $1",
@@ -255,7 +258,7 @@ pub async fn undo(c: &mut PgConnection, user: Uuid) -> Result<(), ApiError> {
     .bind(user)
     .execute(&mut *c)
     .await?;
-    audit::append_account(c, user, &audit::account_deletion(user, false)).await?;
+    audit::append_account(c, user, &audit::account_deletion(by, false)).await?;
     Ok(())
 }
 
@@ -264,6 +267,7 @@ async fn leave(
     c: &mut PgConnection,
     org_id: Uuid,
     user: Uuid,
+    by: Actor,
     principals: &[String],
 ) -> Result<(), ApiError> {
     sql::query(
@@ -275,14 +279,15 @@ async fn leave(
     .execute(&mut *c)
     .await?;
     crate::secret_changes::withdraw_all_of(c, org_id, user).await?;
-    crate::api::members::end_membership(
-        c,
-        org_id,
-        user,
-        ls_audit::Actor::User(user),
-        &audit::member_left(user, org_id),
-    )
-    .await
+    let event = if by == Actor::User(user) {
+        audit::member_left(user, org_id)
+    } else {
+        ls_audit::Event {
+            actor: by,
+            ..audit::member_removed(user, org_id, user)
+        }
+    };
+    crate::api::members::end_membership(c, org_id, user, by, &event).await
 }
 
 /// Why the build does not let the bound workspace be deleted now, if so (`workspace_deletion_blocked()`, migration 0193).
@@ -299,7 +304,7 @@ async fn deletion_blocked(c: &mut PgConnection) -> Result<Option<String>, ApiErr
 pub async fn delete_workspace(
     c: &mut PgConnection,
     org_id: Uuid,
-    by: Uuid,
+    by: Actor,
     with_user: Option<Uuid>,
 ) -> Result<(), ApiError> {
     if let Some(why) = deletion_blocked(c).await? {
@@ -326,30 +331,25 @@ pub async fn delete_workspace(
     Ok(())
 }
 
-/// Brings the bound workspace back. A member who is deleting their own account meanwhile does not come back with it.
-/// `409` when its time has passed.
+/// Brings the bound workspace back. A member who is deleting their own account meanwhile does not come back with it,
+/// except `keeping`, whose account comes back too. `409` when its time has passed.
 pub async fn restore_workspace(
     c: &mut PgConnection,
     org_id: Uuid,
-    by: Uuid,
+    by: Actor,
+    keeping: Option<Uuid>,
 ) -> Result<(), ApiError> {
     let gone: Vec<Uuid> = sql::query_scalar(
         "SELECT u.id FROM users u JOIN memberships m ON m.user_id = u.id AND m.org_id = $1 \
-          WHERE u.erase_after IS NOT NULL AND u.id <> $2 ORDER BY u.id",
+          WHERE u.erase_after IS NOT NULL AND u.id IS DISTINCT FROM $2 ORDER BY u.id",
     )
     .bind(org_id)
-    .bind(by)
+    .bind(keeping)
     .fetch_all(&mut *c)
     .await?;
     for user in gone {
-        crate::api::members::end_membership(
-            c,
-            org_id,
-            user,
-            ls_audit::Actor::User(by),
-            &audit::member_left(user, org_id),
-        )
-        .await?;
+        crate::api::members::end_membership(c, org_id, user, by, &audit::member_left(user, org_id))
+            .await?;
     }
     let back = sql::query(
         "UPDATE orgs SET deleted_at = NULL, erase_after = NULL, deleted_with_user = NULL, updated_at = now() \

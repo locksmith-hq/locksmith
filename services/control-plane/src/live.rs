@@ -244,6 +244,8 @@ const KINDS: &[(&[Topic], &[Code])] = &[
             k::AUTH_IDENTITY_LINKED,
             k::ACCOUNT_DELETION_REQUESTED,
             k::ACCOUNT_DELETION_CANCELLED,
+            k::ACCOUNT_SUSPENDED,
+            k::ACCOUNT_REINSTATED,
             k::ORG_CREATED,
             k::ORG_SIGN_IN_RULES_CHANGED,
             k::ORG_SIGN_IN_RULES_RESET,

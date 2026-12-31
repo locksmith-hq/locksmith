@@ -84,7 +84,7 @@ pub struct Callback {
     summary = "Finish a cookie sign-in",
     params(Callback),
     responses(
-        (status = 302, description = "Signed in: to the return path, with the session cookie set. Signed out from another device since: back to the issuer, to enter the password. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store)"),
+        (status = 302, description = "Signed in: to the return path, with the session cookie set. Signed out from another device since: back to the issuer, to enter the password. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified`, `suspended` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store)"),
         (status = 404, description = "Cookie sign-in is not configured"),
     ),
 )]
@@ -196,6 +196,7 @@ pub async fn callback(
         let reason = match e.kind {
             crate::problem::Kind::NotInvited => "not-invited",
             crate::problem::Kind::EmailVerificationRequired => "email-unverified",
+            crate::problem::Kind::AccountSuspended => "suspended",
             _ => "failed",
         };
         let mut r = redirect(&format!("/?sign_in={reason}"));

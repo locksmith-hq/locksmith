@@ -428,7 +428,7 @@ pub(super) async fn sign_out_everywhere(
 }
 
 /// Ends every console session of the user, this one included.
-pub(super) async fn end_every_session(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
+pub(crate) async fn end_every_session(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
     let Some(sessions) = state.console_sessions() else {
         return Ok(());
     };

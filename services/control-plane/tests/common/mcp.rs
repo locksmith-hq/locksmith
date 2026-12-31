@@ -93,12 +93,23 @@ impl ProjectAccessSource for ManagedAccess {
 
     fn manager_of<'a>(
         &'a self,
-        _: &'a mut PgConnection,
+        c: &'a mut PgConnection,
         _: Uuid,
         user: Uuid,
     ) -> AccessFuture<'a, Option<Uuid>> {
         let manager = self.managers.lock().unwrap().get(&user).copied();
-        Box::pin(async move { Ok(manager) })
+        Box::pin(async move {
+            let logged: bool = sql::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM audit_events WHERE xmin = pg_current_xact_id()::xid)",
+            )
+            .fetch_one(c)
+            .await?;
+            assert!(
+                !logged,
+                "manager_of after an audit event deadlocks with a sync"
+            );
+            Ok(manager)
+        })
     }
 
     fn reports_of<'a>(

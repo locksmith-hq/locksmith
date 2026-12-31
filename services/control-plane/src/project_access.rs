@@ -393,6 +393,9 @@ pub trait ProjectAccessSource: Send + Sync {
 
     /// The member `user` reports to now, who is asked first when they ask for access. `None` when they have no manager
     /// who can answer. The open build knows of none.
+    ///
+    /// Call it before the transaction writes an audit event: a build that first brings its managers up to date takes
+    /// its lock and then the audit log's, and the other way round two of them block each other.
     fn manager_of<'a>(
         &'a self,
         _c: &'a mut PgConnection,

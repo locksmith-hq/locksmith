@@ -2622,6 +2622,7 @@ dependencies = [
  "oauth2",
  "open",
  "plist",
+ "regex",
  "reqwest",
  "robius-authentication",
  "rusqlite",

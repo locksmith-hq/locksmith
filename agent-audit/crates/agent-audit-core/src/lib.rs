@@ -18,6 +18,7 @@ pub mod go;
 pub mod hooks;
 pub mod http2;
 pub mod keep;
+pub mod kinds;
 pub mod linux;
 pub mod listed;
 pub mod logs;

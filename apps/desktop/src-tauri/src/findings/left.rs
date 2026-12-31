@@ -1,8 +1,10 @@
 //! One secret that an agent left in a file, by what the recorder told of it: a name, a kind of key and the file it was
 //! copied from, never a value. Here it is looked for in the file as that is now, so that the user can have it taken out.
 
+use super::kinds::{KINDS, PRIVATE_KEY, is_printed};
 use super::{place, remove, scan};
 use crate::error::{Kind, Result, err};
+use regex::Regex;
 use std::ops::Range;
 use std::path::Path;
 use zeroize::Zeroizing;
@@ -68,7 +70,7 @@ pub fn is_out(path: &Path, secret: &Secret<'_>, by: By) -> bool {
     match by {
         By::Name => named(text, secret.name).is_empty(),
         By::Source => source(secret).is_some_and(|value| !text.contains(&*value)),
-        By::Kind => of_kind(path, text, secret).is_empty(),
+        By::Kind => of_kind(text, secret.kind).is_some_and(|all| all.is_empty()),
     }
 }
 
@@ -131,13 +133,28 @@ fn find_in(path: &Path, text: &str, secret: &Secret<'_>) -> Found {
             Found::No
         };
     }
-    match &of_kind(path, text, secret)[..] {
-        [] if secret.name.is_empty() && secret.kind.is_empty() => Found::Unsure,
-        [] => Found::No,
-        // One with a name of its own is another secret.
-        [key] if secret.name.is_empty() || key.name().is_none() => Found::Yes(By::Kind, key.cuts()),
-        _ => Found::Unsure,
+    if secret.kind.is_empty() && !secret.name.is_empty() {
+        return Found::No;
     }
+    let Some(all) = of_kind(text, secret.kind) else {
+        return Found::Unsure;
+    };
+    let Some(first) = all.first() else {
+        return Found::No;
+    };
+    // Every private key begins the same, so two of them are never one.
+    let is_one = all.len() == 1 || (secret.kind != PRIVATE_KEY && one_value(text, &all).is_some());
+    let file = file_name(path);
+    // One with a name of its own is another secret.
+    let other = |hit| !secret.name.is_empty() && place::place(&file, text, hit).is_some();
+    if !is_one || all.iter().any(other) {
+        return Found::Unsure;
+    }
+    if secret.kind == PRIVATE_KEY {
+        let cut = place::only_key(&file, text, first);
+        return Found::Yes(By::Kind, cut.map(|c| vec![c]));
+    }
+    cuts(path, text, &text[first.clone()], By::Kind, &all)
 }
 
 /// The value it has in the file it came from.
@@ -151,19 +168,21 @@ fn source(secret: &Secret<'_>) -> Option<Zeroizing<String>> {
     (value.len() >= SHORT).then(|| Zeroizing::new(value.to_owned()))
 }
 
-fn of_kind(path: &Path, text: &str, secret: &Secret<'_>) -> Vec<scan::Key> {
-    let file = scan::File {
-        path: path.to_owned(),
-        root: path.parent().unwrap_or(path).into(),
-    };
-    let mut keys = scan::keys(&file, text.as_bytes());
-    keys.retain(|k| k.rule == secret.kind);
-    keys
+/// Every key of this kind, in the form that the recorder knows it by. None for a kind that this app does not know.
+fn of_kind(text: &str, kind: &str) -> Option<Vec<Range<usize>>> {
+    let (_, form) = KINDS.iter().find(|k| k.0 == kind)?;
+    let form = Regex::new(form).ok()?;
+    let real = form.find_iter(text).filter(|m| !is_printed(m.as_str()));
+    Some(real.map(|m| m.range()).collect())
+}
+
+fn file_name(path: &Path) -> std::borrow::Cow<'_, str> {
+    path.file_name().unwrap_or_default().to_string_lossy()
 }
 
 /// Every place where `value` stands. `named`: those with the secret's own name.
 fn cuts(path: &Path, text: &str, value: &str, by: By, named: &[Range<usize>]) -> Found {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let name = file_name(path);
     let mut all = named.to_vec();
     if value.len() >= SHORT {
         for (at, _) in text.match_indices(value) {
@@ -216,13 +235,21 @@ fn named(text: &str, name: &str) -> Vec<Range<usize>> {
         let line = rest.lines().next().unwrap_or_default();
         let len = match quote {
             Some(q) => line.find(q)?,
-            None => line.find(char::is_whitespace).unwrap_or(line.len()),
+            None => bare(line),
         };
         // `$NAME` only says where to look for it.
         let from = text.len() - rest.len();
         (len > 0 && !line.starts_with('$')).then_some(from..from + len)
     };
     text.match_indices(name).filter_map(value).collect()
+}
+
+/// How long the value is that no quote of its own begins. In `-e "NAME=value"` the quote around it is not part of it.
+fn bare(line: &str) -> usize {
+    let word = line.split(char::is_whitespace).next().unwrap_or_default();
+    let quote = word.find(['"', '\'', '`']);
+    let ends = |at: &usize| !word[at + 1..].contains(char::is_alphanumeric);
+    quote.filter(ends).unwrap_or(word.len())
 }
 
 #[cfg(test)]
@@ -291,6 +318,12 @@ mod tests {
                 "run.txt",
                 format!("DB_PASS={VALUE}\nlogin \"{VALUE}\"\n"),
                 "DB_PASS=\nlogin \"\"\n".into(),
+            ),
+            // The quote around both is not part of it.
+            (
+                "run.sh",
+                format!("docker run app -e \"DB_PASS={VALUE}\"\nlogin '{VALUE}'\n"),
+                "docker run app -e \"DB_PASS=\"\nlogin ''\n".into(),
             ),
         ] {
             assert_eq!(
@@ -372,6 +405,41 @@ mod tests {
         let kind = "stripe-live-key";
         assert_eq!(out(&file, &two, "STRIPE_KEY", kind, none), Ok(rest.clone()));
         assert!(out(&file, &rest, "STRIPE_KEY", kind, none).is_err());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn every_kind_that_the_recorder_tells_is_found() {
+        let d = folder("kinds");
+        let long = "a1B2c3D4e5F6".repeat(8);
+        let upper = "Q7RT2WK9XB4MZ6PN";
+        for (kind, begins, rest) in [
+            ("aws-access-key-id", "AKIA", upper),
+            ("github-token", "ghp_", &long[..36]),
+            ("github-token", "github_pat_", &long[..82]),
+            ("gitlab-token", "glpat-", &long[..20]),
+            ("slack-token", "xoxb-", "1234567890-a1B2c3D4e5F6"),
+            ("stripe-live-key", "sk_live_", &long[..24]),
+            ("anthropic-api-key", "sk-ant-", &long[..40]),
+            ("openai-api-key", "sk-proj-", &long[..48]),
+            ("openai-api-key", "sk-svcacct-", &long[..48]),
+            ("gcp-api-key", "AIza", &long[..35]),
+            ("npm-token", "npm_", &long[..36]),
+            ("locksmith-token", "lsk_", &long[..32]),
+        ] {
+            let text = format!("PORT=1\n{begins}{rest}\n");
+            let left = out(&d.join("tmp.k"), &text, "", kind, Path::new(""));
+            assert_eq!(left, Ok("PORT=1\n".into()), "{begins}");
+        }
+        let key = |what: &str| format!("-----{what} RSA PRIVATE KEY-----\n");
+        let pem = format!("{}{long}\n{}", key("BEGIN"), key("END"));
+        let one = out(&d.join("k.pem"), &pem, "", PRIVATE_KEY, Path::new(""));
+        assert_eq!(one, Ok(String::new()));
+        let two = pem.repeat(2);
+        assert!(out(&d.join("k.pem"), &two, "", PRIVATE_KEY, Path::new("")).is_err());
+        // A newer recorder can know more of them.
+        let why = out(&d.join("tmp.k"), "x\n", "", "new-kind", Path::new("")).unwrap_err();
+        assert!(why.contains("not clear"));
         std::fs::remove_dir_all(d).unwrap();
     }
 

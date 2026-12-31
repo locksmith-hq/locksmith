@@ -1,6 +1,6 @@
 // The table of recordings, in the desktop app and in the console: a row for each conversation, which opens its page. The
 // console also says on which machine it was and whose. It knows nothing of where it is shown.
-import { Fragment, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { AgentLogo, agentLogoFor } from "@locksmith-hq/ui/agent-logo";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
@@ -103,7 +103,10 @@ const MatchLine = ({ m }: { m: Match }) => {
   // A long path is cut at its end, which is the name that was searched for.
   const said = m.kind === "file" || m.kind === "secret" ? nameOf(m.body) : home(m.body);
   return (
-    <span className="flex max-w-96 items-center gap-1.5 text-[13px] text-muted-foreground" title={plain(m.body)}>
+    <span
+      className="flex max-w-96 items-center in-data-resized:max-w-none gap-1.5 text-[13px] text-muted-foreground"
+      title={plain(m.body)}
+    >
       <Icon className="size-3.5 flex-none" aria-hidden="true" />
       <span className="truncate">{plain(said)}</span>
       <span className="-ml-1.5 flex-none">, {timesOf(m.times)}</span>
@@ -192,7 +195,7 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
   };
   return (
     <div className="@container">
-      <Table aria-label="Recordings">
+      <Table aria-label="Recordings" resizable="recordings">
         <TableHeader>
           <TableRow>
             <TableHead className="w-full">Recording</TableHead>
@@ -219,7 +222,7 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
               project && project !== name && (
                 <span
                   key="project"
-                  className="block max-w-72 truncate text-[13px] text-muted-foreground"
+                  className="block max-w-72 truncate in-data-resized:max-w-none text-[13px] text-muted-foreground"
                   title={plain(r.folder)}
                 >
                   {project}
@@ -228,75 +231,68 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
               r.matches?.[0] && <MatchLine key="match" m={r.matches[0]} />,
             ].filter(Boolean);
             const look = "line-clamp-2 text-left font-medium whitespace-normal wrap-anywhere";
-            return (
-              <Fragment key={r.key}>
-                {paused.has(r.key) && <PausedRow pauses={paused.get(r.key)!} />}
-                <TableRow data-row={r.key} className="cursor-pointer" onClick={(e) => press(e, r)}>
-                  <TableCell>
-                    <div className={`flex min-w-44 gap-2.5 ${under.length ? "items-start" : "items-center"}`}>
-                      <AgentIcon agent={r.agent} />
-                      <div className="min-w-0">
-                        {href ? (
-                          <a
-                            className={look}
-                            dir={readsFrom(name)}
-                            title={name}
-                            href={href(r)}
-                            onClick={() => p.open(r)}
-                          >
-                            {name}
-                          </a>
-                        ) : (
-                          <button
-                            type="button"
-                            className={`${look} cursor-pointer rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50`}
-                            dir={readsFrom(name)}
-                            title={name}
-                            onClick={() => p.open(r)}
-                          >
-                            {name}
-                          </button>
-                        )}
-                        {under}
-                      </div>
-                    </div>
-                  </TableCell>
-                  {machine && (
-                    <TableCell>
-                      <span className="block max-w-44 truncate" title={machine.name(r)}>
-                        {machine.name(r)}
-                      </span>
-                      {machine.user && (
-                        <span
-                          className="block max-w-44 truncate text-[13px] text-muted-foreground"
-                          title={machine.user(r)}
+            const row = (
+              <TableRow key={r.key} data-row={r.key} className="cursor-pointer" onClick={(e) => press(e, r)}>
+                <TableCell>
+                  <div className={`flex min-w-44 gap-2.5 ${under.length ? "items-start" : "items-center"}`}>
+                    <AgentIcon agent={r.agent} />
+                    <div className="min-w-0">
+                      {href ? (
+                        <a className={look} dir={readsFrom(name)} title={name} href={href(r)} onClick={() => p.open(r)}>
+                          {name}
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          className={`${look} cursor-pointer rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50`}
+                          dir={readsFrom(name)}
+                          title={name}
+                          onClick={() => p.open(r)}
                         >
-                          {machine.user(r)}
-                        </span>
+                          {name}
+                        </button>
                       )}
-                    </TableCell>
-                  )}
-                  <TableCell>{p.when(Date.parse(r.last_at))}</TableCell>
-                  <TableCell className={`tabular-nums ${room.duration}`}>{brief((r.worked + goesOn) / 1000)}</TableCell>
+                      {under}
+                    </div>
+                  </div>
+                </TableCell>
+                {machine && (
                   <TableCell>
-                    <StateBadge r={r} narrow />
-                  </TableCell>
-                  <TableCell>
-                    <SecretAmounts r={r} />
-                  </TableCell>
-                  <TableCell className={`text-muted-foreground ${room.activity}`} title={activityOf(r)}>
-                    <span className="block whitespace-nowrap">
-                      {activityOf(r.commands ? { commands: r.commands, files: 0, sites: 0 } : r, true)}
+                    <span className="block max-w-44 truncate in-data-resized:max-w-none" title={machine.name(r)}>
+                      {machine.name(r)}
                     </span>
-                    {!!r.commands && r.files + r.sites > 0 && (
-                      <span className="block text-[13px] whitespace-nowrap">
-                        {activityOf({ files: r.files, sites: r.sites }, true)}
+                    {machine.user && (
+                      <span
+                        className="block max-w-44 truncate in-data-resized:max-w-none text-[13px] text-muted-foreground"
+                        title={machine.user(r)}
+                      >
+                        {machine.user(r)}
                       </span>
                     )}
                   </TableCell>
-                </TableRow>
-              </Fragment>
+                )}
+                <TableCell>{p.when(Date.parse(r.last_at))}</TableCell>
+                <TableCell className={`tabular-nums ${room.duration}`}>{brief((r.worked + goesOn) / 1000)}</TableCell>
+                <TableCell>
+                  <StateBadge r={r} narrow />
+                </TableCell>
+                <TableCell>
+                  <SecretAmounts r={r} />
+                </TableCell>
+                <TableCell className={`text-muted-foreground ${room.activity}`} title={activityOf(r)}>
+                  <span className="block whitespace-nowrap">
+                    {activityOf(r.commands ? { commands: r.commands, files: 0, sites: 0 } : r, true)}
+                  </span>
+                  {!!r.commands && r.files + r.sites > 0 && (
+                    <span className="block text-[13px] whitespace-nowrap">
+                      {activityOf({ files: r.files, sites: r.sites }, true)}
+                    </span>
+                  )}
+                </TableCell>
+              </TableRow>
             );
+            const before = paused.get(r.key);
+            return before ? [<PausedRow key={`${r.key} paused`} pauses={before} />, row] : row;
           })}
         </TableBody>
       </Table>

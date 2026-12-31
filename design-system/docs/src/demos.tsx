@@ -1441,8 +1441,8 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
     <AvatarUploadDemo />,
   ],
   table: [
-    "A key register on a plate.",
-    <Table>
+    "A key register on a plate. With `resizable`, the edges of the columns can be moved.",
+    <Table resizable="demo">
       <TableHeader>
         <TableRow>
           <TableHead>Agent</TableHead>

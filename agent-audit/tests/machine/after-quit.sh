@@ -27,11 +27,9 @@ else
   app=/usr/bin/locksmith-desktop
   [ ! -e "$app" ] || { echo "the real app is on this computer" >&2; exit 2; }
 fi
-cp "$recorder" "$work/again"
+cp "$recorder" "$work/kept-recorder"
 leave() {
-  sudo "$work/again" uninstall >"$work/last" 2>&1 || tail -n 3 "$work/last"
-  # The next test on this computer must not find the choice.
-  sudo rm -f "$kept/after-quit"
+  sudo "$work/kept-recorder" uninstall >/dev/null 2>&1 || true
   [ -n "$mac" ] || sudo rm -f "$app"
   sudo rm -rf "$work"
 }
@@ -215,7 +213,7 @@ if [ -n "$mac" ]; then
   opens sixth; [ "$(quits sixth)" = ok ] || fail "the recorder did not hear the user quit"
   until_is paused 30 || fail "it did not end after the last Quit"
   ended || fail "its process is still there after the last Quit"
-  recorder="$work/again"
+  recorder="$work/kept-recorder"
   rm -rf Locksmith.app
   until_is off 240 || fail "the app is gone and the recorder is still installed"
   [ ! -e "$installed" ] || fail "the recorder's program is still there"
@@ -230,4 +228,5 @@ else
   [ "$(state)" = off ] || fail "uninstalled, it is $(state)"
 fi
 sudo grep -rq after-the-pause.txt "$kept" || fail "the recordings are gone"
+! sudo test -e "$kept/after-quit" || fail "the choice is still there for who installs it next"
 echo "after Quit: all good"

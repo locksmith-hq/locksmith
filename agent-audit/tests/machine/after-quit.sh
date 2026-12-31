@@ -159,7 +159,9 @@ echo "it starts when the app opens, tells the pause, and ends again"
 
 # Something else that asks wakes it, for a moment only.
 ask after-quit >/dev/null
-until_is paused 30; sleep 14
+sleep 2
+for _ in $(seq 30); do runs || break; sleep 1; done
+sleep 12
 ! runs && [ "$(state)" = paused ] || fail "a question kept it running"
 
 # To record more needs no password.

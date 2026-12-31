@@ -17,6 +17,7 @@ Each release publishes the images to `ghcr.io/locksmith-hq` and a `compose.yaml`
 | `gateway` | `ghcr.io/locksmith-hq/locksmith` | The gateway agents call, the only part that decrypts |
 | `keycloak` | `ghcr.io/locksmith-hq/locksmith-keycloak` | Sign-in |
 | `postgres` | `postgres` | The database |
+| `valkey` | `valkey/valkey` | From 0.2.0: agents' short-lived credentials, kept across restarts |
 
 One install holds one workspace. The first user to open the setup link becomes its owner; everyone else joins by
 invite. A [Helm chart](kubernetes.md), published with each release, runs the same services on Kubernetes.

@@ -56,21 +56,34 @@ Every call to an internal service is in the audit log with `network: internal` n
 
 ## Internal certificates
 
-The gateway checks https certificates against the certificates in its image. If your services use certificates from
-your own certificate authority, mount a PEM file with your authority and the public ones into the `gateway` service
-and point `SSL_CERT_FILE` at it, in `compose.override.yaml`:
+The gateway checks https certificates against the public authorities in its image. If your own certificate authority
+issued your services' certificates, put its PEM file in a `ca` folder next to `compose.yaml` and add the folder in
+`compose.override.yaml`:
 
 ```yaml
 services:
   gateway:
     environment:
-      SSL_CERT_FILE: /etc/locksmith/ca-bundle.pem
+      SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+      SSL_CERT_DIR: /etc/locksmith/ca
     volumes:
-      - ./ca-bundle.pem:/etc/locksmith/ca-bundle.pem:ro
+      - ./ca:/etc/locksmith/ca:ro
 ```
 
-`SSL_CERT_FILE` replaces the built-in list, so the file needs the public authorities too if agents also use public
-services.
+The gateway then trusts the public authorities and every certificate in that folder. With Helm, put the PEM files in a
+ConfigMap and set `gateway.caConfigMap` to its name.
 
-The `locksmith` service sends the webhooks you add in the console. If one of them goes to an internal address, give
-the `locksmith` service the same `SSL_CERT_FILE` and volume.
+## Security webhooks
+
+With the [Enterprise image](enterprise.md), the `locksmith` service, not the gateway, sends security webhooks. From
+0.2.0 they can go to an internal address: pass your list to that service too, in `compose.override.yaml`:
+
+```yaml
+services:
+  locksmith:
+    environment:
+      LOCKSMITH_INTERNAL_HOSTS: ${LOCKSMITH_INTERNAL_HOSTS:-}
+```
+
+If your own certificate authority issued the receiver's certificate, give the `locksmith` service the same two
+`SSL_CERT_*` settings and the same volume as the gateway above.

@@ -11,7 +11,7 @@ An install keeps its state in two Docker volumes. Back up both, at the same time
 | Volume | Mounted at | Holds |
 |---|---|---|
 | `locksmith_db` | `/var/lib/postgresql` in `postgres` | The database: Locksmith's data (secrets only as ciphertext) and sign-in's accounts |
-| `locksmith_data` | `/data` in `locksmith` and `gateway` | The keys made on first start (`/data/keys`) |
+| `locksmith_data` | `/data` in `locksmith` and `gateway` | The keys made on first start (`/data/keys`), an [Enterprise licence](enterprise.md) added in the console, and the GitHub App made under **Administration > Settings > GitHub App** (from 0.2.0) |
 
 The volume names start with the compose project's name, `locksmith`; `docker volume ls` shows them.
 
@@ -19,8 +19,8 @@ The volume names start with the compose project's name, `locksmith`; `docker vol
 - Whoever has both the database and the `data` volume can open every secret. Store backups encrypted, and somewhere
   other than the machine Locksmith runs on.
 - Keep `.env` with the backup: the restored database expects the same `POSTGRES_PASSWORD`.
-- The `valkey` volume needs no backup. It holds only sealed short-lived state: restored without it, people sign in
-  again and agents get new short-lived credentials.
+- The `valkey` volume (from 0.2.0) needs no backup. It holds only sealed short-lived state: restored without it, agents
+  get new short-lived credentials and, where cookie sign-in is on (`LOCKSMITH_OIDC_CLIENT_ID`), users sign in again.
 
 ## Keys backup
 
@@ -52,6 +52,8 @@ docker compose run --rm locksmith keys import /data/keys-backup.json
 
 `keys import` refuses to replace keys that are already there.
 
+A keys backup holds the keys only, not the licence or the GitHub App of the `data` volume.
+
 ## Back up
 
 Run these in the folder that holds `compose.yaml`, while Locksmith runs.
@@ -75,7 +77,8 @@ Run these in the folder that holds `compose.yaml`, while Locksmith runs.
 
 3. Copy `locksmith-db.sql`, `locksmith-data.tgz`, `.env` and `compose.yaml` to your backup store.
 
-The keys never change after the first start, but back the `data` volume up with every database dump anyway, so a
+The keys rarely change after the first start (an upgrade can add some, and three can be
+[replaced](settings.md#keys-made-on-first-start)). Back the `data` volume up with every database dump anyway, so a
 restore never pairs a database with the wrong keys.
 
 ## Restore
@@ -123,7 +126,8 @@ database `statefulset/locksmith-postgres`. With another release name, `kubectl g
 
 ### Keys
 
-Export the keys once, as on Docker. They never change, so one copy kept apart from the database dumps is enough:
+Export the keys, as on Docker, and again after an upgrade or after you replace one. Keep the copy apart from the
+database dumps:
 
 ```sh
 kubectl exec deploy/locksmith -c api -- locksmith keys export /data/keys-backup.json
@@ -169,7 +173,7 @@ Back up the database with the tools made for it:
 
 ### Data volume
 
-The exported keys above are enough to restore. For a copy of the whole volume, use
+The exported keys above are enough to open every secret. For a copy of the whole volume, use
 [volume snapshots](https://kubernetes.io/docs/concepts/storage/volume-snapshots/) if your storage supports them, or
 [Velero](https://velero.io/docs/) for the volume and the release's objects. A snapshot of the bundled database's
 volume (`db-locksmith-postgres-0`) is crash-consistent only: keep the dumps as well. Whoever reads backups that hold

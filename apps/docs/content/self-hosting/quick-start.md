@@ -9,7 +9,7 @@ runs: [self-hosted]
 Run Locksmith on one machine with Docker Compose. You need Docker with the Compose plugin (`docker compose version`
 works) and about 2 GB of free memory.
 
-The install has six containers:
+The install has six containers. Release 0.1.1 has the first four; `valkey` and `net` come with 0.2.0:
 
 | Service | Image | Port | What it does |
 |---|---|---|---|
@@ -17,7 +17,7 @@ The install has six containers:
 | `gateway` | `ghcr.io/locksmith-hq/locksmith` | 8081 | The gateway agents call, the only part that decrypts (`locksmith serve gateway`) |
 | `keycloak` | `ghcr.io/locksmith-hq/locksmith-keycloak` | 8180 | Sign-in |
 | `postgres` | `postgres` | none | The database, for Locksmith and for sign-in |
-| `valkey` | `valkey/valkey` | none | Console sessions and agents' short-lived credentials, kept on its own volume so a restart or an upgrade keeps them. The server and the gateway reach it on `127.0.0.1` |
+| `valkey` | `valkey/valkey` | none | Agents' short-lived credentials, kept on its own volume so a restart or an upgrade keeps them. The server and the gateway reach it on `127.0.0.1` |
 | `net` | `registry.k8s.io/pause` | 8080, 8081 | Does nothing: holds the network that `valkey`, `locksmith` and `gateway` share, and publishes their ports |
 
 ## Start Locksmith
@@ -94,8 +94,8 @@ server. To have Locksmith email invites and notifications, set the `SMTP_*` sett
 Agents reach Locksmith through `smith`, the command line. It is not in the Docker images: download it on each machine
 an agent runs on, from the same [release](https://github.com/locksmith-hq/locksmith/releases) as your
 `compose.yaml`, and check its signature first. [Install the CLI](../get-started/install-the-cli.md) has the commands for
-each platform. Then create an agent in the console (Agents, New agent): it shows the `smith login --agent` command with
-this install's addresses filled in.
+each platform. Then open **Agent Gateway > Agents** in the console and choose **New agent**: it shows the
+`smith login --agent` command with this install's addresses filled in.
 
 ## Use internal services
 
@@ -128,9 +128,7 @@ a `compose.override.yaml` next to it, which Docker Compose reads by itself:
 services:
   locksmith:
     environment:
-      SMTP_HOST: smtp.example.com
-      SMTP_PORT: "587"
-      SMTP_FROM: Locksmith <locksmith@example.com>
+      LOCKSMITH_UPDATE_CHECK: "0"
 ```
 
 Every setting is in the [Settings reference](settings.md).

@@ -9,7 +9,7 @@ runs: [self-hosted]
 On `localhost` the compose bundle works as it is. On any other address, put Locksmith behind a reverse proxy that
 serves https.
 
-## Why https
+## HTTPS is required
 
 The console seals each secret value in the browser before it leaves the page, and sign-in uses the browser's
 cryptography too. Browsers allow both only on a secure origin: an `https://` address, or `localhost`. On a plain
@@ -46,14 +46,16 @@ Then run `docker compose up -d`.
 - `LOCKSMITH_GATEWAY_URL` is the address agents use. The server itself calls the gateway inside the compose network
   (`LOCKSMITH_GATEWAY_INTERNAL_URL`, already set to `http://gateway:8081`), so the public address need not be
   reachable from the `locksmith` container.
-- Agents that use the gateway's MCP endpoint need its host name allowed: add
-  `LOCKSMITH_GATEWAY_MCP_ALLOWED_HOSTS: gateway.example.com` to the `gateway` service in `compose.override.yaml`, or
-  `/mcp` answers "Host header is not allowed". From 0.1.1 the gateway accepts the host of `LOCKSMITH_GATEWAY_URL` by
-  itself, and the setting is needed only for other names.
+- The gateway's MCP endpoint (`/mcp`) accepts the host of `LOCKSMITH_GATEWAY_URL` by itself. If agents also reach it by
+  another name, add that name to `LOCKSMITH_MCP_ALLOWED_HOSTS` in `.env`, or `/mcp` answers "Host header is not
+  allowed".
 
 The proxy must pass the original host and send `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`: the
 sign-in service builds its links from them.
-Locksmith also limits requests per client address (see the `LOCKSMITH_RATE_LIMIT_*` settings), and behind a proxy it
+
+### Client addresses
+
+From 0.2.0, Locksmith limits requests per client address (see the `LOCKSMITH_RATE_LIMIT_*` settings). Behind a proxy it
 takes that address from the right-most `X-Forwarded-For` entry. A proxy that sends none leaves requests unlimited by
 address. An [IP allowlist](../sign-in/ip-allowlist.md) and an agent's own IP allow-list use the same address, so with
 either one the server's port must be reachable through the proxy only. When `X-Forwarded-For` does not end with the
@@ -63,9 +65,9 @@ as well, so without it both lists use the proxy's own address.
 
 ### HSTS
 
-When `LOCKSMITH_URL` starts with `https://`, the server sends `Strict-Transport-Security: max-age=31536000` with the
-console and the API, so browsers use https for that host only, for a year. It sets no `includeSubDomains` and no
-`preload`: add those at your proxy only if every host under your domain serves https. Set `LOCKSMITH_HSTS: "0"` under
+From 0.2.0, when `LOCKSMITH_URL` starts with `https://`, the server sends `Strict-Transport-Security: max-age=31536000`
+with the console and the API, so browsers use https for that host only, for a year. It sets no `includeSubDomains` and
+no `preload`: add those at your proxy only if every host under your domain serves https. Set `LOCKSMITH_HSTS: "0"` under
 the `locksmith` service to stop sending it, for example when your proxy sets the header itself.
 
 ## Caddy
@@ -131,10 +133,10 @@ as they are sent.
 
 ## Live updates
 
-The console refreshes itself when something changes: each open tab keeps one request to `/v1/live/stream` open, and the
-server sends a line on it at least every 15 seconds. The Caddy and nginx examples above need nothing more, because the
-server asks the proxy not to buffer that answer. Another proxy must pass it on as it is sent, without buffering or
-compressing it, and must allow a response to be silent for longer than 15 seconds.
+From 0.2.0, the console refreshes itself when something changes: each open tab keeps one request to `/v1/live/stream`
+open, and the server sends a line on it at least every 15 seconds. The Caddy and nginx examples above need nothing more,
+because the server asks the proxy not to buffer that answer. Another proxy must pass it on as it is sent, without
+buffering or compressing it, and must allow a response to be silent for longer than 15 seconds.
 
 When the stream cannot get through, the console shows "Live updates are off" at the top. Everything else keeps working,
 and a page reads again when it is opened or when you press that button.

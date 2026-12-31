@@ -168,6 +168,10 @@ SELECT p.id, r.name, r.agent, r.folder, r.lines, r.ended, p.id = r.now, p.conver
     iif(k.calls = 0, NULL, iif(max(k.by_hook, k.by_log) > 0, max(k.by_hook, k.by_log), k.by_model))
 FROM recording r JOIN part p ON p.recording = r.id JOIN talk k ON k.id = p.talk WHERE r.user = ?1";
 
+/// Of `PARTS`: those that changed since, and those that may be at work now, of which also time is told. Asked so, and not
+/// with an `OR`, only these are looked at, however many recordings there are.
+const CHANGED: &str = "p.id IN (SELECT id FROM part WHERE changed > ?2 UNION ALL SELECT now FROM recording WHERE NOT ended)";
+
 impl Part {
     fn of(r: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
@@ -286,9 +290,7 @@ fn changes(db: &Connection, folder: &Path, who: &str, after: Option<&str>) -> An
     })];
     let parts = list(
         db,
-        &format!(
-            "{PARTS} AND (p.changed > ?2 OR NOT r.ended AND p.id = r.now) ORDER BY r.name DESC, p.id"
-        ),
+        &format!("{PARTS} AND {CHANGED} ORDER BY r.name DESC, p.id"),
         params![who, since.unwrap_or(-1)],
         Part::of,
     )?;
@@ -1750,5 +1752,20 @@ mod tests {
         );
         // The answer of another index says nothing of this one.
         assert_eq!(ask(&json!("other-1")).0["all"], true);
+    }
+
+    #[test]
+    fn who_asks_again_does_not_have_every_recording_looked_at() {
+        let f = Fake::new();
+        let db = reader(f.path()).unwrap();
+        let sql = format!("EXPLAIN QUERY PLAN {PARTS} AND {CHANGED}");
+        let steps = list(&db, &sql, params!["dana", 1], |r| r.get::<_, String>(3)).unwrap();
+        let has = |what: &str| steps.iter().any(|s| s.contains(what));
+        assert!(has("part_changed (changed>?)"), "{steps:#?}");
+        assert!(!has("SCAN p"), "{steps:#?}");
+        assert!(
+            !steps.iter().any(|s| s == "SCAN r" || s == "SCAN k"),
+            "{steps:#?}"
+        );
     }
 }

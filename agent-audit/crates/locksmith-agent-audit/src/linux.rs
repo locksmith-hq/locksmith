@@ -637,10 +637,12 @@ impl Events {
                     events: libc::POLLIN,
                     revents: 0,
                 };
-                // Full: what is in the kernel would end the wait at once.
+                // The kernel ends the wait when there is something, so a quiet computer is left alone. Full: what is in the
+                // kernel would end it at once.
                 let full = held.load(Ordering::Relaxed) >= WAITING_MOST;
+                let most = if full { 20 } else { 1000 };
                 // SAFETY: one valid entry, or none, for the time of the call.
-                unsafe { libc::poll(&raw mut p, u64::from(!full), 20) };
+                unsafe { libc::poll(&raw mut p, u64::from(!full), most) };
             }
         });
         Self { from, waiting }

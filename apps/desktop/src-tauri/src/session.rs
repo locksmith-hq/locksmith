@@ -625,12 +625,14 @@ fn offered(providers: &[String], way: &Way) -> Result<()> {
         Way::Email => names[2],
         Way::Sso(_) => return Ok(()),
     };
-    if providers.is_empty() || providers.iter().any(|p| p == chosen.0) {
+    let known = |id: &str| providers.iter().any(|p| p == id);
+    // A list of only names this app does not know says nothing, as in the console.
+    if known(chosen.0) || !names.iter().any(|(id, _)| known(id)) {
         return Ok(());
     }
     let others: Vec<_> = names
         .iter()
-        .filter(|(id, _)| providers.iter().any(|p| p == id))
+        .filter(|(id, _)| known(id))
         .map(|(_, name)| *name)
         .collect();
     Err(err(

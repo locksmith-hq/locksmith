@@ -251,6 +251,10 @@ async fn a_new_project_with_room_for_two_environments_gets_development_and_produ
     .await;
     let q = id(&project(&w, a, "c").await.expect(StatusCode::CREATED).body);
     assert_eq!(made(&q).await, two[..1]);
+    // The saved list is still shown whole, so saving the settings loses none of it.
+    let whole = w.anonymous().dev(a).get(DEFAULTS).await;
+    let whole = whole.expect(StatusCode::OK).body.clone();
+    assert_eq!(names(&whole), ["development", "production"]);
 }
 
 #[tokio::test]

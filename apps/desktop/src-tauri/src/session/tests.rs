@@ -351,6 +351,17 @@ fn a_way_the_console_does_not_offer_opens_no_browser() {
 }
 
 #[test]
+fn a_list_of_unknown_ways_to_sign_in_refuses_none() {
+    let offers = |list: &[&str], way: &Way| {
+        let list: Vec<String> = list.iter().map(|p| (*p).to_owned()).collect();
+        offered(&list, way).is_ok()
+    };
+    assert!(offers(&[], &Way::Github));
+    assert!(offers(&["okta", ""], &Way::Github));
+    assert!(!offers(&["okta", "google"], &Way::Github));
+}
+
+#[test]
 fn a_browser_that_never_comes_back_times_out() {
     struct Closed;
     impl Browser for Closed {

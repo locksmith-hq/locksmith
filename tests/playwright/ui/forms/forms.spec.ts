@@ -205,7 +205,7 @@ const FORMS: Form[] = [
     file: "AccessRequests.tsx",
     name: "Ask for more time",
     at: "#/approvals",
-    open: [/Has access/, "Ask for more time"],
+    open: [/Set up the new checkout/, "Ask for more time"],
   },
   { file: "AgentSignInCard.tsx", name: "Agent sign-in length", at: "#/access/settings", open: ["Change"] },
   { file: "HoldsCard.tsx", name: "Pause activity", at: "#/settings/controls", open: ["Pause activity"] },

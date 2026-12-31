@@ -28,6 +28,8 @@ const EN = {
   filterBy: (what: string) => `Filter by ${what}`,
   selectAllRows: "Select all rows",
   selectRow: (name: string) => `Select ${name}`,
+  resizeColumn: "Resize column",
+  resizeColumnHow: "Drag to resize, double-click to reset",
   nothingToShow: "Nothing to show.",
   actionsFor: (noun: string) => `Actions for selected ${noun}`,
   holdToConfirm: "Press and hold to confirm.",

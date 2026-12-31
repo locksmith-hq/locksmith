@@ -66,9 +66,16 @@ const complete = {
   began_at: "2026-12-26T10:00:00Z",
   last_at: "2026-12-26T10:35:12Z",
 };
-const changed = { ...complete, id: "rec_2", agent: "Claude Code", folder: "", changed_at: "2026-12-26T11:00:00Z" };
+const changed = {
+  ...complete,
+  id: "rec_2",
+  name: "b.jsonl",
+  agent: "Claude Code",
+  folder: "",
+  changed_at: "2026-12-26T11:00:00Z",
+};
 const cut = { ...complete, id: "rec_3", name: "c.jsonl", cut_at: "2026-12-26T11:30:00Z" };
-const running = { ...complete, id: "rec_4", ended: false };
+const running = { ...complete, id: "rec_4", name: "d.jsonl", ended: false };
 
 let features: string[];
 let recordings: Array<
@@ -308,7 +315,13 @@ const loadOlder = async () => userEvent.click(await screen.findByText("Load olde
 
 test("each recording is a row with its name, how long it is, its state and what it changed", async () => {
   const now = new Date().toISOString();
-  recordings = [{ ...running, last_at: now, began_at: now }, complete, changed, cut, { ...running, id: "rec_quiet" }];
+  recordings = [
+    { ...running, last_at: now, began_at: now },
+    complete,
+    changed,
+    cut,
+    { ...running, id: "rec_quiet", name: "e.jsonl" },
+  ];
   render(<Page go={() => {}} />);
   const items = await cards();
   expect(items).toHaveLength(5);
@@ -407,6 +420,102 @@ test("the last active is on top, also among the conversations of an agent that s
   expect(items.map((i) => i.querySelector("button")!.textContent)).toEqual(["third", "short", "second", "first"]);
 });
 
+test("rows keep their places while agents work, a new recording comes on top, and the next visit orders them anew", async () => {
+  const talk = (body: string, last_at: string, files = 1) => ({
+    ...complete,
+    conversation: { body, count: 3 },
+    folder: `/p/${body}`,
+    last_at,
+    files,
+  });
+  const names = async () => (await cards()).map((i) => i.querySelector("button")!.textContent);
+  recordings = [talk("one", "2026-12-28T09:03:00Z"), talk("two", "2026-12-28T09:02:00Z")];
+  const { unmount } = render(<Page go={() => {}} />);
+  await waitFor(async () => expect(await names()).toEqual(["one", "two"]));
+  recordings = [talk("two", "2026-12-28T09:05:00Z", 88), talk("one", "2026-12-28T09:04:00Z")];
+  await tell("live", ["recordings"]);
+  await waitFor(async () => expect((await cards())[1]).toHaveTextContent("88"));
+  expect(await names()).toEqual(["one", "two"]);
+  recordings = [talk("new", "2026-12-28T09:06:00Z"), ...recordings];
+  await tell("live", ["recordings"]);
+  await waitFor(async () => expect(await names()).toEqual(["new", "one", "two"]));
+  unmount();
+  render(<Page go={() => {}} />);
+  await waitFor(async () => expect(await names()).toEqual(["new", "two", "one"]));
+});
+
+test("nothing new comes in under the pointer, and the list can be sorted again", async () => {
+  const names = async () => (await cards()).map((i) => i.querySelector("button")!.textContent);
+  const one = (name: string, last_at: string, began_at = "2026-12-28T08:00:00Z") => ({
+    ...complete,
+    id: name,
+    name,
+    folder: `/p/${name}`,
+    began_at,
+    last_at,
+  });
+  recordings = [one("a", "2026-12-28T09:03:00Z"), one("b", "2026-12-28T09:02:00Z")];
+  render(<Page go={() => {}} />);
+  const [first] = await cards();
+  expect(screen.queryByRole("button", { name: "Sort by latest" })).not.toBeInTheDocument();
+  fireEvent.pointerMove(first!, { pointerType: "mouse" });
+  const late = "2026-12-28T09:09:00Z";
+  recordings = [one("c", "2026-12-28T09:08:00Z"), one("b", late), one("a", "2026-12-28T09:03:00Z")];
+  await tell("live", ["recordings"]);
+  await screen.findByRole("button", { name: "1 new" });
+  expect(await names()).toEqual(["a", "b"]);
+  fireEvent.pointerLeave(first!.closest("table")!.parentElement!.parentElement!.parentElement!);
+  await waitFor(async () => expect(await names()).toEqual(["c", "a", "b"]));
+  await userEvent.click(screen.getByRole("button", { name: "Sort by latest" }));
+  expect(await names()).toEqual(["b", "c", "a"]);
+  expect(screen.queryByRole("button", { name: "Sort by latest" })).not.toBeInTheDocument();
+});
+
+test("a row that changes lights up once, and one that only goes on does not", async () => {
+  const lit: string[] = [];
+  const animate = vi.fn(function (this: HTMLElement, frames: object) {
+    if ("backgroundColor" in frames) lit.push(this.dataset.row!);
+  });
+  Object.assign(HTMLElement.prototype, { animate });
+  try {
+    recordings = [complete, cut];
+    render(<Page go={() => {}} />);
+    await waitFor(async () => expect(await cards()).toHaveLength(2));
+    recordings = [
+      { ...complete, files: 71 },
+      { ...cut, last_at: "2026-12-26T10:36:00Z" },
+    ];
+    await tell("live", ["recordings"]);
+    await waitFor(() => expect(lit).toEqual([complete.id]));
+    recordings = [{ ...complete, files: 72 }, cut];
+    await tell("live", ["recordings"]);
+    await waitFor(async () => expect((await cards())[0]).toHaveTextContent("72"));
+    expect(lit).toEqual([complete.id]);
+  } finally {
+    Reflect.deleteProperty(HTMLElement.prototype, "animate");
+  }
+});
+
+test("the list can show only the agents that run now", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    const now = new Date().toISOString();
+    recordings = [{ ...running, last_at: now, open: true, working: true }, complete];
+    render(<Page go={() => {}} />);
+    await waitFor(async () => expect(await cards()).toHaveLength(2));
+    await userEvent.click(screen.getByRole("button", { name: /^Filter/ }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Running" }));
+    await waitFor(async () => expect(await cards()).toHaveLength(1));
+    expect(looked).toEqual([]);
+    // It goes when it gets quiet, though nothing tells of that.
+    vi.setSystemTime(Date.now() + 40 * 60_000);
+    await act(() => vi.advanceTimersByTimeAsync(16_000));
+    expect(screen.queryByRole("table", { name: "Recordings" })).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("what the user reads further down stays where it is when more comes in above it", async () => {
   recordings = [complete, cut];
   render(<Window />);
@@ -419,11 +528,16 @@ test("what the user reads further down stays where it is when more comes in abov
   top = 140;
   recordings = [{ ...changed, last_at: "2026-12-26T12:00:00Z" }, ...recordings];
   await tell("live", ["recordings"]);
-  await waitFor(async () => expect(await cards()).toHaveLength(3));
-  expect(main.scrollTop).toBeGreaterThanOrEqual(400);
+  expect(await screen.findByRole("button", { name: "1 new" })).toBeInTheDocument();
+  expect(await cards()).toHaveLength(2);
+  expect((await cards())[1]).toBe(row);
+  await userEvent.click(screen.getByRole("button", { name: "1 new" }));
+  expect(await cards()).toHaveLength(3);
+  expect(main.scrollTop).toBe(0);
+  expect(screen.queryByRole("button", { name: "1 new" })).not.toBeInTheDocument();
 });
 
-test("a row that goes to the top while the user reads there does not take them along", async () => {
+test("an agent that is started again while the user reads its row does not take it away", async () => {
   recordings = [complete, { ...changed, last_at: "2026-12-24T12:00:00Z" }, { ...cut, last_at: "2026-12-23T12:00:00Z" }];
   render(<Window />);
   const [, read, next] = await cards();
@@ -434,10 +548,11 @@ test("a row that goes to the top while the user reads there does not take them a
   next!.getBoundingClientRect = () => ({ top: 60, bottom: 80 }) as DOMRect;
   main.scrollTop = 300;
   fireEvent.scroll(main);
-  at = -260;
-  recordings = recordings.map((r) => (r.id === changed.id ? { ...r, last_at: "2026-12-29T12:00:00Z" } : r));
+  const again = { began_at: "2026-12-29T11:59:00Z", last_at: "2026-12-29T12:00:00Z" };
+  recordings = recordings.map((r) => (r.id === changed.id ? { ...r, ...again } : r));
   await tell("live", ["recordings"]);
-  await waitFor(async () => expect((await cards())[0]).toBe(read));
+  await screen.findByRole("button", { name: "1 new" });
+  expect((await cards())[1]).toBe(read);
   expect(main.scrollTop).toBe(300);
 });
 
@@ -1914,8 +2029,8 @@ test("the sidebar number counts what needs a look, until it was opened", async (
   recordings = [
     complete,
     changed,
-    { ...complete, id: "rec_r", secret_reads: ["/p/.env"] },
-    { ...complete, id: "rec_t", secret_tries: ["/p/.env"] },
+    { ...complete, id: "rec_r", name: "r.jsonl", secret_reads: ["/p/.env"] },
+    { ...complete, id: "rec_t", name: "t.jsonl", secret_tries: ["/p/.env"] },
   ];
   localStorage.setItem("locksmith.recordings.seen", "not json");
   const { result } = renderHook(() => useCount());

@@ -42,6 +42,8 @@ import {
   Plug,
   Radio,
   Search,
+  ArrowDownWideNarrow,
+  ArrowUp,
   ShieldCheck,
   Terminal,
   Workflow,
@@ -55,6 +57,7 @@ import { useRead, type Topic } from "../../lib/read";
 import { Cut } from "./cut";
 import { Effects, quietOf, stopped } from "./effects";
 import { useHold } from "./hold";
+import { useFlash, useOrder } from "./live";
 import { namesOf, type Name } from "./listed";
 import { Appears, Unfolds } from "./moving";
 import {
@@ -95,10 +98,10 @@ import {
   type Looking,
 } from "./recordings-search";
 import { Sites } from "./recordings-sites";
-import { AgentIcon, FIRST_PAGE, OlderRecordings, RecordingsTable, calledOf, type At } from "./recordings-table";
+import { AgentIcon, FIRST_PAGE, OlderRecordings, RecordingsTable, calledOf, useNow, type At } from "./recordings-table";
 import { Overloaded } from "./late";
 import { filesChanged, filesRead, folderOf, type Step } from "./recordings-steps";
-import { SECRETS, isAmong, isIdle } from "./recordings-state";
+import { SECRETS, STATUS, isAmong, isIdle, isIn, type State } from "./recordings-state";
 import { Secrets, happenedIn, type Happened } from "./secrets";
 import { readAfterQuit, usePauses } from "./after-quit";
 import { ThisComputer, TopBanner, useHere } from "./this-computer";
@@ -1086,6 +1089,8 @@ function useRecordings(query: Query) {
     known,
     error,
     again,
+    /** What it answers. */
+    answers: got?.key,
     /** Whether what is shown answers what is asked now. */
     fresh: got?.key === key,
     /** Whether it was read on this visit, not only remembered from the last one. */
@@ -1122,6 +1127,9 @@ interface Handed {
 }
 const HANDED = "recordings handed";
 
+const NONE: Talk[] = [];
+const STATUSES = ["recording", "idle", "complete", "cut", "stopped", "changed"].map((s) => STATUS[s as State].label);
+
 const FADED = { opacity: 0 };
 const SHOWN = { opacity: 1, transition: { duration: 0.18 } };
 
@@ -1149,11 +1157,35 @@ export function Page({ go }: { go: (page: string) => void }) {
   const plan = useRead(entitled, [], PLAN_NOW);
   const here = useHere();
   const pauses = usePauses(here.data?.state);
-  const { data: all, known, error, again, fresh, more, loading, failed, loadMore } = useRecordings(query);
+  // A status changes with every moment, so it is picked here: the server is not asked for it.
+  const sent = useMemo(() => {
+    const { status: _, ...rest } = picks;
+    return { words, picks: rest };
+  }, [words, picks]);
+  const {
+    data: all,
+    answers,
+    current,
+    known,
+    error,
+    again,
+    fresh,
+    more,
+    loading,
+    failed,
+    loadMore,
+  } = useRecordings(sent);
+  const now = useNow(!!picks.status?.length);
   // The server tells which have to do with secrets, not what became of them.
   const found = useMemo(
-    () => all && conversationsOf(all).filter((r) => !picks.secrets?.length || isAmong(r, picks.secrets)),
-    [all, picks.secrets],
+    () =>
+      all &&
+      conversationsOf(all).filter(
+        (r) =>
+          (!picks.secrets?.length || isAmong(r, picks.secrets)) &&
+          (!picks.status?.length || isIn(r, picks.status, now / 1000)),
+      ),
+    [all, picks.secrets, picks.status, now],
   );
   // An agent that was only opened has nothing to tell. A search still finds it.
   const idles = useMemo(() => (askedIn(query) ? [] : (found ?? []).filter(isIdle)), [found, query]);
@@ -1162,7 +1194,17 @@ export function Page({ go }: { go: (page: string) => void }) {
     [found, idle, idles],
   );
   const page = useRef<HTMLDivElement>(null);
-  useHold(page, "tbody > tr");
+  const { down, up } = useHold(page, "tbody > tr");
+  const [pointing, setPointing] = useState(false);
+  // What was remembered from the last visit is old: the first answer on this one orders it.
+  const list = JSON.stringify([answers, picks.status, picks.secrets, idle, current]);
+  const { rows, waiting, stale, sort } = useOrder(data ?? NONE, list, down || pointing || at.page > 1);
+  useFlash(page, rows, list);
+  const toTop = () => {
+    up();
+    setPointing(false);
+    setAt((had) => ({ ...had, page: 1 }));
+  };
   // The list after a wait fades in. One that was remembered is there.
   const waited = useRef(!data);
   const searching = !!askedIn(query);
@@ -1191,32 +1233,49 @@ export function Page({ go }: { go: (page: string) => void }) {
       {here.data?.state === "on" && <Overloaded />}
       <ThisComputer here={here} free={free} onChange={again} />
       {(known.length > 0 || searching) && (
-        <FilterBar
-          className="mb-5"
-          defaultValue={picks}
-          onChange={(next) => ask({ picks: next })}
-          filters={[
-            { key: "did", label: "Action", options: DID },
-            { key: "secrets", label: "Secrets", options: TELLS, single: true },
-            { key: "agent", label: "Agent", options: options((r) => called(r.agent), picks.agent) },
-            { key: "project", label: "Project", options: options(projectOf, picks.project) },
-            { key: "when", label: "When", options: WHEN, single: true },
-          ]}
-        >
-          <InputGroup className="w-80 max-w-full">
-            <InputGroupAddon>
-              <Search />
-            </InputGroupAddon>
-            <InputGroupInput
-              type="search"
-              aria-label="Search recordings"
-              placeholder="Name, site, file or command"
-              maxLength={200}
-              value={typed}
-              onChange={(e) => setTyped(e.target.value)}
-            />
-          </InputGroup>
-        </FilterBar>
+        <div className="mb-5 flex flex-wrap items-center gap-2">
+          <FilterBar
+            defaultValue={picks}
+            onChange={(next) => ask({ picks: next })}
+            filters={[
+              { key: "did", label: "Action", options: DID },
+              { key: "status", label: "Status", options: STATUSES },
+              { key: "secrets", label: "Secrets", options: TELLS, single: true },
+              { key: "agent", label: "Agent", options: options((r) => called(r.agent), picks.agent) },
+              { key: "project", label: "Project", options: options(projectOf, picks.project) },
+              { key: "when", label: "When", options: WHEN, single: true },
+            ]}
+          >
+            <InputGroup className="w-80 max-w-full">
+              <InputGroupAddon>
+                <Search />
+              </InputGroupAddon>
+              <InputGroupInput
+                type="search"
+                aria-label="Search recordings"
+                placeholder="Name, site, file or command"
+                maxLength={200}
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+              />
+            </InputGroup>
+          </FilterBar>
+          {stale && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="ml-auto"
+              onClick={() => {
+                toTop();
+                sort();
+              }}
+            >
+              <ArrowDownWideNarrow />
+              Sort by latest
+            </Button>
+          )}
+        </div>
       )}
       {searching && data.length > 0 && (
         <p className="m-0 mb-4 text-sm text-muted-foreground" role="status">
@@ -1230,19 +1289,32 @@ export function Page({ go }: { go: (page: string) => void }) {
       {data.length === 0 ? (
         none
       ) : (
-        <RecordingsTable
-          rows={data}
-          // Among what a search found they would say nothing.
-          pauses={searching ? undefined : pauses}
-          at={at}
-          onAt={setAt}
-          when={(ms) => <TimeStamp at={ms} />}
-          open={(r) => {
-            const looking = lookingIn(r, { did: didOf(picks.did), words });
-            remembered().set(HANDED, { recording: r, looking } satisfies Handed);
-            go(`recordings/${r.key}`);
-          }}
-        />
+        <div onPointerMove={(e) => setPointing(e.pointerType === "mouse")} onPointerLeave={() => setPointing(false)}>
+          <div className="pointer-events-none sticky top-12 z-10 flex h-0 justify-center">
+            {waiting > 0 && (
+              <Appears className="pointer-events-auto -mt-9 h-fit">
+                <Button type="button" size="sm" className="shadow-md" onClick={toTop}>
+                  <ArrowUp />
+                  {waiting} new
+                </Button>
+              </Appears>
+            )}
+          </div>
+          <RecordingsTable
+            rows={rows}
+            ordered
+            // Among what a search found they would say nothing.
+            pauses={searching ? undefined : pauses}
+            at={at}
+            onAt={setAt}
+            when={(ms) => <TimeStamp at={ms} />}
+            open={(r) => {
+              const looking = lookingIn(r, { did: didOf(picks.did), words });
+              remembered().set(HANDED, { recording: r, looking } satisfies Handed);
+              go(`recordings/${r.key}`);
+            }}
+          />
+        </div>
       )}
       {failed && (
         <div className="mt-4">

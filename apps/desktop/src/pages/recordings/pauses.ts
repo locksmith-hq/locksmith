@@ -23,3 +23,14 @@ export function saidOf(pauses: Pause[], now = Date.now()): string {
   if (to - from < MINUTE) return `Not recorded for a moment at ${at(from)}.`;
   return `Not recorded from ${at(from)} to ${at(to)}.`;
 }
+
+/** Above which row each stands: the first that ended before it. Newer ones are above, but a row keeps its place while its
+ * agent works. One from before all rows has none. */
+export function pausesAbove(rows: { key: string; last_at: string }[], pauses: Pause[] = []): Map<string, Pause[]> {
+  const above = new Map<string, Pause[]>();
+  for (const p of pauses) {
+    const row = rows.find((r) => Date.parse(r.last_at) <= p.from);
+    if (row) above.set(row.key, [...(above.get(row.key) ?? []), p]);
+  }
+  return above;
+}

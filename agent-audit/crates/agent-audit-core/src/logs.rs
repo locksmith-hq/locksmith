@@ -4,6 +4,7 @@
 use crate::hooks::{AGENTS, asks};
 use crate::row::{Act, Source};
 use crate::sqlite;
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek};
@@ -22,6 +23,27 @@ pub enum Shape {
     Names,
 }
 
+/// Where in a home folder the Claude app keeps a file for each conversation, two folders down. It gives conversations names
+/// that Claude Code does not always write in its own session file.
+pub const APP: &str = "Library/Application Support/Claude/claude-code-sessions";
+
+/// Whether this is such a file.
+pub fn is_apps(path: &str) -> bool {
+    let mut parts = path.rsplit('/');
+    let name = parts.next().unwrap_or("");
+    name.starts_with("local_")
+        && name.ends_with(".json")
+        && parts.nth(2) == Some("claude-code-sessions")
+}
+
+/// What is read of it. The rest, such as the settings of connectors, is skipped and never kept in memory.
+#[derive(Deserialize)]
+struct InApp {
+    #[serde(rename = "cliSessionId")]
+    session: String,
+    title: Option<String>,
+}
+
 /// Whether an agent may keep its session in a file with this name.
 pub fn shape(path: &str) -> Option<Shape> {
     let low = path.replace('\\', "/").to_ascii_lowercase();
@@ -29,7 +51,8 @@ pub fn shape(path: &str) -> Option<Shape> {
     let name = parts.next()?;
     let (folder, above) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     // Codex has one list for all its conversations, Copilot and Cline a file in the folder of each.
-    if name == "session_index.jsonl"
+    if is_apps(path)
+        || name == "session_index.jsonl"
         || name == "workspace.yaml" && above == "session-state"
         || above == "sessions" && name.strip_suffix(".json") == Some(folder)
     {
@@ -650,6 +673,9 @@ impl Log {
 
     /// A file that only says what conversations are called.
     pub fn list(&mut self, all: &str) {
+        if let Ok(InApp { session, title }) = serde_json::from_str(all) {
+            return self.called(&session, &title.unwrap_or_default(), false);
+        }
         let mut each = serde_json::from_str::<Value>(all).into_iter().peekable();
         if each.peek().is_some() {
             each.for_each(|v| self.name_in(&v));
@@ -1267,10 +1293,16 @@ mod tests {
         assert_eq!(copilot("'It''s: here'"), ["b7: It's: here"]);
         assert_eq!(copilot(r#""a \"b\"""#), [r#"b7: a "b""#]);
         assert!(copilot("|-").is_empty() && list("name: x\n").is_empty());
+        let app =
+            r#"{"sessionId":"local_1","cliSessionId":"a","title":"Test it","titleSource":"auto"}"#;
+        assert_eq!(list(app), ["a: Test it"]);
+        assert!(list(r#"{"sessionId":"local_1","cliSessionId":"a"}"#).is_empty());
         for (path, is) in [
             ("/h/.codex/session_index.jsonl", true),
             ("/h/.copilot/session-state/b7/workspace.yaml", true),
             ("/h/.cline/data/sessions/1_a/1_a.json", true),
+            ("/h/Claude/claude-code-sessions/a/b/local_1.json", true),
+            ("/h/Claude/claude-code-sessions/local_1.json", false),
             ("/w/workspace.yaml", false),
             ("/h/.cline/data/sessions/1_a/1_a.messages.json", false),
             ("/h/.claude/sessions/30269.json", false),

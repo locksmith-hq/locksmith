@@ -188,6 +188,8 @@ struct Named {
     told: Option<String>,
     /// What each file calls it: only a file that changes its name has something new to say.
     by: HashMap<String, String>,
+    /// When the file of the Claude app for it was looked for. `u64::MAX` once it is known.
+    looked: u64,
 }
 
 /// A file that an agent may keep its session in.
@@ -204,6 +206,9 @@ struct Kept {
 
 /// How often those are looked at, and how much is read at once.
 const LOOKED: u64 = 1_000_000_000;
+/// How often the file of the Claude app is looked for, and among how many.
+const LOOKED_IN_APP: u64 = 10_000_000_000;
+const MOST_IN_APP: usize = 20_000;
 const AT_ONCE: u64 = 64 << 20;
 
 /// A tool call that asks to read a file with secrets. An agent that is not allowed to says so to nobody: no file is opened,
@@ -1102,7 +1107,78 @@ impl Sink {
         for r in rows {
             self.put(root, r);
         }
+        self.in_app(root);
         self.titles(root);
+    }
+
+    /// Finds the file in which the Claude app keeps the name of a conversation. The app is no program of the agent, so
+    /// nothing tells that it writes there. Once found, the file is followed like the agent's own.
+    fn in_app(&mut self, root: u32) {
+        let Some(o) = self.open.get_mut(&root) else {
+            return;
+        };
+        let mut wanted = vec![];
+        for (path, k) in &o.logs {
+            let (Some(session), Some((home, _))) =
+                (k.log.session(), path.split_once("/.claude/projects/"))
+            else {
+                continue;
+            };
+            let Some(named) = o.titles.get_mut(session) else {
+                continue;
+            };
+            let changed = k.was.1.map_or(0, nanos);
+            // One that nobody works on has nothing new, and one that was not found is looked for only now and then.
+            if named.told.is_none()
+                && changed > named.looked
+                && now() > named.looked + LOOKED_IN_APP
+            {
+                named.looked = now();
+                wanted.push((session.to_owned(), home.to_owned(), k.pid, k.ppid));
+            }
+        }
+        let since = o.since;
+        for (session, home, pid, ppid) in wanted {
+            let Some(path) = self.app_file(root, pid, &session, Path::new(&home), since) else {
+                continue;
+            };
+            self.keeps(root, (pid, ppid), &path, false);
+            let named = self.open.get_mut(&root);
+            if let Some(n) = named.and_then(|o| o.titles.get_mut(&session)) {
+                n.looked = u64::MAX;
+            }
+        }
+    }
+
+    /// The app writes its file while the agent works, so older ones are not opened.
+    fn app_file(
+        &self,
+        root: u32,
+        pid: u32,
+        session: &str,
+        home: &Path,
+        since: u64,
+    ) -> Option<String> {
+        use std::io::Read;
+        let within = |d: PathBuf| std::fs::read_dir(d).into_iter().flatten().flatten();
+        // The id is among the first things in the file, which can be large.
+        let id = format!("\"cliSessionId\":\"{session}\"");
+        within(home.join(logs::APP))
+            .flat_map(|f| within(f.path()))
+            .flat_map(|f| within(f.path()))
+            .take(MOST_IN_APP)
+            .filter(|f| {
+                let changed = f.metadata().and_then(|m| m.modified());
+                changed.is_ok_and(|t| nanos(t) >= since)
+            })
+            .filter_map(|f| f.path().into_os_string().into_string().ok())
+            .filter(|path| logs::is_apps(path))
+            .find(|path| {
+                let mut head = Zeroizing::new(vec![]);
+                self.reads(root, pid, Path::new(path))
+                    .is_some_and(|f| f.take(4096).read_to_end(&mut head).is_ok())
+                    && String::from_utf8_lossy(&head).contains(&id)
+            })
     }
 
     /// What the conversations are called, when that is new. A file with the names of all has those of conversations that
@@ -1112,13 +1188,21 @@ impl Sink {
             return;
         };
         let mut new = vec![];
+        // The agent's own file has the name that the user gave with `/rename`, so the app's counts only without one.
+        let app = o.logs.keys().any(|path| logs::is_apps(path));
+        let own: HashSet<String> = (o.logs.iter())
+            .filter(|(path, _)| app && !logs::is_apps(path))
+            .flat_map(|(_, k)| k.log.names().map(|(session, _)| session.to_owned()))
+            .collect();
         // A conversation that went on in another file can have an older name in the first: the newest file has the last word.
         let mut logs: Vec<_> = o.logs.iter().collect();
         logs.sort_by_key(|(path, k)| (k.was.1, *path));
         for (path, k) in logs {
             for (session, name) in k.log.names() {
-                let own = matches!(k.shape, Shape::Lines | Shape::Whole);
-                if !own && !o.titles.contains_key(session) {
+                let its = matches!(k.shape, Shape::Lines | Shape::Whole);
+                if !its && !o.titles.contains_key(session)
+                    || logs::is_apps(path) && own.contains(session)
+                {
                     continue;
                 }
                 // Each time anew: a secret that is in it may have become known since.
@@ -2143,6 +2227,11 @@ impl Sink {
     }
 }
 
+fn nanos(t: std::time::SystemTime) -> u64 {
+    t.duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |t| t.as_nanos() as u64)
+}
+
 /// Whether hooks write tool calls here: see `Place::calls`.
 pub fn is_calls(path: &str) -> bool {
     let p = path.replace('\\', "/").to_ascii_lowercase();
@@ -3032,6 +3121,65 @@ mod tests {
         assert_eq!(works.count(), 1);
         let text = std::fs::read_to_string(&s.done[0].0).unwrap();
         assert!(!text.contains("monkey") && !text.contains("Nobody"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_conversation_without_a_name_has_the_one_that_the_claude_app_keeps() {
+        let (d, to) = (folder(), folder());
+        let real = std::fs::canonicalize(d.path()).unwrap();
+        let mut s = Sink::new(to.path().into(), Keep::default());
+        let t = now() - 1_000_000;
+        s.begin(5, "Claude Code", t);
+        let mut at = std::time::SystemTime::now();
+        let mut write = |file: &str, text: &str| {
+            let path = real.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            // Each is a second after the one before.
+            at += std::time::Duration::from_secs(1);
+            let f = std::fs::File::options().write(true).open(&path).unwrap();
+            f.set_modified(at).unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let mut app = |file: &str, id: &str, title: &str| {
+            let text = format!(
+                "{{\"sessionId\":\"{file}\",\"cliSessionId\":\"{id}\"{title},\"token\":\"nobody's business\"}}"
+            );
+            write(&format!("{}/x/y/local_{file}.json", logs::APP), &text)
+        };
+        app("2", "other", ",\"title\":\"Another one\"");
+        // It has no name yet when it is found.
+        app("1", "a", "");
+        let line = "{\"type\":\"user\",\"message\":{\"content\":\"x\"},\"sessionId\":\"a\"}\n";
+        let own = ".claude/projects/p/a.jsonl";
+        let path = write(own, line);
+        s.row(5, did(t + 1, 5, Act::Create { path }));
+        s.sessions(5, false);
+        for title in ["First", "Second"] {
+            write(
+                &format!("{}/x/y/local_1.json", logs::APP),
+                &format!("{{\"cliSessionId\":\"a\",\"title\":\"{title}\"}}"),
+            );
+            s.sessions(5, false);
+        }
+        // The user's own name wins, also when the app writes another one after it.
+        let rename = "{\"type\":\"custom-title\",\"customTitle\":\"Mine\",\"sessionId\":\"a\"}\n";
+        write(own, &format!("{line}{rename}"));
+        s.sessions(5, false);
+        write(
+            &format!("{}/x/y/local_1.json", logs::APP),
+            "{\"cliSessionId\":\"a\",\"title\":\"Third\"}",
+        );
+        s.end(5, 0);
+        let rows = load(&s.done[0].0).unwrap().rows;
+        let told = rows.iter().filter_map(|r| match &r.act {
+            Act::Title { title, .. } => Some(title.as_str()),
+            _ => None,
+        });
+        assert_eq!(told.collect::<Vec<_>>(), ["First", "Second", "Mine"]);
+        let text = std::fs::read_to_string(&s.done[0].0).unwrap();
+        assert!(!text.contains("Another one") && !text.contains("business"));
     }
 
     #[test]

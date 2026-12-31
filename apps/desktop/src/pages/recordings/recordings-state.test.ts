@@ -78,9 +78,10 @@ test("whether an agent still works goes by its own events", () => {
   expect(stateOf({ ...here, working: true }, now + 31 * 60)).toBe("idle");
   expect(stateOf({ ...here, working: false }, now)).toBe("idle");
   // A busy Mac tells minutes later what it did, and nobody knows of the time since.
-  const until = (s: number) => new Date((now + s) * 1000).toISOString();
-  expect(stateOf({ ...here, told_until: until(20) }, now + 5 * 60)).toBe("recording");
-  expect(stateOf({ ...here, told_until: until(90) }, now + 5 * 60)).toBe("idle");
+  const late = { ...here, behind: 5 * 60_000 };
+  expect(stateOf(late, now + 5 * 60 + 20)).toBe("recording");
+  // Without any news, that minute ends too.
+  expect(stateOf(late, now + 6 * 60 + 1)).toBe("idle");
   expect(stateOf(clean, now)).toBe("complete");
 });
 

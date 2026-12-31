@@ -527,6 +527,15 @@ fn say(rows: &mut [Value], said: &[AtWork]) {
         let pid = process_of(r);
         if let Some(a) = said.iter().find(|a| Some(a.pid) == pid) {
             r["working"] = (a.busy || r["working"] == true).into();
+            // It began to after the last thing that the recorder heard of, which can be long ago.
+            let since = stamp(a.since * 1_000_000);
+            if a.busy
+                && r["last_at"]
+                    .as_str()
+                    .is_some_and(|last| last < since.as_str())
+            {
+                r["last_at"] = since.into();
+            }
         }
     }
 }
@@ -1637,7 +1646,10 @@ pub mod tests {
             r
         };
         let mut rows = vec![
-            row(1, json!({ "working": null })),
+            row(
+                1,
+                json!({ "working": null, "last_at": "2025-12-31T23:00:00.000Z" }),
+            ),
             row(2, json!({ "working": null })),
             // It gave its last answer, and a command that it started still runs.
             row(3, json!({ "working": true })),
@@ -1666,7 +1678,14 @@ pub mod tests {
             (&new["working"], &new["last_at"]),
             (&json!(true), &json!("2026-01-01T00:00:00.000Z"))
         );
+        rows[3]["last_at"] = "2026-01-01T00:00:01.000Z".into();
+        rows[1]["last_at"] = "2025-12-31T23:00:00.000Z".into();
         say(&mut rows, &said);
+        // Only what is newer than what the recorder heard.
+        let last = |i: usize| rows[i]["last_at"].as_str().unwrap();
+        assert_eq!(last(0), "2026-01-01T00:00:00.000Z");
+        assert_eq!(last(1), "2025-12-31T23:00:00.000Z");
+        assert_eq!(last(3), "2026-01-01T00:00:01.000Z");
         let working: Vec<_> = rows.iter().map(|r| r["working"].clone()).collect();
         assert_eq!(
             working,

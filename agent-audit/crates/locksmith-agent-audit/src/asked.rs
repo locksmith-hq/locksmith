@@ -162,9 +162,10 @@ impl Part {
         self.name.strip_suffix(END).unwrap_or(&self.name)
     }
 
-    /// Up to when all that this agent did is told, while it is open.
-    fn told_until(&self) -> Option<String> {
-        handled_to().filter(|_| !self.ended && self.now).map(stamp)
+    /// How many milliseconds ago that was up to which all that this agent did is told, while it is open.
+    fn behind(&self) -> Option<u64> {
+        let to = handled_to().filter(|_| !self.ended && self.now)?;
+        Some(crate::hook::now().saturating_sub(to) / 1_000_000)
     }
 
     fn open(&self, folder: &Path) -> bool {
@@ -290,7 +291,7 @@ fn row(
         "ended": part.ended || !part.now,
         "open": part.open(folder),
         "working": part.working,
-        "told_until": part.told_until(),
+        "behind": part.behind(),
         "changed_at": null,
         "cut_at": null,
         "began_at": stamp(part.began),
@@ -427,7 +428,7 @@ fn working(db: &Connection, folder: &Path, who: &str) -> Answer {
             "last_at": stamp(part.last),
             "open": part.open(folder),
             "working": part.working,
-            "told_until": part.told_until(),
+            "behind": part.behind(),
         }))
     })
 }

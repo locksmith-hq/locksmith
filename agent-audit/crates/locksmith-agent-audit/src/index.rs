@@ -1017,7 +1017,13 @@ mod tests {
             let count = "SELECT count(*) FROM recording WHERE user = 'only-index'";
             db.query_row(count, [], |r| r.get(0)).unwrap()
         };
-        assert_eq!((known(), left()), (1, 0));
+        assert_eq!(known(), 1);
+        // The other tests have an index too, and the count is one for the whole program.
+        let until = Instant::now() + Duration::from_secs(20);
+        while left() > 0 {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(1));
+        }
         // Somebody with the rights to it took a table out.
         let db = Connection::open(d.path().join(NAME)).unwrap();
         db.execute_batch("PRAGMA foreign_keys = OFF; DROP TABLE part")

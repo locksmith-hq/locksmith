@@ -34,8 +34,11 @@ json() { python3 -I -c "import json,sys; print(json.load(sys.stdin)$1)"; }
 state() { "$recorder" status --json | json '["state"]'; }
 until_is() { for _ in $(seq "${2:-30}"); do [ "$(state)" = "$1" ] && return; sleep 1; done; echo "it is $(state), not $1"; return 1; }
 runs() { pgrep -f "locksmith-agent-audit watch" >/dev/null; }
+ended() { for _ in $(seq 30); do runs || return 0; sleep 1; done; return 1; }
 service() {
-  if [ -n "$mac" ]; then sudo launchctl print system/com.withlocksmith.agent-audit | head -n 40
+  if [ -n "$mac" ]; then
+    sudo launchctl print system/com.withlocksmith.agent-audit | grep -E "state|runs|reason|exit|path|event" | head -n 20
+    sudo tail -n 15 /Library/Logs/locksmith-agent-audit.log
   else systemctl status --no-pager locksmith-agent-audit.service locksmith-agent-audit.socket; journalctl --no-pager -n 30 -u locksmith-agent-audit; fi
 }
 fail() { echo "FAILED: $*"; service || true; exit 1; }
@@ -128,6 +131,18 @@ opens fake "$work/other"
 rm -f agents agents.quit
 ./codex "'$app' '$socket' '$work/agents' & sleep 9; touch '$work/agents.quit'; wait"
 [ "$(sed -n 2p agents)" = no ] || fail "an agent opened the app and quit it: $(cat agents)"
+if [ -z "$mac" ]; then
+  # As an agent can start it away from itself: with code of its own in it, or as another program that has the app's name.
+  echo 'void in_the_app(void) {}' >in.c; cc -shared -fPIC -o in.so in.c
+  LD_PRELOAD="$work/in.so" opens preloaded
+  [ "$(quits preloaded)" = no ] || fail "the app with code of somebody else ended the recorder"
+  printf '#!/bin/sh\nexec unshare -Urm sh -c '"'"'mount --bind "$0" /usr/bin/locksmith-desktop && exec /usr/bin/locksmith-desktop "$@"'"'"' %s "$@"\n' "$work/other" >instead
+  chmod +x instead
+  if unshare -Urm mount --bind /usr/bin/env /usr/bin/env 2>/dev/null; then
+    opens replaced "$work/instead"
+    [ "$(quits replaced)" = no ] || fail "another program in the app's place ended the recorder"
+  fi
+fi
 sleep 8
 until_is on 1 && runs || fail "an agent ended the recorder"
 echo "killing the app, another program and an app that an agent opened end nothing"
@@ -139,8 +154,7 @@ sleep 3
 until_is on 1 && runs || fail "it ended while an agent worked"
 wait "$agent"
 until_is paused 30 || fail "it did not end after Quit"
-for _ in $(seq 20); do runs || break; sleep 0.5; done
-! runs || fail "its process is still there"
+ended || fail "its process is still there"
 sudo grep -rq until-the-end.txt "$kept" || fail "what the agent did after Quit is not recorded"
 sleep 15
 ! runs && [ "$(state)" = paused ] || fail "the system started it again by itself"
@@ -160,8 +174,7 @@ echo "it starts when the app opens, tells the pause, and ends again"
 # Something else that asks wakes it, for a moment only.
 ask after-quit >/dev/null
 sleep 2
-for _ in $(seq 30); do runs || break; sleep 1; done
-sleep 12
+ended; sleep 12
 ! runs && [ "$(state)" = paused ] || fail "a question kept it running"
 
 # To record more needs no password.
@@ -190,13 +203,18 @@ if [ -n "$mac" ]; then
   # The app is removed while nothing runs. The recorder leaves too, after the time an update of the app may take.
   opens sixth; [ "$(quits sixth)" = ok ] || fail "the recorder did not hear the user quit"
   until_is paused 30 || fail "it did not end after the last Quit"
+  ended || fail "its process is still there after the last Quit"
   recorder="$work/again"
   rm -rf Locksmith.app
   until_is off 240 || fail "the app is gone and the recorder is still installed"
   [ ! -e "$installed" ] || fail "the recorder's program is still there"
   echo "it left with its app while nothing was recorded"
 else
+  # The open app asks again as soon as it is cut off.
+  (while [ ! -e asked ]; do ask after-quit; done) >/dev/null 2>&1 & asks=$!
   sudo "$recorder" uninstall
+  sleep 3; touch asked; wait "$asks" || true
+  ! runs || fail "a question started it again while it was uninstalled"
   [ ! -e /etc/systemd/system/locksmith-agent-audit.socket ] || fail "the socket is still there"
   [ "$(state)" = off ] || fail "uninstalled, it is $(state)"
 fi

@@ -277,7 +277,8 @@ pub fn after_quit(place: &crate::place::Place, stop: bool) -> Result<(), Fail> {
     quit::stop(&folder)?;
     let was = std::fs::read_to_string(&p.file)?;
     let now = as_chosen(place, with_runtime(&was));
-    let done = if now == was {
+    let now_differs = now != was;
+    let done = if !now_differs {
         Ok(())
     } else {
         std::fs::write(&p.file, now)
@@ -286,8 +287,13 @@ pub fn after_quit(place: &crate::place::Place, stop: bool) -> Result<(), Fail> {
             .and_then(|()| again(&p))
     };
     if done.is_err() {
-        // It never ends then, whatever the service says.
+        // As it was before: it never ends then, and it runs.
         let _ = quit::keep(&folder);
+        if now_differs {
+            let _ = std::fs::write(&p.file, &was);
+            take_socket();
+            let _ = again(&p);
+        }
     }
     done?;
     println!("Nothing is recorded from when the user quits Locksmith until it opens.");
@@ -326,6 +332,11 @@ fn lend_socket() -> Result<(), Fail> {
 #[cfg(unix)]
 fn forget_choice(place: &crate::place::Place) {
     crate::quit::forget(&place.recordings());
+}
+
+/// systemd keeps the socket no more. Without this it starts the recorder for the next question.
+#[cfg(unix)]
+fn take_socket() {
     #[cfg(target_os = "linux")]
     if Path::new(SOCKET_UNIT).exists() {
         let l = "systemctl disable --now locksmith-agent-audit.socket";
@@ -812,6 +823,9 @@ pub fn uninstall(place: &crate::place::Place, more: &dyn Beside) -> Result<(), F
     if !p.file.exists() {
         return Err("it is not installed".into());
     }
+    // First, because the app is open and asks again as soon as it is cut off.
+    #[cfg(unix)]
+    take_socket();
     for l in &p.remove {
         // One that does not run cannot be stopped, and is still removed.
         if let Err(e) = call(l) {

@@ -88,7 +88,11 @@ fn show(app: &AppHandle) -> tauri::Result<()> {
         .center()
         .visible(false)
         .build()?;
-    tray::focus_when_shown(&window)?;
+    // The system's window may be touched on the main thread only.
+    let w = window.clone();
+    app.run_on_main_thread(move || {
+        let _ = tray::focus_when_shown(&w);
+    })?;
     window.show()?;
     window.set_focus()
 }

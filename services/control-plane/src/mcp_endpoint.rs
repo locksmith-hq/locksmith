@@ -579,6 +579,8 @@ async fn require_token(
                     Err(response) => response,
                 }
             }
+            // The token is good, so authorizing again would not help: the app is not asked to.
+            Err(e) if e.kind == crate::problem::Kind::AccountSuspended => e.into_response(),
             _ => unauthorized(Some(&endpoint), true),
         };
     }

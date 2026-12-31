@@ -944,3 +944,61 @@ async fn a_sign_in_the_gateway_forwards_is_checked_against_the_agents_own_addres
     let stranger = "Bearer 0123456789abcdef0123456789abcdeF";
     assert_eq!(send(stranger, inside, "198.51.100.7").await, refused);
 }
+
+/// Neither its code nor its refresh token gives a token meanwhile, and both still work once the suspension is lifted.
+#[tokio::test]
+async fn an_agent_of_a_suspended_user_gets_no_token_until_it_is_lifted() {
+    let w = world().await;
+    let alice = w.person("alice").await;
+    let client_id = register(&w, "Claude Code").await;
+    let approve = async || -> (String, String) {
+        let (verifier, challenge) = pkce();
+        let r = w
+            .as_("alice")
+            .org(alice.org)
+            .post(
+                AUTHORIZE,
+                json!({
+                    "client_id": client_id, "redirect_uri": REDIRECT, "code_challenge": challenge,
+                    "code_challenge_method": "S256", "state": "st-1",
+                }),
+            )
+            .await
+            .expect(StatusCode::OK);
+        let back = url::Url::parse(r.body["redirect_to"].as_str().unwrap()).unwrap();
+        let code = back.query_pairs().find(|(n, _)| n == "code").unwrap().1;
+        (code.into_owned(), verifier)
+    };
+    let exchange = async |(code, verifier): &(String, String)| -> Reply {
+        token(
+            &w,
+            &[
+                ("grant_type", "authorization_code"),
+                ("code", code),
+                ("code_verifier", verifier),
+                ("redirect_uri", REDIRECT),
+                ("client_id", &client_id),
+            ],
+        )
+        .await
+    };
+    let first = exchange(&approve().await).await.expect(StatusCode::OK);
+    let refresh = first.body["refresh_token"].as_str().unwrap();
+    let refresh = [("grant_type", "refresh_token"), ("refresh_token", refresh)];
+    token(&w, &refresh).await.expect(StatusCode::OK);
+
+    let suspend = "UPDATE users SET suspended_at = now() WHERE id = $1";
+    w.exec(suspend, &[alice.id]).await;
+    let r = token(&w, &refresh).await.expect(StatusCode::FORBIDDEN);
+    assert_eq!(r.body["type"], "urn:locksmith:problem:account-suspended");
+    let lift = "UPDATE users SET suspended_at = NULL WHERE id = $1";
+    w.exec(lift, &[alice.id]).await;
+    token(&w, &refresh).await.expect(StatusCode::OK);
+
+    let pending = approve().await;
+    w.exec(suspend, &[alice.id]).await;
+    let r = exchange(&pending).await.expect(StatusCode::FORBIDDEN);
+    assert_eq!(r.body["type"], "urn:locksmith:problem:account-suspended");
+    w.exec(lift, &[alice.id]).await;
+    exchange(&pending).await.expect(StatusCode::OK);
+}

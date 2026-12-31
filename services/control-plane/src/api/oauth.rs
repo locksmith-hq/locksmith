@@ -772,6 +772,9 @@ async fn exchange(
                 if crate::agent_rights::person_left(&mut *c, agent_id).await? {
                     return Err(TokenError::Grant(BAD_CODE));
                 }
+                if crate::account_suspension::of_agent(&mut *c, agent_id).await? {
+                    return Err(ApiError::account_suspended().into());
+                }
                 // Past the agent's absolute end nothing signs it in again (agent data model v2).
                 let expired: bool = sql::query_scalar(
                     "SELECT coalesce(expires_at <= now(), false) FROM agents WHERE id = $1",

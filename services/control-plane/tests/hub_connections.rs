@@ -1494,3 +1494,58 @@ async fn an_app_is_refused_from_a_network_its_users_workspace_is_closed_to() {
     // Not a sign-in problem: the app is not told to authorize again.
     assert!(challenge.is_none());
 }
+
+/// Its tokens are good, so the app is told why and not to authorize again, and it goes on once the suspension is lifted.
+#[tokio::test]
+async fn an_app_of_a_suspended_user_waits_for_the_suspension_to_be_lifted() {
+    let w = World::start_with(configure).await;
+    let alice = w.person("alice").await;
+    let a = place(&w, alice.org, "a").await;
+    let client = register(&w).await;
+    let view = || json!({"projects": "view"});
+    let (_, code) = authorize(&w, "alice", alice.org, &client, view(), &[&a]).await;
+    let (code, verifier) = code.unwrap();
+    let (access, refresh) = tokens(&exchange(&w, &client, &code, &verifier).await);
+    let (_, code) = authorize(&w, "alice", alice.org, &client, view(), &[&a]).await;
+    let (code, verifier) = code.unwrap();
+
+    w.exec(
+        "UPDATE users SET suspended_at = now() WHERE id = $1",
+        &[alice.id],
+    )
+    .await;
+    let (st, challenge, _, m) = mcp(&w, &access, None, call("list_projects", json!({}))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{m}");
+    assert!(challenge.is_none());
+    for r in [
+        refresh_with(&w, &refresh, &client).await,
+        exchange(&w, &client, &code, &verifier).await,
+    ] {
+        let r = r.expect(StatusCode::FORBIDDEN);
+        assert_eq!(r.body["type"], "urn:locksmith:problem:account-suspended");
+    }
+    // Only a good token hears of it.
+    let r = refresh_with(&w, &refresh, "another-app").await;
+    assert_eq!(r.body["error"], "invalid_grant", "{}", r.body);
+
+    w.exec(
+        "UPDATE users SET suspended_at = NULL WHERE id = $1",
+        &[alice.id],
+    )
+    .await;
+    assert!(works(&w, &access).await);
+    let (_, next) = tokens(&refresh_with(&w, &refresh, &client).await);
+    tokens(&exchange(&w, &client, &code, &verifier).await);
+
+    // A replaced token used again ends its sign-in during a suspension too, and what it ended is no longer good.
+    after_the_repeat_window(&w).await;
+    w.exec(
+        "UPDATE users SET suspended_at = now() WHERE id = $1",
+        &[alice.id],
+    )
+    .await;
+    for token in [&refresh, &next] {
+        let r = refresh_with(&w, token, &client).await;
+        assert_eq!(r.body["error"], "invalid_grant", "{}", r.body);
+    }
+}

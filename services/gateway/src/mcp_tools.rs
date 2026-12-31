@@ -138,6 +138,12 @@ pub(crate) fn blocked_result(block: crate::auth::Block) -> CallToolResult {
     so its agents can no longer use the workspace's keys. Remove this connection. If you were added back, \
     connect again as yourself.",
         ),
+        crate::auth::Block::Suspended => (
+            "account_suspended",
+            "Locksmith refuses this agent: the account of the person who connected it is suspended. No admin of this \
+    workspace can change that; the person can contact Locksmith support. Calls work again once the suspension is lifted; no \
+    need to reconnect or sign in again.",
+        ),
     };
     ls_mcp_server::error_result(json!({"error": {
         "code": code,
@@ -562,5 +568,9 @@ mod tests {
         assert!(!text.contains("no need to reconnect"), "{text}");
         let blocked = error_of(&blocked_result(Block::Admin))["error"].clone();
         assert_eq!(blocked["code"], "agent_blocked");
+        let suspended = error_of(&blocked_result(Block::Suspended))["error"].clone();
+        assert_eq!(suspended["code"], "account_suspended");
+        let text = suspended["message"].as_str().unwrap();
+        assert!(!text.contains("Agents page"), "{text}");
     }
 }

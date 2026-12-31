@@ -650,11 +650,16 @@ async fn admit(
     let user = match found.owner {
         KeyOwner::User(id) => {
             let user = crate::users::access_in(state, id, org_id).await?;
-            Some((
-                id,
-                user.role.ok_or_else(ApiError::unauthenticated)?,
-                user.held,
-            ))
+            let Some(role) = user.role else {
+                state
+                    .db()
+                    .with_account(id, move |c| {
+                        Box::pin(async move { crate::account_suspension::refuse(c, id).await })
+                    })
+                    .await?;
+                return Err(ApiError::unauthenticated());
+            };
+            Some((id, role, user.held))
         }
         KeyOwner::ServiceAccount(_) => None,
     };

@@ -6023,7 +6023,7 @@ export interface components {
              * @description Agents blocked from the console right now: blocked on their own (`agents.blocked_until`
              *     in the future), connected by a person whose agents are blocked
              *     (`memberships.agents_blocked_until`), or connected by a person who is no longer a member
-             *     of the workspace. The gateway refuses every token of theirs.
+             *     of the workspace or whose account is suspended. The gateway refuses every token of theirs.
              */
             blocked_agents: string[];
             /**
@@ -6045,6 +6045,11 @@ export interface components {
             revoked_before?: string | null;
             /** @description Token ids whose sessions were revoked within the last hour; the gateway refuses them. */
             revoked_jtis: string[];
+            /**
+             * @description The blocked agents whose person's account is suspended (a subset of `blocked_agents`): no
+             *     admin of the workspace can lift that, so the gateway's refusal does not send anyone to one.
+             */
+            suspended_agents: string[];
         };
         /**
          * @description What an agent asks for: secrets of one environment, or all of it, where an id is enough by itself and a name needs

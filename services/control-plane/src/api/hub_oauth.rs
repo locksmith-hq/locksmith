@@ -645,6 +645,7 @@ pub(super) async fn exchange(
                 let Some((conn, true)) = connections::load(c, id).await? else {
                     return Err(Refused::Grant(BAD_CODE));
                 };
+                crate::account_suspension::refuse(c, conn.user_id).await?;
                 let (access, refresh) = connections::issue_tokens(c, org_id, id, Uuid::now_v7()).await?;
                 Ok::<_, Refused>((access, refresh, conn.scopes().join(" ")))
             })

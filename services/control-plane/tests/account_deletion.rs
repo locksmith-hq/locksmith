@@ -658,3 +658,64 @@ async fn a_workspace_the_build_keeps_is_not_deleted() {
         .await
         .expect(StatusCode::OK);
 }
+
+/// Deleted by whoever runs the service, not by the user: the ledgers name the service.
+#[tokio::test]
+async fn a_service_deletes_an_account_and_brings_it_back() {
+    const BY: ls_audit::Actor = ls_audit::Actor::Service(ls_audit::service::CONTROL_PLANE);
+    let (w, state, _) = world().await;
+    let (_, bob) = (w.person("alice").await, w.person("bob").await);
+    let team = team(&w, &[(bob.id, "member")]).await;
+    let user = bob.id;
+    let done: Result<(), ls_control_plane::problem::ApiError> = state
+        .db()
+        .with_account(user, move |c| {
+            Box::pin(async move {
+                ls_control_plane::account_deletion::schedule(c, user, None, BY).await?;
+                Ok(())
+            })
+        })
+        .await;
+    done.unwrap();
+    let by = |log: Vec<(String, String, Option<String>, String)>, kind: &str| {
+        let found = log.into_iter().find(|e| e.0 == kind);
+        found.unwrap_or_else(|| panic!("no {kind}")).1
+    };
+    let service = "service:control_plane";
+    assert_eq!(w.role_of(team, user).await, None);
+    assert_eq!(by(w.ledger(team).await, "member.removed"), service);
+    assert_eq!(by(w.ledger(bob.org).await, "org.deleted"), service);
+
+    let done: Result<(), ls_control_plane::problem::ApiError> = state
+        .db()
+        .with_account(user, move |c| {
+            Box::pin(async move { ls_control_plane::account_deletion::undo(c, user, BY).await })
+        })
+        .await;
+    done.unwrap();
+    assert_eq!(by(w.ledger(bob.org).await, "org.restored"), service);
+    w.as_("bob")
+        .org(bob.org)
+        .get("/v1/projects")
+        .await
+        .expect(StatusCode::OK);
+}
+
+/// A suspended user cannot sign in to undo it, so no email tells them to. The account is still erased in time.
+#[tokio::test]
+async fn a_suspended_account_is_erased_without_the_reminder() {
+    let (w, state, outside) = world().await;
+    let alice = w.person("alice").await;
+    delete_account(&w, "alice").await.expect(StatusCode::OK);
+    w.exec(
+        "UPDATE users SET suspended_at = now() WHERE id = $1",
+        &[alice.id],
+    )
+    .await;
+    outside.mail();
+    days_pass(&w, 24).await;
+    assert_eq!(run_all(&state).await, Pass::default());
+    assert_eq!(outside.mail(), []);
+    days_pass(&w, 7).await;
+    assert_eq!(run_all(&state).await.accounts, 1);
+}

@@ -520,12 +520,15 @@ pub struct AgentAccess {
     /// Agents blocked from the console right now: blocked on their own (`agents.blocked_until`
     /// in the future), connected by a person whose agents are blocked
     /// (`memberships.agents_blocked_until`), or connected by a person who is no longer a member
-    /// of the workspace. The gateway refuses every token of theirs.
+    /// of the workspace or whose account is suspended. The gateway refuses every token of theirs.
     pub blocked_agents: Vec<Uuid>,
     /// The blocked agents whose person is no longer a member of the workspace (a subset of
     /// `blocked_agents`), so the gateway's refusal says they left rather than that an admin
     /// blocked them.
     pub removed_agents: Vec<Uuid>,
+    /// The blocked agents whose person's account is suspended (a subset of `blocked_agents`): no
+    /// admin of the workspace can lift that, so the gateway's refusal does not send anyone to one.
+    pub suspended_agents: Vec<Uuid>,
 }
 
 /// A live workspace hold, as the gateway needs it.
@@ -582,10 +585,12 @@ pub async fn access(
                 .fetch_one(&mut *c)
                 .await?;
                 // Their agents end with a person who is no longer a member.
-                let blocked: Vec<(Uuid, bool)> = sql::query_as(concat!(
+                let blocked: Vec<(Uuid, bool, bool)> = sql::query_as(concat!(
                     "SELECT a.id, (a.owner_user_id IS NOT NULL AND NOT EXISTS ( \
                        SELECT 1 FROM memberships m \
-                       WHERE m.org_id = a.org_id AND m.user_id = a.owner_user_id)) AS removed \
+                       WHERE m.org_id = a.org_id AND m.user_id = a.owner_user_id)) AS removed, \
+                       EXISTS (SELECT 1 FROM users su \
+                         WHERE su.id = a.owner_user_id AND su.suspended_at IS NOT NULL) AS suspended \
                      FROM agents a WHERE a.org_id = $1 AND ",
                     super::agent_reach::agent_refused!(),
                     " ORDER BY a.id"
@@ -607,15 +612,20 @@ pub async fn access(
                 .await?;
                 let mut removed_agents: Vec<Uuid> = blocked
                     .iter()
-                    .filter(|(_, removed)| *removed)
-                    .map(|(id, _)| *id)
+                    .filter(|(_, removed, _)| *removed)
+                    .map(|(id, ..)| *id)
                     .chain(deleted.iter().copied())
                     .collect();
                 removed_agents.sort_unstable();
                 removed_agents.dedup();
+                let suspended_agents: Vec<Uuid> = blocked
+                    .iter()
+                    .filter(|(.., suspended)| *suspended)
+                    .map(|(id, ..)| *id)
+                    .collect();
                 let mut blocked_agents: Vec<Uuid> = blocked
                     .into_iter()
-                    .map(|(id, _)| id)
+                    .map(|(id, ..)| id)
                     .chain(deleted)
                     .collect();
                 blocked_agents.sort_unstable();
@@ -635,6 +645,7 @@ pub async fn access(
                     revoked_before: revoked_before.map(|t| t.to_offset(time::UtcOffset::UTC)),
                     blocked_agents,
                     removed_agents,
+                    suspended_agents,
                 })
             })
         })

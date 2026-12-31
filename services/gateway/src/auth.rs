@@ -81,6 +81,8 @@ pub enum AuthError {
     Blocked,
     /// The person who connected the agent is no longer a member of the workspace.
     Removed,
+    /// The account of the person who connected the agent is suspended.
+    Suspended,
     /// A workspace hold stops agents or the relay (quota, billing, quarantine).
     Held,
     /// The signing keys, or the pause and revoke state, could not be read: refused (fail closed, T8).
@@ -101,6 +103,7 @@ impl AuthError {
             Self::Revoked => "session_revoked",
             Self::Blocked => "agent_blocked",
             Self::Removed => "member_removed",
+            Self::Suspended => "account_suspended",
             Self::Held => "workspace_held",
             Self::AccessUnavailable => "access_unavailable",
         }
@@ -114,6 +117,8 @@ pub enum Block {
     Admin,
     /// The person who connected the agent is no longer a member of the workspace.
     Removed,
+    /// The account of the person who connected the agent is suspended.
+    Suspended,
 }
 
 fn refused(r: Refusal) -> AuthError {
@@ -122,6 +127,7 @@ fn refused(r: Refusal) -> AuthError {
         Refusal::Revoked => AuthError::Revoked,
         Refusal::Blocked => AuthError::Blocked,
         Refusal::Removed => AuthError::Removed,
+        Refusal::Suspended => AuthError::Suspended,
         Refusal::Held => AuthError::Held,
         Refusal::Unavailable => AuthError::AccessUnavailable,
     }
@@ -513,6 +519,7 @@ impl AgentAuth {
         let blocked = match self.check_request(claims.sub, claims.jti).await {
             Err(AuthError::Blocked) if allow_blocked => Some(Block::Admin),
             Err(AuthError::Removed) if allow_blocked => Some(Block::Removed),
+            Err(AuthError::Suspended) if allow_blocked => Some(Block::Suspended),
             other => {
                 other?;
                 None
@@ -1068,6 +1075,7 @@ mod tests {
             revoked_before: None,
             blocked: Default::default(),
             removed: Default::default(),
+            suspended: Default::default(),
             agents_held: false,
             relay_held: false,
         });
@@ -1083,6 +1091,7 @@ mod tests {
             revoked_before: None,
             blocked: Default::default(),
             removed: Default::default(),
+            suspended: Default::default(),
             agents_held: false,
             relay_held: false,
         });
@@ -1151,6 +1160,7 @@ mod tests {
             revoked_before: None,
             blocked: [agent].into(),
             removed: Default::default(),
+            suspended: Default::default(),
             agents_held: false,
             relay_held: false,
         });
@@ -1165,6 +1175,7 @@ mod tests {
             revoked_before: None,
             blocked: [agent].into(),
             removed: Default::default(),
+            suspended: Default::default(),
             agents_held: false,
             relay_held: false,
         });
@@ -1183,6 +1194,16 @@ mod tests {
         assert_eq!(
             a.authenticate_mcp(&headers, "/mcp").await.map(|(_, b)| b),
             Ok(Some(Block::Removed))
+        );
+        src.set(AccessState {
+            blocked: [agent].into(),
+            suspended: [agent].into(),
+            ..AccessState::default()
+        });
+        assert_eq!(a.verify(&t).await, Err(AuthError::Suspended));
+        assert_eq!(
+            a.authenticate_mcp(&headers, "/mcp").await.map(|(_, b)| b),
+            Ok(Some(Block::Suspended))
         );
 
         src.set(AccessState::default());
@@ -1213,6 +1234,7 @@ mod tests {
             revoked_before: None,
             blocked: Default::default(),
             removed: Default::default(),
+            suspended: Default::default(),
             agents_held: false,
             relay_held: false,
         });

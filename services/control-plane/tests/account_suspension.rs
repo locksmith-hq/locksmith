@@ -44,6 +44,10 @@ async fn set(state: &AppState, user: Uuid, on: bool) -> bool {
 }
 
 async fn blocked(w: &World, org: Uuid) -> Vec<Value> {
+    listed(w, org, "blocked_agents").await
+}
+
+async fn listed(w: &World, org: Uuid, list: &str) -> Vec<Value> {
     let r = w
         .anonymous()
         .header("authorization", &format!("Bearer {GATEWAY}"))
@@ -51,7 +55,7 @@ async fn blocked(w: &World, org: Uuid) -> Vec<Value> {
         .get("/internal/v1/agent-access")
         .await
         .expect(StatusCode::OK);
-    r.body["blocked_agents"].as_array().unwrap().clone()
+    r.body[list].as_array().unwrap().clone()
 }
 
 #[tokio::test]
@@ -94,9 +98,15 @@ async fn a_suspended_user_is_refused_everywhere_until_it_is_lifted() {
         .post("/v1/auth/sign-in", json!({}))
         .await
         .expect(StatusCode::FORBIDDEN);
+    // The key is good, so its caller is told why instead of being sent to replace it.
     let r = with_key().get("/v1/api-keys/current").await;
-    assert!(r.status.is_client_error(), "{}", r.status);
+    let r = r.expect(StatusCode::FORBIDDEN);
+    assert_eq!(r.body["type"], "urn:locksmith:problem:account-suspended");
     assert_eq!(blocked(&w, alice.org).await, [json!(his)]);
+    assert_eq!(
+        listed(&w, alice.org, "suspended_agents").await,
+        [json!(his)]
+    );
 
     // Nobody else is touched, and the membership is still there.
     w.as_("alice")

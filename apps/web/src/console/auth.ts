@@ -356,8 +356,11 @@ export function createAuth(cfg: AuthConfig): AuthService {
   const service: AuthService = {
     providers: offered(cfg.providers, !!host),
     async start() {
+      const link = takeStartLink();
       const q = new URLSearchParams(window.location.search);
       if (!(q.has("code") || q.has("error")) || !q.has("state")) {
+        // An emailed link. "email" sends no provider hint, so the issuer shows every way in with the address filled in.
+        if (link) return go(link.provider ?? "email", link.email);
         // A reload or a new tab of someone who signed in here: back through the same provider, once.
         const last = stored(localStorage, RESUME_KEY) as Resume | null;
         if (last && RESUMES.includes(last) && !stored(sessionStorage, RESUMING_KEY)) {

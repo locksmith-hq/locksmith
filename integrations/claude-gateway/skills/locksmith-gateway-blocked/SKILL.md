@@ -19,5 +19,6 @@ What the common codes mean:
 - `agents_paused` or `unauthenticated` after it worked before: a person paused agents or revoked this session on purpose. Do nothing further with Locksmith until told.
 - `agent_blocked`: an admin blocked this agent for now. It works again when the block ends; no need to sign in again.
 - `member_removed`: the person who connected this agent is no longer a member of the workspace. Its keys are gone with them.
+- `account_suspended`: the account of the person who connected this agent is suspended. Stop; signing in again does not help. They can contact Locksmith support.
 - `workspace_deleted`: the workspace was deleted. Stop; signing in again does not help. It works again only if an owner restores the workspace.
 - `not_found`: the secret or that version does not exist. Call `list_my_keys` again and use what it shows.

@@ -54,6 +54,8 @@ pub struct AccessState {
     /// The blocked agents that are blocked because the person who connected them is no longer a
     /// member of the workspace (a subset of `blocked`): their refusal says so.
     pub removed: HashSet<Uuid>,
+    /// The blocked agents of a person whose account is suspended (a subset of `blocked`).
+    pub suspended: HashSet<Uuid>,
     /// A workspace hold other than the admin's agent pause stops every agent (a billing
     /// suspension, a security quarantine): every agent request is refused.
     pub agents_held: bool,
@@ -77,6 +79,8 @@ pub enum Refusal {
     Blocked,
     /// The person who connected the agent is no longer a member of the workspace.
     Removed,
+    /// The account of the person who connected the agent is suspended.
+    Suspended,
     /// A workspace hold stops the relay or every agent (quota, billing, quarantine).
     Held,
     /// The pause and revoke state could not be read (fail closed).
@@ -101,6 +105,9 @@ struct AccessBody {
     /// Absent from a control plane that does not tell them apart: every block reads as an admin's.
     #[serde(default)]
     removed_agents: Vec<Uuid>,
+    /// Absent from a control plane older than account suspensions: such a block reads as an admin's.
+    #[serde(default)]
+    suspended_agents: Vec<Uuid>,
     /// Absent from a control plane older than workspace holds: nothing is held.
     #[serde(default)]
     holds: Vec<HoldBody>,
@@ -134,6 +141,7 @@ pub fn parse_access(body: &[u8]) -> Result<AccessState, AccessError> {
         revoked_before: b.revoked_before,
         blocked: b.blocked_agents.into_iter().collect(),
         removed: b.removed_agents.into_iter().collect(),
+        suspended: b.suspended_agents.into_iter().collect(),
         agents_held: b
             .holds
             .iter()
@@ -174,6 +182,7 @@ impl RefusalSink for ControlPlane {
                 Refusal::Revoked
                 | Refusal::Blocked
                 | Refusal::Removed
+                | Refusal::Suspended
                 | Refusal::Held
                 | Refusal::Unavailable => {
                     return Err(AccessError);
@@ -291,8 +300,8 @@ impl AccessCheck {
         }
     }
 
-    /// Why `agent_id` is blocked, if it is ([`Refusal::Blocked`] or [`Refusal::Removed`]), from
-    /// the same cached state as [`Self::check`]. A state that cannot be read is not answered
+    /// Why `agent_id` is blocked, if it is ([`Refusal::Blocked`], [`Refusal::Removed`] or
+    /// [`Refusal::Suspended`]), from the same cached state as [`Self::check`]. A state that cannot be read is not answered
     /// here: [`Self::check`] has already refused the request.
     async fn blocked(&self, agent_id: Uuid) -> Option<Refusal> {
         let state = self.cell.get_or_fetch(|| self.source.access()).await.ok()?;
@@ -301,6 +310,8 @@ impl AccessCheck {
         }
         Some(if state.removed.contains(&agent_id) {
             Refusal::Removed
+        } else if state.suspended.contains(&agent_id) {
+            Refusal::Suspended
         } else {
             Refusal::Blocked
         })
@@ -588,6 +599,7 @@ mod tests {
             revoked_before: None,
             blocked: Default::default(),
             removed: Default::default(),
+            suspended: Default::default(),
             agents_held: false,
             relay_held: false,
         });
@@ -601,6 +613,7 @@ mod tests {
             revoked_before: None,
             blocked: Default::default(),
             removed: Default::default(),
+            suspended: Default::default(),
             agents_held: false,
             relay_held: false,
         });
@@ -646,6 +659,7 @@ mod tests {
             revoked_before: None,
             blocked: HashSet::from([AGENT]),
             removed: Default::default(),
+            suspended: Default::default(),
             agents_held: false,
             relay_held: false,
         });
@@ -663,6 +677,7 @@ mod tests {
             revoked_before: None,
             blocked: HashSet::from([AGENT]),
             removed: Default::default(),
+            suspended: Default::default(),
             agents_held: false,
             relay_held: false,
         });
@@ -677,6 +692,7 @@ mod tests {
             revoked_before: None,
             blocked: HashSet::new(),
             removed: Default::default(),
+            suspended: Default::default(),
             agents_held: false,
             relay_held: false,
         });
@@ -708,6 +724,24 @@ mod tests {
         assert_eq!(
             check.check_agent(Uuid::from_u128(7), None).await,
             Err(Refusal::Blocked)
+        );
+    }
+
+    #[tokio::test]
+    async fn an_agent_of_a_suspended_account_is_refused_as_suspended() {
+        let src = Arc::new(StubAccess::default());
+        let check = AccessCheck::new(src.clone(), Duration::ZERO);
+        src.set(
+            parse_access(
+                br#"{"agents_paused":false,"revoked_jtis":[],
+                 "blocked_agents":["00000000-0000-0000-0000-000000000001"],
+                 "suspended_agents":["00000000-0000-0000-0000-000000000001"]}"#,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            check.check_agent(AGENT, Some(JTI)).await,
+            Err(Refusal::Suspended)
         );
     }
 
@@ -811,6 +845,7 @@ mod tests {
             revoked_before: None,
             blocked: Default::default(),
             removed: Default::default(),
+            suspended: Default::default(),
             agents_held: false,
             relay_held: false,
         });
@@ -831,6 +866,7 @@ mod tests {
             revoked_before: None,
             blocked: Default::default(),
             removed: Default::default(),
+            suspended: Default::default(),
             agents_held: false,
             relay_held: false,
         });

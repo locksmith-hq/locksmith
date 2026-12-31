@@ -3,7 +3,7 @@
 # kept for `EVENTS` of agent-audit-core/src/macos.rs is decided with these numbers.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-work="$(mktemp -d)"; trap 'sudo rm -rf "$work"' EXIT
+work="$(mktemp -d)"; trap 'sudo pkill -x eslogger || true; sudo rm -rf "$work"' EXIT
 all="$(sudo eslogger --list-events)"
 events="$(sed -n '/pub const EVENTS/,/^];/s/^ *"\(.*\)",$/\1/p' "$here/../../crates/agent-audit-core/src/macos.rs" | grep -Fx "$all")"
 # `eslogger` leaves out its own process group, and the install must not be in it: `set -m` gives it one of its own.
@@ -16,10 +16,12 @@ sleep 5
 mkdir "$work/app"; cd "$work/app"
 npm init -y >/dev/null
 began=$SECONDS
-npm install --no-audit --no-fund --cache "$work/cache" vite typescript eslint webpack jest >/dev/null 2>&1
+npm install --no-audit --no-fund --cache "$work/cache" vite typescript eslint webpack jest >"$work/npm" 2>&1 || { tail -n 5 "$work/npm"; exit 1; }
 echo "installed $(find node_modules -type f | wc -l | tr -d ' ') files in $((SECONDS - began)) s"
 sleep 20
-ps -o rss=,%cpu=,comm= -p "$(pgrep -x eslogger | head -1)" || true
+running="$(pgrep -x eslogger | head -1)" || true
+[ -n "$running" ] || { cat "$work/said"; echo "eslogger is not running"; exit 1; }
+ps -o rss=,%cpu=,comm= -p "$running"
 sudo pkill -x eslogger || true
 wait || true
 python3 -I - "$work/events" <<'PY'
@@ -37,8 +39,15 @@ for l in open(sys.argv[1], errors="replace"):
         last = g
     (kind, e), = m["event"].items()
     n[kind] += 1; size[kind] += len(l)
-    folder = (((e.get("file") or {}).get("stat") or {}).get("st_mode", 0) & 0o170000) == 0o040000 if kind == "open" else False
-    said[kind] += {"close": lambda: bool(e.get("modified")), "mmap": lambda: bool(e.get("protection", 0) & 2 and e.get("flags", 0) & 1), "open": lambda: not folder}.get(kind, lambda: True)()
+    f = e.get("target" if kind == "close" else "file") or {}
+    mode = (f.get("stat") or {}).get("st_mode", 0) & 0o170000
+    # As `acts()` of macos.rs: a folder that is only opened, a terminal and `/dev/null` say nothing.
+    plain = mode != 0o020000 or f.get("path", "").startswith("/dev/rdisk")
+    said[kind] += bool({
+        "open": plain and mode != 0o040000,
+        "close": plain and e.get("modified"),
+        "mmap": e.get("protection", 0) & 2 and e.get("flags", 0) & 1,
+    }.get(kind, True))
 all = sum(size.values()) or 1
 lost = last - first + 1 - seen if first is not None else "?"
 print(f"{seen} events, {all >> 20} MB, {lost} lost, {ours} of the install")

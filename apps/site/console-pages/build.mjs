@@ -26,12 +26,14 @@ const run = (args, cwd) =>
 run([join(root, "node_modules/turbo/bin/turbo"), "run", "build", "--filter=@locksmith/web"], root);
 run([join(root, "node_modules/vitest/vitest.mjs"), "run", "--config", join(here, "vitest.config.ts")], web);
 
-// The sample workspace's people get the names of the site's other pictures.
+// The sample workspace's people get the names of the site's other pictures, and its session a place in the US.
 const NAMES = [
   [/Tomer Lev[iy]/g, "Emily Carter"],
   [/Tomer/g, "Emily"],
   [/tomer/g, "emily"],
   [/>TL</g, ">EC<"],
+  [/Asia\/Jerusalem/g, "America/Chicago"],
+  [/Tel Aviv, IL/g, "Austin, US"],
 ];
 const pages = globSync("*.html", { cwd: drawn }).map((file) => {
   let body = readFileSync(join(drawn, file), "utf8");

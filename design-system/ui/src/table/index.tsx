@@ -63,8 +63,10 @@ function TableHead({ className, resizes = true, children, ...props }: TableHeadP
     >
       {on ? (
         <>
-          <span id={name}>{children}</span>
-          <ResizeHandle />
+          <span id={name} data-slot="table-head-label">
+            {children}
+          </span>
+          <ResizeHandle of={name} />
         </>
       ) : (
         children

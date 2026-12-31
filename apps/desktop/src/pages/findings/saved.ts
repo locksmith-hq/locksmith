@@ -67,7 +67,7 @@ export const runOf = (s: Saved) => {
 export const STATES: Record<Saved["state"], string> = { there: "Still there", deleted: "Deleted", moved: "Moved" };
 /** How long the file was there, or where it is now; empty when that is not known. */
 export function moreOf(s: Saved): string {
-  if (s.state === "moved") return s.moved_to ? `to ${pathOf(s.moved_to)}` : "";
+  if (s.state === "moved") return s.moved_to ? `to ${partsOf(s.moved_to).name}` : "";
   return s.state === "there" || s.gone_at === null ? "" : `after ${brief((s.gone_at - s.at) / 1000)}`;
 }
 /** Both in a line. */

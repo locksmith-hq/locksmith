@@ -186,6 +186,9 @@ describe("Table resizable", () => {
 
   test("the arrow keys do it too, and a double click brings back the table's own widths", () => {
     const { rerender } = render(<Wide />);
+    fireEvent.focus(edge());
+    expect(edge().getAttribute("aria-valuenow")).toBe("200");
+    expect(edge()).toBe(screen.getByRole("separator", { name: "Resize column Name" }));
     fireEvent.keyDown(edge(), { key: "ArrowLeft" });
     expect(widths()).toEqual(["40px", "184px", "216px"]);
     expect(edge().getAttribute("aria-valuenow")).toBe("184");
@@ -202,6 +205,7 @@ describe("Table resizable", () => {
     ).toBeCloseTo(400);
     fireEvent.doubleClick(edge());
     expect(widths()).toEqual(["", "", "", ""]);
+    expect(edge().getAttribute("aria-valuenow")).toBe("200");
     expect(localStorage.length).toBe(0);
   });
 

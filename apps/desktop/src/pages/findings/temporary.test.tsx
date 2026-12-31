@@ -129,6 +129,13 @@ test("the tab lists each secret with its recording and what became of the file",
   expect(go).toHaveBeenLastCalledWith("findings/temporary-k2");
 });
 
+test("a file that was moved still warns, and says where it is now", async () => {
+  saved = [{ ...STRIPE, state: "moved", moved_to: "/Users/dana/backup/kept.env" }];
+  await openTab();
+  expect((await screen.findByText("Moved")).closest("[data-slot=pill]")).toHaveAttribute("data-tone", "warning");
+  expect(screen.getByText("to kept.env")).toHaveAttribute("title", "~/backup/kept.env");
+});
+
 test("a secret is dismissed and can be restored", async () => {
   await openTab();
   await press("Dismiss STRIPE_KEY in /tmp/tmp.x1");

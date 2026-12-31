@@ -424,8 +424,9 @@
 [data-slot="table-resize"]:is(:hover, :focus-visible, [data-active])::after { top: 0; bottom: 0; opacity: 1; background: var(--brand); }
 [data-slot="table-head"][data-last] [data-slot="table-resize"] { display: none; }
 [data-slot="table"][data-resized] { table-layout: fixed; }
-[data-slot="table"][data-resized] :is([data-slot="table-head"][data-resize], [data-slot="table-cell"]) { text-overflow: ellipsis; }
-[data-slot="table"][data-resized] [data-slot="table-cell"] { overflow: hidden; }
+[data-slot="table"][data-resized] [data-slot="table-cell"] { overflow: hidden; text-overflow: ellipsis; }
+/* The name is cut, not the head, which would cut the edge too. The room around it is for a sort button's focus ring. */
+[data-slot="table"][data-resized] [data-slot="table-head-label"] { display: block; margin: -8px -10px; padding: 8px 10px; overflow: hidden; text-overflow: ellipsis; }
 
 /* Action bar: a raised plate that appears with a selection. */
 .ls-action-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 44px; padding: 6px 6px 6px 14px; border: 1px solid var(--input); border-radius: var(--radius-xl); background: var(--card); box-shadow: var(--shadow-md); font-size: var(--font-size-sm); animation: ls-toast-in var(--duration-slow) var(--ease-out) both; }

@@ -199,9 +199,12 @@ export function Temporary({ read, go }: { read: Read<Saved[] | null>; go: (page:
                     </span>
                   </TableCell>
                   <TableCell>
-                    <Pill tone={s.state === "there" ? "warning" : undefined}>{STATES[s.state]}</Pill>
+                    <Pill tone={s.state === "deleted" ? undefined : "warning"}>{STATES[s.state]}</Pill>
                     {moreOf(s) && (
-                      <span className="mt-0.5 block max-w-40 truncate text-xs text-muted-foreground" title={moreOf(s)}>
+                      <span
+                        className="mt-0.5 block max-w-40 truncate in-data-resized:max-w-none text-xs text-muted-foreground"
+                        title={s.moved_to ? pathOf(s.moved_to) : undefined}
+                      >
                         {moreOf(s)}
                       </span>
                     )}

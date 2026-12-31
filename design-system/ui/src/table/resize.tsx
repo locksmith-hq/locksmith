@@ -32,13 +32,18 @@ const nameOf = (th: Element) => th.textContent!.trim();
 const headsOf = (table: HTMLElement) =>
   [...table.querySelectorAll<HTMLElement>(HEADS)].filter((th) => getComputedStyle(th).display !== "none");
 
+const EDGE = '[data-slot="table-resize"]';
+/** Says how wide the column of this edge is. */
+const tell = (edge: Element | null) =>
+  edge?.setAttribute("aria-valuenow", `${Math.round(widthOf(edge.closest(HEADS)!))}`);
 /** With its fraction: text that is a tenth of a pixel too long is cut. */
 const widthOf = (th: Element) => th.getBoundingClientRect().width;
 
 interface Columns {
   onPointerDown: (e: React.PointerEvent<HTMLElement>) => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => void;
-  onDoubleClick: () => void;
+  onDoubleClick: (e: React.MouseEvent<HTMLElement>) => void;
+  onFocus: (e: React.FocusEvent<HTMLElement>) => void;
 }
 export const ColumnsContext = React.createContext<Columns | null>(null);
 
@@ -66,8 +71,7 @@ export function useColumns(box: React.RefObject<HTMLElement | null>, name: strin
     const room = box.current!.clientWidth - all.reduce((sum, th) => (free.includes(th) ? sum : sum + kept(th)), 0);
     const widths = fit(free.map(nameOf), shares.current, room);
     for (const th of all) th.style.width = `${free.includes(th) ? widths[free.indexOf(th)] : kept(th)}px`;
-    for (const [i, th] of free.entries())
-      th.querySelector("[data-slot=table-resize]")?.setAttribute("aria-valuenow", `${Math.round(widths[i]!)}`);
+    for (const th of free) tell(th.querySelector(EDGE));
     el.setAttribute("data-resized", "");
   }, [box]);
 
@@ -128,17 +132,21 @@ export function useColumns(box: React.RefObject<HTMLElement | null>, name: strin
         from(e.currentTarget)(by);
         write(name, shares.current);
       },
-      onDoubleClick: () => {
+      onDoubleClick: (e) => {
         shares.current = null;
         write(name, null);
         place();
+        tell(e.currentTarget);
       },
+      // Until then nobody asks, and a table that was not resized has the widths the browser gave it.
+      onFocus: (e) => tell(e.currentTarget),
     };
   }, [name, place]);
 }
 
-/** The edge of a column that the user can move. */
-export function ResizeHandle() {
+/** The edge of a column that the user can move. `of` is the id of the column's name. */
+export function ResizeHandle({ of }: { of: string }) {
+  const id = React.useId();
   const columns = React.useContext(ColumnsContext);
   const t = useLabels();
   return (
@@ -146,7 +154,9 @@ export function ResizeHandle() {
       data-slot="table-resize"
       role="separator"
       aria-orientation="vertical"
+      id={id}
       aria-label={t.resizeColumn}
+      aria-labelledby={`${id} ${of}`}
       aria-valuenow={0}
       aria-valuemin={0}
       aria-valuemax={10_000}

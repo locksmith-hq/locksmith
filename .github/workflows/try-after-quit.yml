@@ -1,18 +1,18 @@
 name: try-after-quit
 on:
   push:
-    branches: [claude/try-after-quit]
+    branches: [claude/try-after-quit-linux]
 permissions:
   contents: read
 concurrency:
-  group: try-after-quit
+  group: try-after-quit-linux
   cancel-in-progress: true
 jobs:
   recorder:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15-intel, macos-26]
+        os: [ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -30,31 +30,3 @@ jobs:
       - run: agent-audit/tests/machine/annotate.sh agent-audit/tests/machine/after-quit.sh
       - if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: agent-audit/tests/machine/annotate.sh agent-audit/tests/machine/macos-service.sh
-  app:
-    runs-on: macos-26
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: |
-            agent-audit -> target
-            apps/desktop/src-tauri -> target
-          cache-on-failure: true
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version-file: .nvmrc
-      - run: npm ci
-      - run: cargo build --release --locked
-        working-directory: agent-audit
-      - run: scripts/desktop-package.sh --debug --bundles app
-      - run: agent-audit/tests/machine/annotate.sh bash tryout/app.sh
-      - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: shots
-          path: shots
-          retention-days: 3

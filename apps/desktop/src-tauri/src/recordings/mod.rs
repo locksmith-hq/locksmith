@@ -40,6 +40,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             temporary_here,
             temporary_file,
             temporary_open,
+            temporary_remove,
             temporary_dismiss,
             recordings_looked,
             recordings_look,
@@ -238,10 +239,16 @@ async fn temporary_file(key: String) -> Result<Value> {
 #[tauri::command]
 async fn temporary_open(key: String) -> Result<()> {
     crate::blocking(move || {
-        crate::findings::edit(&temporary::still_there(&key)?)
+        crate::findings::edit(&temporary::to_open(&ls_core::config_dir(), &key)?)
             .map_err(|_| err(Kind::Unavailable, "The file could not be opened."))
     })
     .await
+}
+
+/// Takes one of them out of its file, by its `key`, when the user said so. Fails when it is not sure what to take out.
+#[tauri::command]
+async fn temporary_remove(key: String) -> Result<()> {
+    crate::blocking(move || temporary::remove(&ls_core::config_dir(), &key)).await
 }
 
 /// Hides these from the list, or shows them again with `on` false. The recordings stay as they are.

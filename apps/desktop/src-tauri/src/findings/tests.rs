@@ -861,7 +861,7 @@ fn what_was_looked_at_is_remembered_also_in_the_database_of_the_version_before()
     open().add_folder("work", true).unwrap();
     open()
         .db
-        .execute_batch("DROP TABLE looked; PRAGMA user_version = 1;")
+        .execute_batch("DROP TABLE looked; DROP TABLE sought; PRAGMA user_version = 1;")
         .unwrap();
     assert!(open().looked().is_empty());
     assert_eq!(open().folders(), ["work"]);

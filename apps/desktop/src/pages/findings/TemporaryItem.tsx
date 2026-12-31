@@ -36,13 +36,14 @@ import { Facts, File, Known, Mono } from "./Details";
 import { kindOf } from "./kind";
 import { Part } from "./Lines";
 import { useFindings } from "./store";
-import { about, dismiss, goneOf, open, pathOf, runOf, secretOf, useTemporary, type About, type Saved } from "./saved";
+import { about, dismiss, goneOf, isLeft, pathOf, runOf, secretOf, useTemporary, type About, type Saved } from "./saved";
+import { useFile } from "./TakeOut";
 
 type Go = (page: string) => void;
 
 export function TemporaryItem({ id, go }: { id: string; go: Go }) {
   const { data, error, again } = useTemporary();
-  const [failed, setFailed] = useState<string>();
+  const { open, remove, failed, setFailed, dialog } = useFile(again);
   const s = data?.find((x) => x.key === id);
   const put = async () => {
     setFailed(undefined);
@@ -54,15 +55,6 @@ export function TemporaryItem({ id, go }: { id: string; go: Go }) {
     }
     again();
   };
-  const show = async () => {
-    setFailed(undefined);
-    try {
-      await open(id);
-    } catch (e) {
-      setFailed(messageOf(e));
-      again(); // It may be gone by now.
-    }
-  };
   const why = failed ?? (data === undefined ? error : undefined);
   return (
     <>
@@ -71,7 +63,7 @@ export function TemporaryItem({ id, go }: { id: string; go: Go }) {
         {s && (
           <div className="flex flex-none gap-2">
             {s.dismissed && <Pill>Dismissed</Pill>}
-            <Pill tone={s.state === "deleted" ? undefined : "warning"}>{goneOf(s)}</Pill>
+            <Pill tone={isLeft(s) ? "warning" : undefined}>{goneOf(s)}</Pill>
           </div>
         )}
       </PageHeader>
@@ -93,7 +85,8 @@ export function TemporaryItem({ id, go }: { id: string; go: Go }) {
           Its recording is no longer on this computer.
         </EmptyState>
       )}
-      {s && <What of={s} all={data!} put={() => void put()} show={() => void show()} go={go} />}
+      {s && <What of={s} all={data!} put={() => void put()} show={() => open(s)} remove={() => remove(s)} go={go} />}
+      {dialog}
     </>
   );
 }
@@ -111,7 +104,9 @@ const Link = ({ children, dir, onClick }: { children: string; dir?: "ltr" | "rtl
 
 /** What the state of the file means for the user. */
 function adviceOf(s: Saved): string {
-  if (s.state === "there") return "Any program on this computer can read this file. Delete it if nothing needs it.";
+  if (s.state === "there")
+    return "Any program on this computer can read this file. Remove the secret from it, or delete the file if nothing needs it.";
+  if (s.state === "removed") return "The secret is no longer in this file. Programs could read it until then.";
   if (s.state === "moved")
     return `It is no temporary file any more. It was moved to ${pathOf(s.moved_to!)}, and any program that can read that file can read the secret.`;
   return "The file is deleted, so there is nothing to remove. Programs could read it until then.";
@@ -122,10 +117,11 @@ interface Shown {
   all: Saved[];
   put: () => void;
   show: () => void;
+  remove: () => void;
   go: Go;
 }
 
-function What({ of: s, all, put, show, go }: Shown) {
+function What({ of: s, all, put, show, remove, go }: Shown) {
   const [is, setIs] = useState<{ about?: About; error?: string }>({});
   useEffect(() => {
     let left = false;
@@ -147,6 +143,7 @@ function What({ of: s, all, put, show, go }: Shown) {
   const actions = [
     ...(s.state === "there" ? [{ label: "Open file", icon: SquareArrowOutUpRight, run: show }] : []),
     s.dismissed ? { label: "Restore", icon: RotateCcw, run: put } : { label: "Dismiss", icon: X, run: put },
+    ...(s.state === "there" ? [{ label: "Remove secret", icon: Trash2, danger: true, run: remove }] : []),
   ];
   return (
     <>

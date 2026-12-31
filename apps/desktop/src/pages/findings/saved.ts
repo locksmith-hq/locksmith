@@ -20,7 +20,8 @@ export interface Saved {
   from: string;
   path: string;
   at: number;
-  state: "there" | "deleted" | "moved";
+  /** `removed`: the file is there without the secret. */
+  state: "there" | "removed" | "deleted" | "moved";
   /** When it was deleted or moved, if that was seen. */
   gone_at: number | null;
   moved_to: string | null;
@@ -51,6 +52,8 @@ export const useTemporary = () =>
 export const about = (key: string) => call<About>("plugin:recordings|temporary_file", { key });
 /** In the user's text editor. */
 export const open = (key: string) => call<void>("plugin:recordings|temporary_open", { key });
+/** Takes the secret out of the file for good. */
+export const takeOut = (key: string) => call<void>("plugin:recordings|temporary_remove", { key });
 export const dismiss = (all: Saved[], on: boolean) =>
   call<void>("plugin:recordings|temporary_dismiss", { keys: all.map((s) => s.key), on });
 
@@ -64,7 +67,14 @@ export const runOf = (s: Saved) => {
   const project = plain(projectOf(s));
   return { agent, project, title: titleOf(s) || agent, by: project ? `${agent} in ${project}` : agent };
 };
-export const STATES: Record<Saved["state"], string> = { there: "Still there", deleted: "Deleted", moved: "Moved" };
+export const STATES: Record<Saved["state"], string> = {
+  there: "Still there",
+  removed: "Removed",
+  deleted: "Deleted",
+  moved: "Moved",
+};
+/** The secret can still be read somewhere. */
+export const isLeft = (s: Saved) => s.state === "there" || s.state === "moved";
 /** How long the file was there, or where it is now; empty when that is not known. */
 export function moreOf(s: Saved): string {
   if (s.state === "moved") return s.moved_to ? `to ${partsOf(s.moved_to).name}` : "";

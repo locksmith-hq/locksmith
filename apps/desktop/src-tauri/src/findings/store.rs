@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const NAME: &str = "findings.sqlite";
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 
 /// Times are milliseconds since 1970, but `file.modified`, which is compared, is in nanoseconds.
 /// `finding`: one key in one file, open while `resolved` is null. `page` names its page in the window and is never used twice.
@@ -38,6 +38,11 @@ CREATE TABLE dismissed (key TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT, WITHO
 /// the window's words.
 const LOOKED: &str = "
 CREATE TABLE looked (mark TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+";
+/// Since version 3. Secrets in temporary files, by their hash, that stood in their file for sure when the user opened it or had
+/// them taken out. So one that is not found there any more was removed.
+const SOUGHT: &str = "
+CREATE TABLE sought (key TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT, WITHOUT ROWID;
 ";
 /// The list of recordings has at most a few hundred, so older marks are of no use.
 const MARKS: usize = 500;
@@ -240,6 +245,24 @@ impl Store {
         t.commit()
     }
 
+    pub fn is_sought(&self, key: &str) -> bool {
+        self.ask(|db| {
+            db.prepare_cached("SELECT 1 FROM sought WHERE key = ?1")?
+                .exists([key])
+        })
+    }
+
+    /// `forget`: as in [`Store::dismiss`].
+    pub fn seek(&mut self, key: &str, now: u64, forget: u64) -> Done<()> {
+        let t = self.db.transaction()?;
+        t.execute(
+            "INSERT OR REPLACE INTO sought VALUES (?1, ?2)",
+            params![key, now],
+        )?;
+        t.execute("DELETE FROM sought WHERE at < ?1", [forget])?;
+        t.commit()
+    }
+
     /// The marks of what was looked at in the recordings, the newest first.
     pub fn looked(&self) -> Vec<String> {
         self.ask(|db| {
@@ -291,6 +314,9 @@ fn connect(file: &Path, config_dir: &Path) -> Done<Connection> {
         }
         if had < 2 {
             t.execute_batch(LOOKED)?;
+        }
+        if had < 3 {
+            t.execute_batch(SOUGHT)?;
         }
         if had < VERSION {
             t.pragma_update(None, "user_version", VERSION)?;

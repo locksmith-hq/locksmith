@@ -5,6 +5,7 @@
 
 use super::local::{self, SOCKET, lines_at};
 use crate::error::{Kind, Result, err};
+use crate::findings::left::{self, Secret as Sought};
 use crate::findings::store::Store;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -185,7 +186,7 @@ struct Shown<'a> {
     from: &'a str,
     path: &'a str,
     at: u64,
-    /// `there`, `deleted` or `moved`.
+    /// `there`, `removed` when only the secret is gone from the file, `deleted` or `moved`.
     state: &'static str,
     /// When, if that was seen.
     gone_at: Option<u64>,
@@ -202,6 +203,14 @@ struct Shown<'a> {
 impl Left {
     fn path(&self) -> &str {
         self.names.last().map_or("", String::as_str)
+    }
+
+    fn sought(&self) -> Sought<'_> {
+        Sought {
+            name: &self.name,
+            kind: &self.kind,
+            from: &self.from,
+        }
     }
 
     /// A number made from what tells it apart from every other.
@@ -287,7 +296,14 @@ fn list_at(at: &Path, config: &Path) -> Result<Option<Vec<Value>>> {
         let state = match (&l.over, &l.moved_to) {
             (Some(_), Some(_)) => "moved",
             // It can go without anybody seeing it, such as when the computer starts again.
-            (None, _) if Path::new(l.path()).symlink_metadata().is_ok() => "there",
+            (None, _) if Path::new(l.path()).symlink_metadata().is_ok() => {
+                // Only the few that the user did something about are looked for.
+                if store.is_sought(&key) && left::is_out(Path::new(l.path()), &l.sought()) {
+                    "removed"
+                } else {
+                    "there"
+                }
+            }
             _ => "deleted",
         };
         let shown = Shown {
@@ -473,12 +489,50 @@ impl Reader {
     }
 }
 
-/// The file of one of them, while it is there under the name it had. The window gives a key and never a path.
-pub fn still_there(key: &str) -> Result<PathBuf> {
-    still_there_at(Path::new(SOCKET), key)
+/// The file of one of them, to be opened. Whether the user takes the secret out of it is seen afterwards.
+pub fn to_open(config: &Path, key: &str) -> Result<PathBuf> {
+    to_open_at(Path::new(SOCKET), config, key)
 }
 
-fn still_there_at(at: &Path, key: &str) -> Result<PathBuf> {
+fn to_open_at(at: &Path, config: &Path, key: &str) -> Result<PathBuf> {
+    let (left, path) = still_there_at(at, key)?;
+    if left::is_in(&path, &left.sought()) {
+        // The file opens all the same.
+        let _ = seek(config, key);
+    }
+    Ok(path)
+}
+
+/// Takes one of them out of its file for good.
+pub fn remove(config: &Path, key: &str) -> Result<()> {
+    remove_at(Path::new(SOCKET), config, key)
+}
+
+fn remove_at(at: &Path, config: &Path, key: &str) -> Result<()> {
+    let (left, path) = still_there_at(at, key)?;
+    left::take_out(&path, &left.sought())?;
+    seek(config, key).map_err(|_| not_saved())
+}
+
+fn seek(config: &Path, key: &str) -> crate::findings::store::Done<()> {
+    let now = now();
+    Store::open(config)?.seek(key, now, now.saturating_sub(FORGET))
+}
+
+fn now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |d| d.as_millis() as u64)
+}
+
+fn not_saved() -> crate::error::Error {
+    err(
+        Kind::Unavailable,
+        "This could not be saved on this computer.",
+    )
+}
+
+/// One of them and its file, while that is there under the name it had. The window gives a key and never a path.
+fn still_there_at(at: &Path, key: &str) -> Result<(Left, PathBuf)> {
     let all = left_at(at)?.unwrap_or_default();
     let found = all.into_iter().find(|l| l.key() == key);
     let found = found.ok_or_else(unknown)?;
@@ -488,22 +542,16 @@ fn still_there_at(at: &Path, key: &str) -> Result<PathBuf> {
     if found.over.is_some() || !is_file {
         return Err(err(Kind::BadRequest, "That file is no longer there."));
     }
-    Ok(path)
+    Ok((found, path))
 }
 
 pub fn dismiss(config: &Path, keys: &[String], on: bool) -> Result<()> {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    let now = now.map_or(0, |d| d.as_millis() as u64);
+    let now = now();
     let good = |key: &&str| key.len() == 24 && key.bytes().all(|b| b.is_ascii_hexdigit());
     let keys: Vec<&str> = keys.iter().map(String::as_str).filter(good).collect();
     let kept =
         Store::open(config).and_then(|mut s| s.dismiss(&keys, on, now, now.saturating_sub(FORGET)));
-    kept.map_err(|_| {
-        err(
-            Kind::Unavailable,
-            "This could not be saved on this computer.",
-        )
-    })
+    kept.map_err(|_| not_saved())
 }
 
 #[cfg(test)]
@@ -668,13 +716,62 @@ mod tests {
         let all = list_at(&f.at(), &f.folder).unwrap().unwrap();
         let open = |path: &str| {
             let one = all.iter().find(|s| s["path"] == path).unwrap();
-            still_there_at(&f.at(), one["key"].as_str().unwrap())
+            to_open_at(&f.at(), &f.folder, one["key"].as_str().unwrap())
         };
         assert_eq!(open(&there).unwrap(), Path::new(&there));
         for path in [&gone, &over, &link] {
             assert_eq!(open(path).unwrap_err().kind, Kind::BadRequest, "{path}");
         }
         assert!(still_there_at(&f.at(), &there).is_err());
+    }
+
+    #[test]
+    fn a_secret_that_was_taken_out_is_told_as_removed_until_it_is_back() {
+        let f = Fake::new("temporary-remove");
+        let file = f.folder.join("copy.env");
+        let path = file.to_str().unwrap();
+        let secrets = json!([{ "name": "DB_PASS" }, { "name": "SMTP_PASS" }]);
+        f.write(
+            "2026-12-23T084644-codex-6",
+            &[begun("Codex", "/p/shop"), left(1, path, secrets)],
+        );
+        let text = "PORT=1\nDB_PASS=Zt7kQ2mLw9Rb4XcV\nSMTP_PASS=Hq3nT8vYp5Wd1JsF\n";
+        std::fs::write(&file, text).unwrap();
+        let states = || -> Vec<(String, String)> {
+            let all = list_at(&f.at(), &f.folder).unwrap().unwrap();
+            let text = |v: &Value| v.as_str().unwrap().to_owned();
+            let mut all: Vec<_> = all
+                .iter()
+                .map(|s| (text(&s["name"]), text(&s["state"])))
+                .collect();
+            all.sort();
+            all
+        };
+        let is = |db: &str, smtp: &str| {
+            let own = |(n, s): (&str, &str)| (n.to_owned(), s.to_owned());
+            [("DB_PASS", db), ("SMTP_PASS", smtp)].map(own).to_vec()
+        };
+        let key = |name: &str| {
+            let all = list_at(&f.at(), &f.folder).unwrap().unwrap();
+            let one = all.iter().find(|s| s["name"] == name).unwrap();
+            one["key"].as_str().unwrap().to_owned()
+        };
+        assert_eq!(states(), is("there", "there"));
+        remove_at(&f.at(), &f.folder, &key("DB_PASS")).unwrap();
+        assert_eq!(states(), is("removed", "there"));
+        let now = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(now, "PORT=1\nSMTP_PASS=Hq3nT8vYp5Wd1JsF\n");
+        // The user takes the other one out in the editor.
+        to_open_at(&f.at(), &f.folder, &key("SMTP_PASS")).unwrap();
+        assert_eq!(states(), is("removed", "there"));
+        std::fs::write(&file, "PORT=1\n").unwrap();
+        assert_eq!(states(), is("removed", "removed"));
+        // An agent writes the file again.
+        std::fs::write(&file, text).unwrap();
+        assert_eq!(states(), is("there", "there"));
+        std::fs::remove_file(&file).unwrap();
+        assert!(remove_at(&f.at(), &f.folder, &key("DB_PASS")).is_err());
+        assert_eq!(states(), is("deleted", "deleted"));
     }
 
     #[test]

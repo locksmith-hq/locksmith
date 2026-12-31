@@ -9,6 +9,7 @@
 mod around;
 mod blocks;
 mod history;
+pub(crate) mod left;
 mod place;
 mod refusals;
 mod scan;

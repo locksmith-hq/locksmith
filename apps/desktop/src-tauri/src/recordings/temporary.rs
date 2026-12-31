@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// No recording is kept as long, so what was dismissed before is in none.
@@ -473,6 +473,24 @@ impl Reader {
     }
 }
 
+/// The file of one of them, while it is there under the name it had. The window gives a key and never a path.
+pub fn still_there(key: &str) -> Result<PathBuf> {
+    still_there_at(Path::new(SOCKET), key)
+}
+
+fn still_there_at(at: &Path, key: &str) -> Result<PathBuf> {
+    let all = left_at(at)?.unwrap_or_default();
+    let found = all.into_iter().find(|l| l.key() == key);
+    let found = found.ok_or_else(unknown)?;
+    let path = PathBuf::from(found.path());
+    // Anybody can put a link to another file in such a folder.
+    let is_file = path.symlink_metadata().is_ok_and(|m| m.is_file());
+    if found.over.is_some() || !is_file {
+        return Err(err(Kind::BadRequest, "That file is no longer there."));
+    }
+    Ok(path)
+}
+
 pub fn dismiss(config: &Path, keys: &[String], on: bool) -> Result<()> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = now.map_or(0, |d| d.as_millis() as u64);
@@ -623,6 +641,40 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn only_a_file_that_is_still_there_is_opened() {
+        let f = Fake::new("temporary-open");
+        let named = |name: &str| f.folder.join(name).to_str().unwrap().to_owned();
+        let [there, gone, over, link] = ["there", "gone", "over", "link"].map(named);
+        std::fs::write(&there, "x").unwrap();
+        // Another file has its name now.
+        std::fs::write(&over, "x").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&there, &link).unwrap();
+        let secret = || json!([{ "name": "STRIPE_KEY" }]);
+        f.write(
+            "2026-12-23T084643-codex-5",
+            &[
+                begun("Codex", "/p/shop"),
+                left(1, &there, secret()),
+                left(2, &gone, secret()),
+                left(3, &over, secret()),
+                did(4, "delete", &over),
+                left(5, &link, secret()),
+            ],
+        );
+        let all = list_at(&f.at(), &f.folder).unwrap().unwrap();
+        let open = |path: &str| {
+            let one = all.iter().find(|s| s["path"] == path).unwrap();
+            still_there_at(&f.at(), one["key"].as_str().unwrap())
+        };
+        assert_eq!(open(&there).unwrap(), Path::new(&there));
+        for path in [&gone, &over, &link] {
+            assert_eq!(open(path).unwrap_err().kind, Kind::BadRequest, "{path}");
+        }
+        assert!(still_there_at(&f.at(), &there).is_err());
     }
 
     #[test]

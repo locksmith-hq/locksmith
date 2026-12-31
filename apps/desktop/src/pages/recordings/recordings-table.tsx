@@ -79,7 +79,7 @@ const SecretAmounts = ({ r }: { r: Listed }) => {
           kind={kind}
           count={count}
           title={title}
-          lines={lines.map(({ name, folder, to, note }) => ({ name, aside: folder, to, note }))}
+          lines={lines.map(({ name, folder, to, note }) => ({ name, folder, to, note }))}
         />
       ))}
     </Amounts>

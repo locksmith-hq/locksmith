@@ -13,6 +13,7 @@ import {
   Radio,
   RotateCcw,
   HardDrive,
+  SquareArrowOutUpRight,
   Terminal,
   Trash2,
   X,
@@ -34,7 +35,7 @@ import { Facts, File, Known, Mono } from "./Details";
 import { kindOf } from "./kind";
 import { Part } from "./Lines";
 import { useFindings } from "./store";
-import { about, dismiss, goneOf, pathOf, runOf, secretOf, useTemporary, type About, type Saved } from "./saved";
+import { about, dismiss, goneOf, open, pathOf, runOf, secretOf, useTemporary, type About, type Saved } from "./saved";
 
 type Go = (page: string) => void;
 
@@ -51,6 +52,15 @@ export function TemporaryItem({ id, go }: { id: string; go: Go }) {
       setFailed(messageOf(e));
     }
     again();
+  };
+  const show = async () => {
+    setFailed(undefined);
+    try {
+      await open(id);
+    } catch (e) {
+      setFailed(messageOf(e));
+      again(); // It may be gone by now.
+    }
   };
   const why = failed ?? (data === undefined ? error : undefined);
   return (
@@ -82,7 +92,7 @@ export function TemporaryItem({ id, go }: { id: string; go: Go }) {
           Its recording is no longer on this computer.
         </EmptyState>
       )}
-      {s && <What of={s} all={data!} put={() => void put()} go={go} />}
+      {s && <What of={s} all={data!} put={() => void put()} show={() => void show()} go={go} />}
     </>
   );
 }
@@ -105,7 +115,15 @@ function adviceOf(s: Saved): string {
   return "The file is deleted, so there is nothing to remove. Programs could read it until then.";
 }
 
-function What({ of: s, all, put, go }: { of: Saved; all: Saved[]; put: () => void; go: Go }) {
+interface Shown {
+  of: Saved;
+  all: Saved[];
+  put: () => void;
+  show: () => void;
+  go: Go;
+}
+
+function What({ of: s, all, put, show, go }: Shown) {
   const [is, setIs] = useState<{ about?: About; error?: string }>({});
   useEffect(() => {
     let left = false;
@@ -124,12 +142,13 @@ function What({ of: s, all, put, go }: { of: Saved; all: Saved[]; put: () => voi
   const same = report?.findings.filter((f) => f.file === from) ?? [];
   const finding = same.find((f) => f.change?.name === s.name) ?? same[0];
   const others = all.filter((x) => x.key !== s.key && x.recording === s.recording && x.path === s.path);
-  const action = s.dismissed
-    ? { label: "Restore", icon: RotateCcw, run: put }
-    : { label: "Dismiss", icon: X, run: put };
+  const actions = [
+    ...(s.state === "there" ? [{ label: "Open file", icon: SquareArrowOutUpRight, run: show }] : []),
+    s.dismissed ? { label: "Restore", icon: RotateCcw, run: put } : { label: "Dismiss", icon: X, run: put },
+  ];
   return (
     <>
-      <File file={pathOf(s.path)} actions={[action]}>
+      <File file={pathOf(s.path)} actions={actions}>
         <Text is={is} />
         <p className="border-t border-border px-4 py-3 text-sm leading-6 text-muted-foreground">{adviceOf(s)}</p>
       </File>

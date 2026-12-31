@@ -151,6 +151,22 @@ function lineOf(path: string, more: Pick<SecretLine, "to" | "note"> = {}): Secre
     : { name: plain(name), folder: plain(folder), ...more };
 }
 
+/** A long file name without its middle: its beginning says what it is, and its end which kind. */
+export function shortName(name: string, most = 38): string {
+  const all = [...name];
+  const end = Math.floor(most * 0.4);
+  return all.length > most ? `${all.slice(0, most - end - 1).join("")}…${all.slice(-end).join("")}` : name;
+}
+
+/** The last folders of a path, as many as fit: "…/packages/seal/src". */
+export function endOf(folder: string, most: number): string {
+  if (folder.length <= most) return folder;
+  // As many whole folders as fit, or the end of the last one when that alone is too long.
+  const cut = folder.slice(1 - most);
+  const whole = cut.search(/[\\/]/);
+  return `…${whole < 0 ? cut : cut.slice(whole)}`;
+}
+
 /** What becomes of a secret that a program the agent installed is after, the worst first. */
 const OTHERS = [
   ["reads", "read", "read by"],

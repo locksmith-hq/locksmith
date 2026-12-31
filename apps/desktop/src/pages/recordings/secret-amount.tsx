@@ -12,7 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import type { SecretAmount } from "./recordings-state";
+import { endOf, shortName, type SecretAmount } from "./recordings-state";
 import { Tip } from "./recordings-tip";
 
 const GREY = { text: "text-muted-foreground", weak: "from-muted" };
@@ -29,6 +29,8 @@ const LOOK: Record<SecretAmount["kind"], { icon: LucideIcon; text: string; weak:
 
 export interface AmountLine {
   name: ReactNode;
+  /** Of a file. The line has the end of it, which tells one file from another. */
+  folder?: string;
   /** At the end of its line. */
   aside?: ReactNode;
   note?: string;
@@ -44,6 +46,10 @@ export interface AmountProps {
   title: string;
   lines: AmountLine[];
 }
+
+/** About how many characters fit on a line of the card, the name's being a little wider than the folder's. */
+const ROOM = 60;
+const roomBeside = (name: string) => Math.max(18, Math.floor(ROOM - name.length * 1.15));
 
 /** The amounts of a row, beside each other. */
 export const Amounts = ({ children }: { children: ReactNode }) => (
@@ -72,25 +78,28 @@ export function Amount({ kind, count, title, lines }: AmountProps) {
   );
 }
 
-const Line = ({ line, tone }: { line: AmountLine; tone: string }) => (
-  <span className="block text-[13px] leading-5">
-    <span className="flex items-baseline gap-2.5">
-      <span className={`size-1.5 flex-none -translate-y-0.5 rounded-full bg-current ${tone}`} aria-hidden="true" />
-      <span className="font-medium">{line.name}</span>
-      {line.aside && (
-        <span className="ml-auto pl-4 text-right text-xs leading-5 text-muted-foreground">{line.aside}</span>
-      )}
-    </span>
-    {line.note && <span className="block pl-4 text-xs leading-5 text-muted-foreground">{line.note}</span>}
-    {line.to?.map((site, i) => (
-      <span key={site} className={`relative flex items-center gap-1.5 pt-1 pl-5 ${tone}`}>
-        <span
-          className={`absolute left-[2.5px] w-3 rounded-bl-md border-b border-l border-current opacity-50 ${i ? "-top-3 h-6.5" : "-top-1.5 h-5"}`}
-          aria-hidden="true"
-        />
-        <Globe className="size-3.5 flex-none" aria-hidden="true" />
-        {site}
+const Line = ({ line, tone }: { line: AmountLine; tone: string }) => {
+  // Only of a file. A site is what its line is for, so it wraps and stays whole.
+  const name = typeof line.name === "string" && line.folder ? shortName(line.name) : line.name;
+  const beside = line.folder && typeof name === "string" ? endOf(line.folder, roomBeside(name)) : line.aside;
+  return (
+    <span className="block text-[13px] leading-5">
+      <span className="flex items-baseline gap-2.5">
+        <span className={`size-1.5 flex-none -translate-y-0.5 rounded-full bg-current ${tone}`} aria-hidden="true" />
+        <span className={`font-medium ${beside ? "flex-none" : ""}`}>{name}</span>
+        {beside && <span className="ml-auto pl-4 text-right text-xs leading-5 text-muted-foreground">{beside}</span>}
       </span>
-    ))}
-  </span>
-);
+      {line.note && <span className="block pl-4 text-xs leading-5 text-muted-foreground">{line.note}</span>}
+      {line.to?.map((site, i) => (
+        <span key={site} className={`relative flex items-center gap-1.5 pt-1 pl-5 ${tone}`}>
+          <span
+            className={`absolute left-[2.5px] w-3 rounded-bl-md border-b border-l border-current opacity-50 ${i ? "-top-3 h-6.5" : "-top-1.5 h-5"}`}
+            aria-hidden="true"
+          />
+          <Globe className="size-3.5 flex-none" aria-hidden="true" />
+          {site}
+        </span>
+      ))}
+    </span>
+  );
+};

@@ -151,6 +151,50 @@ export const CALLS = [
   },
 ] as const;
 
+/**
+ * The product, as five things people do in it, each beside the console page where they do it (public/console, drawn by
+ * console-pages/build.mjs). Each line says what that page does today; `next` marks one that is on main and not in a
+ * release yet: take it off when the release is out.
+ */
+export const WALKTHROUGH = {
+  title: "One console for agents and secrets",
+  items: [
+    {
+      screen: "sessions",
+      name: "See what every agent is doing",
+      text: "Each live session, the calls it made and the secrets it used. Revoke a session and the agent is cut off.",
+      picture: "The console's Sessions page: three live agent sessions, two that ended, and the open one's details.",
+    },
+    {
+      screen: "secrets",
+      name: "Keep secrets by project and environment",
+      text: "Every key with its version, when it changed and when it was last used. The list never shows a value.",
+      picture:
+        "The console's Secrets page: the production secrets of one project, by name, with versions and last use.",
+    },
+    {
+      screen: "grants",
+      name: "Give an agent one key, for a few hours",
+      text: "Each grant names one agent, one secret and an end. When it expires, the access is gone.",
+      picture: "The console's Grants page: which agent may use which secret, where it is sent and when that ends.",
+    },
+    {
+      screen: "approvals",
+      name: "Answer requests for access",
+      text: "People and agents ask for what they need, and say for how long. You approve or decline in one place.",
+      picture: "The console's Approvals page: requests from people and agents, waiting for an answer.",
+      next: true,
+    },
+    {
+      screen: "activity",
+      name: "Check what happened, call by call",
+      text: "Which agent used which secret, where it was sent, and what Locksmith refused.",
+      picture: "The console's Activity page: each use of a secret, with its agent, its host and the refused calls.",
+    },
+  ],
+  note: "Sample workspace. The names and calls are made up.",
+} as const;
+
 export const FRAME = {
   title: "Every agent session on one screen",
   lead: "The desktop app shows what each agent on your computer did and with which secret, and you can revoke a session there.",

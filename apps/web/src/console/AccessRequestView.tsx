@@ -242,6 +242,7 @@ export const Reason = ({ r }: { r: AccessRequest }) => (
 
 const BASIS: Record<string, string> = {
   own_agent: "For their own agent",
+  manager: "As their manager",
   project_admin: "As an admin of the project",
   steward: "As a steward of the server",
   owner: "As an owner or admin of the workspace",

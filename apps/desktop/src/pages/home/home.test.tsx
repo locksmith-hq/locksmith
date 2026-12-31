@@ -304,13 +304,11 @@ test("a part that cannot be read says why and hides nothing else", async () => {
   expect(stat("Agents running")).toHaveTextContent("–");
 });
 
-test("it is read again while it can be seen", async () => {
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+test("what was blocked shows when the recorder says that something was written", async () => {
   render(<home.Page go={go} />);
   await settled();
   kept = [{ agent: "Codex", what: "/p/.env", at: Date.now() }];
-  await act(() => vi.advanceTimersByTime(30_000));
-  vi.useRealTimers();
+  await tell("live", ["recordings"]);
   expect(await screen.findByLabelText("Codex: 1 Blocked")).toBeVisible();
 });
 

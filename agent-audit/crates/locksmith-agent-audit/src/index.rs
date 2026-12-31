@@ -25,7 +25,7 @@ const VERSION: i64 = 3;
 /// How much of a recording is put in at once: what a recorder that is killed does again.
 const AT_ONCE: u64 = 32 << 20;
 /// What is written within this time is put in together, while an app follows and while none does.
-const SOON: Duration = Duration::from_millis(200);
+const SOON: Duration = Duration::from_secs(1);
 const LATER: Duration = Duration::from_secs(5);
 /// Steps of one temporary file, and characters of a command line: an agent's shell gets whole scripts.
 const MOST_STEPS: u64 = 200;

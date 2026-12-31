@@ -1493,6 +1493,7 @@ mod tests {
             "/usr/lib/x.so",
             r"C:\Windows\System32\a.dll",
             "/p/node_modules/a/i.js",
+            "/Users/me/Library/pnpm/store/v10/files/00/ab",
             "/etc/ld.so.cache",
         ] {
             assert!(routine(p), "{p}");

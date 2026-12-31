@@ -77,6 +77,8 @@ fn once(at: &Path, together: Duration, tell: &mut dyn FnMut()) -> bool {
         loop {
             line.clear();
             if !matches!(c.read_line(&mut line), Ok(n) if n > 0) {
+                // What it said last, such as that it is late, holds no more.
+                tell();
                 return true;
             }
             // It also says when the server took some of a recording: nothing here changes with that.
@@ -125,18 +127,18 @@ mod tests {
     fn news_that_comes_together_is_told_once() {
         assert_eq!(
             told("news", &["ok\nwritten\nwritten\nsent\nsomething new\n"]),
-            2
+            3
         );
-        assert_eq!(told("one", &["ok\nwritten\n"]), 2);
+        assert_eq!(told("one", &["ok\nwritten\n"]), 3);
         // What it writes comes late now.
-        assert_eq!(told("late", &["ok\nlate\n"]), 2);
+        assert_eq!(told("late", &["ok\nlate\n"]), 3);
         // The server took some of it.
-        assert_eq!(told("sent", &["ok\nsent\n"]), 1);
+        assert_eq!(told("sent", &["ok\nsent\n"]), 2);
     }
 
     #[test]
     fn a_recorder_that_starts_again_is_followed_again_and_what_was_missed_is_read() {
-        assert_eq!(told("again", &["ok\n", "ok\n", "ok\n"]), 3);
+        assert_eq!(told("again", &["ok\n", "ok\n", "ok\n"]), 6);
     }
 
     #[test]

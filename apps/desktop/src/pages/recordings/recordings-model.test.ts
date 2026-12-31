@@ -354,6 +354,25 @@ test("without hooks nothing is called housekeeping, and a shell's own command is
   expect([s.hooked, s.commands.some(dull)]).toEqual([false, false]);
 });
 
+test("very many files are told as numbers, and those of the system and of packages that were read are only counted", () => {
+  const path = "/home/d/p/node_modules";
+  const s = tell([
+    agent(),
+    row(1, "many_files", { path, files: 1200, deleted: 3, other: 40, read: 7 }),
+    row(1, "many_files", { path: "/home/d/.npm", deleted: 1 }),
+    row(1, "many_files", { path: "/home/d/.cache", other: 2 }),
+    row(1, "many_files", { path: "/usr", read: 5 }),
+    row(1, "many_files", { path: "/home/d/p/src", read: 900 }),
+  ]);
+  expect(s.commands[0]!.routine).toBe(12);
+  expect(s.commands[0]!.deeds.map((d) => `${d.verb} ${d.what}`)).toEqual([
+    `Wrote 1,200 files in ${path}`,
+    "Deleted 1 file in /home/d/.npm",
+    "Made 2 changes in /home/d/.cache",
+    "Read 900 files in /home/d/p/src",
+  ]);
+});
+
 test("creating, writing and saving a file is one thing, and the same thing again is counted", () => {
   const path = "/home/d/a";
   const s = tell([
@@ -578,6 +597,8 @@ test("the agent's words cannot hide or turn around what is shown", () => {
 
 test("system and package files are routine on every system, the person's are not", () => {
   for (const p of ["/usr/lib/a", "/home/d/x/node_modules/y/z", "C:\\Windows\\System32\\a.dll", "/etc/ssl/openssl.cnf"])
+    expect(routine(p), p).toBe(true);
+  for (const p of ["/Users/d/Library/pnpm/store/v10/files/0/a", "/home/d/go/pkg/mod/a.go", "/home/d/.m2/repository/a"])
     expect(routine(p), p).toBe(true);
   for (const p of ["/home/d/usr/lib/a", "/etc/passwd", "C:\\Users\\d\\a"]) expect(routine(p), p).toBe(false);
 });

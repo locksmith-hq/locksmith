@@ -1657,9 +1657,9 @@ test("the note goes with the recorder", async () => {
     recordings = [{ ...running, open: true }];
     const open = render(<Window at="recordings/rec_4" />);
     expect(await screen.findByText(text)).toBeVisible();
-    // It was stopped, which nobody tells.
+    // It was stopped, which the app tells.
     late = null;
-    act(() => void vi.advanceTimersByTime(30_000));
+    await tell("live", ["recordings"]);
     await waitFor(() => expect(screen.queryByText(text)).not.toBeInTheDocument());
     open.unmount();
 

@@ -3,9 +3,10 @@ use crate::hook::now;
 use crate::place::Place;
 use crate::{Fail, pack, platform, safe, send};
 use agent_audit_core::agents::Agents;
-use agent_audit_core::content::{Contents, LOOK, routine};
+use agent_audit_core::content::{Contents, LOOK, holds_secrets, routine};
 use agent_audit_core::logs::{self, Log, Shape};
 use agent_audit_core::model::Calls;
+use agent_audit_core::names::{packages, routine_folder};
 use agent_audit_core::secret::{
     Copies, Program, agent_signs_in_with, asked_for, is_secret, is_temporary,
 };
@@ -136,6 +137,10 @@ struct Open {
     left: HashMap<String, HashSet<Left>>,
     /// The temporary files that were written here and are still there. One that was only read was left by somebody else.
     made: HashSet<String>,
+    /// By process, the files that were told by name in this minute.
+    named: HashMap<u32, ByName>,
+    /// By process and folder, what was done with files that are only counted.
+    many: BTreeMap<(u32, String), Many>,
     /// The conversations that were worked on here, and what each was called last.
     titles: HashMap<String, Named>,
     /// Calls to read a secret that nothing came of yet.
@@ -559,6 +564,8 @@ impl Sink {
                         copies: Copies::default(),
                         left: HashMap::new(),
                         made: HashSet::new(),
+                        named: HashMap::new(),
+                        many: BTreeMap::new(),
                         titles: HashMap::new(),
                         asked: vec![],
                         agent: agent.into(),
@@ -662,7 +669,13 @@ impl Sink {
             .get(&root)
             .is_some_and(|o| o.ours.contains_key(&row.pid));
         let quiet = ours && matches!(row.act, Act::Read { .. });
-        let held = self.held(root, row.pid, row.t, &row.act).filter(|_| !quiet);
+        let counted = self.counted(root, &row);
+        // Of one that is only counted there is no text. Whether a temporary one has secrets is looked at all the same.
+        let looks = !counted || row.act.path().is_some_and(is_temporary);
+        let held = looks
+            .then(|| self.held(root, row.pid, row.t, &row.act))
+            .flatten()
+            .filter(|_| !quiet && !counted);
         let (t, pid, ppid, linked) = (row.t, row.pid, row.ppid, row.linked);
         // Before its file is forgotten, or the process that made it.
         let left = match &row.act {
@@ -692,7 +705,16 @@ impl Sink {
             Act::Read { path } | Act::Saved { path, .. } => self.left(root, &row, path),
             _ => vec![],
         };
-        self.put(root, row);
+        if let Act::End { .. } = row.act {
+            self.many(root, |pid, _| pid == row.pid);
+            if let Some(o) = self.open.get_mut(&root) {
+                o.named.remove(&row.pid);
+                o.many.retain(|(pid, _), _| *pid != row.pid);
+            }
+        }
+        if !counted {
+            self.put(root, row);
+        }
         for r in left {
             self.put(root, r);
         }
@@ -750,6 +772,88 @@ impl Sink {
                     self.put(root, r);
                 }
             }
+        }
+    }
+
+    /// Whether this is only counted, by folder: what a program does with more files than [`NAMED`] in a minute, and each file
+    /// of the system or of an installed package that is read. So it does not matter what an install, a build or a tool
+    /// nobody heard of is called. What was told by name goes on by name.
+    fn counted(&mut self, root: u32, row: &Row) -> bool {
+        let Some(o) = self.open.get_mut(&root) else {
+            return false;
+        };
+        let read = matches!(row.act, Act::Read { .. });
+        let Some(path) = row.act.path().filter(|_| read || row.act.changes_a_file()) else {
+            return false;
+        };
+        // A name that says what is in it is told, however many there are.
+        if holds_secrets(path) || is_calls(path) {
+            return false;
+        }
+        if !(read && routine(path)) {
+            let of = o.named.entry(row.pid).or_default();
+            if row.t.saturating_sub(of.since) > TOLD_TOGETHER {
+                *of = ByName {
+                    since: row.t,
+                    ..ByName::default()
+                };
+            }
+            let of = if read { &mut of.read } else { &mut of.changed };
+            // One that was written under another name first is still that file.
+            let known = of.contains(path)
+                || matches!(&row.act, Act::Rename { from, .. } if of.contains(from) || holds_secrets(from));
+            if known || of.len() < NAMED {
+                of.insert(path.to_owned());
+                return false;
+            }
+        }
+        let folder = counted_in(path, &o.folder);
+        let of = o.many.entry((row.pid, folder)).or_default();
+        if of.is_empty() {
+            of.since = row.t;
+        }
+        (of.last, of.ppid, of.linked) = (row.t, row.ppid, row.linked);
+        *match row.act {
+            Act::Read { .. } => &mut of.read,
+            Act::Delete { .. } | Act::Rmdir { .. } => &mut of.deleted,
+            Act::Create { .. }
+            | Act::OpenWrite { .. }
+            | Act::Link { .. }
+            | Act::Symlink { .. }
+            | Act::Mknod { .. } => &mut of.files,
+            _ => &mut of.other,
+        } += 1;
+        true
+    }
+
+    /// Tells what was counted by [`Self::counted`] of those that this picks, by process and by what was counted.
+    fn many(&mut self, root: u32, which: impl Fn(u32, &Many) -> bool) {
+        let Some(o) = self.open.get_mut(&root) else {
+            return;
+        };
+        let mut rows = vec![];
+        for ((pid, path), of) in &mut o.many {
+            if of.is_empty() || !which(*pid, of) {
+                continue;
+            }
+            let act = Act::ManyFiles {
+                path: path.clone(),
+                files: std::mem::take(&mut of.files),
+                deleted: std::mem::take(&mut of.deleted),
+                other: std::mem::take(&mut of.other),
+                read: std::mem::take(&mut of.read),
+            };
+            rows.push(Row {
+                t: of.last,
+                pid: *pid,
+                ppid: of.ppid,
+                linked: of.linked,
+                act,
+            });
+        }
+        rows.sort_by_key(|r| r.t);
+        for r in rows {
+            self.put(root, r);
         }
     }
 
@@ -1541,19 +1645,41 @@ impl Sink {
         #[cfg(unix)]
         let open = open + crate::index::room(&self.folder);
         let mut room = open + all.iter().map(|f| f.3).sum::<u64>();
-        for (recent, _, _, size, path) in all {
-            if !recent || !unknown && room > self.keep.megabytes << 20 {
-                let noted = server.is_none() || send::deleting(&path).is_ok();
-                std::fs::remove_file(&path)?;
-                // The disk was full, and now there is room.
-                if !noted && let Err(e) = send::deleting(&path) {
-                    eprintln!("Not noted that {} is deleted: {e}", path.display());
-                }
-                room -= size;
-                eprintln!("Deleted the old recording {}", path.display());
-                #[cfg(unix)]
-                crate::index::wake();
+        // An agent that wrote a lot makes room itself, so that it does not push out everybody else's recordings.
+        let most = self.keep.megabytes << 20;
+        let mut of_agent: HashMap<String, u64> = HashMap::new();
+        let open = self
+            .open
+            .values()
+            .map(|o| (agent_in(&o.path), o.out.size()));
+        for (agent, size) in open.chain(all.iter().map(|f| (agent_in(&f.4), f.3))) {
+            *of_agent.entry(agent).or_default() += size;
+        }
+        while let Some((recent, waits, ..)) = all.first() {
+            if *recent && (unknown || room <= most) {
+                break;
             }
+            // Of those that can go now, which are sorted by age.
+            let alike = all.iter().take_while(|f| (&f.0, &f.1) == (recent, waits));
+            let large = alike
+                .enumerate()
+                .map(|(at, f)| (of_agent[&agent_in(&f.4)], std::cmp::Reverse(at)))
+                .filter(|(size, _)| *recent && *size > most / 4)
+                .max();
+            let (_, _, _, size, path) = all.remove(large.map_or(0, |(_, at)| at.0));
+            if let Some(of) = of_agent.get_mut(&agent_in(&path)) {
+                *of -= size;
+            }
+            let noted = server.is_none() || send::deleting(&path).is_ok();
+            std::fs::remove_file(&path)?;
+            // The disk was full, and now there is room.
+            if !noted && let Err(e) = send::deleting(&path) {
+                eprintln!("Not noted that {} is deleted: {e}", path.display());
+            }
+            room -= size;
+            eprintln!("Deleted the old recording {}", path.display());
+            #[cfg(unix)]
+            crate::index::wake();
         }
         Ok(())
     }
@@ -1631,6 +1757,7 @@ impl Sink {
             .get_mut(&root)
             .map(|o| std::mem::take(&mut o.asked));
         self.tried(root, left.unwrap_or_default());
+        self.many(root, |_, _| true);
         self.sessions(root, true);
         self.shared.ended(root, self.handled);
         if let Some(mut o) = self.open.remove(&root) {
@@ -1841,6 +1968,10 @@ impl Sink {
             self.looked = now();
             let all: Vec<u32> = self.open.keys().copied().collect();
             all.into_iter().for_each(|root| self.sessions(root, false));
+        }
+        let of_before = now().saturating_sub(TOLD_TOGETHER);
+        for root in self.open.keys().copied().collect::<Vec<_>>() {
+            self.many(root, |_, of| of.since < of_before);
         }
         self.tidy(now())?;
         for o in self.open.values_mut() {
@@ -2217,6 +2348,66 @@ pub fn watch(place: &Place, agents: &[String], keep: Keep) -> Result<ExitCode, F
     only.says("")?;
     sending.finish();
     Ok(ExitCode::SUCCESS)
+}
+
+/// The agent and its process, which all the recordings of one that ran for long have in their names behind the time.
+fn agent_in(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    name.get("2026-12-25T100000-".len()..)
+        .unwrap_or(&name)
+        .to_owned()
+}
+
+/// How many files that a program changes in a minute are told by name, and as many that it reads. An agent and its tools
+/// stay far below it.
+const NAMED: usize = 100;
+/// How long is counted before it is told, in nanoseconds: a program can run for days.
+const TOLD_TOGETHER: u64 = 60_000_000_000;
+
+#[derive(Default)]
+struct ByName {
+    since: u64,
+    changed: HashSet<String>,
+    read: HashSet<String>,
+}
+
+/// What a program did with the files of a folder that are only counted ([`Act::ManyFiles`]).
+#[derive(Default)]
+struct Many {
+    files: u64,
+    deleted: u64,
+    other: u64,
+    read: u64,
+    since: u64,
+    last: u64,
+    ppid: u32,
+    linked: bool,
+}
+
+/// Where a file is counted: the folder of the packages or of the system that it is in, the one right in the project, or
+/// one near the top, so that there are few.
+fn counted_in(path: &str, project: &Path) -> String {
+    if let Some(folder) = packages(path).or_else(|| routine_folder(path)) {
+        return folder.to_owned();
+    }
+    let project = project.to_str().unwrap_or_default().trim_end_matches('/');
+    let in_project = path
+        .strip_prefix(project)
+        .filter(|rest| !project.is_empty() && rest.starts_with(['/', '\\']));
+    let (skip, deep) = match in_project {
+        Some(_) => (project.len(), 1),
+        None => (0, 4),
+    };
+    let ends = path[skip..].match_indices(['/', '\\']).map(|(at, _)| at);
+    // The first one begins the name.
+    let ends: Vec<_> = ends.filter(|at| *at > 0).take(deep).collect();
+    path[..skip + ends.last().copied().unwrap_or(0)].to_owned()
+}
+
+impl Many {
+    fn is_empty(&self) -> bool {
+        self.files + self.deleted + self.other + self.read == 0
+    }
 }
 
 #[cfg(test)]
@@ -3453,6 +3644,41 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_that_wrote_a_lot_makes_room_before_older_recordings_of_others_go() {
+        let d = folder();
+        for (name, age, kib) in [
+            ("2020-01-01T000000-x-1", 9, 200),
+            ("2020-01-02T000000-y-2", 8, 200),
+            ("2020-01-03T000000-big-3", 3, 300),
+            ("2020-01-04T000000-big-3", 2, 300),
+            ("2020-01-05T000000-big-3", 1, 200),
+        ] {
+            let p = d.path().join(name).with_extension("jsonl");
+            std::fs::write(&p, vec![b'x'; kib << 10]).unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            let age = std::time::Duration::from_secs(age * 86_400);
+            f.set_modified(std::time::SystemTime::now() - age).unwrap();
+        }
+        let left = |megabytes| {
+            let keep = Keep {
+                megabytes,
+                ..Keep::default()
+            };
+            Sink::new(d.path().into(), keep).tidy(now()).unwrap();
+            let mut left: Vec<_> = std::fs::read_dir(d.path())
+                .unwrap()
+                .map(|f| f.unwrap().file_name().into_string().unwrap())
+                .collect();
+            left.sort();
+            left
+        };
+        let all = left(2);
+        assert_eq!(all.len(), 5);
+        assert_eq!(left(1), [&all[..2], &all[3..]].concat());
+        assert_eq!(left(0).len(), 0);
+    }
+
+    #[test]
     fn room_is_made_once_it_is_known_what_the_server_has() {
         let d = folder();
         let conf = "# https://a.test 2020-01-01\n";
@@ -3589,6 +3815,173 @@ mod tests {
         assert_eq!(folder_of(agent.id()), "");
         agent.kill().unwrap();
         agent.wait().unwrap();
+    }
+
+    /// What was counted: the process, the folder, and how many files were written, deleted, otherwise changed and read.
+    fn counted(rows: &[Row]) -> Vec<(u32, &str, [u64; 4])> {
+        let of = |r: &'_ Row| match r.act {
+            Act::ManyFiles {
+                files,
+                deleted,
+                other,
+                read,
+                ..
+            } => Some([files, deleted, other, read]),
+            _ => None,
+        };
+        rows.iter()
+            .filter_map(|r| Some((r.pid, r.act.path()?, of(r)?)))
+            .collect()
+    }
+
+    #[test]
+    fn a_program_with_very_many_files_has_the_first_by_name_and_the_rest_as_numbers() {
+        let d = folder();
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        let t = 1_798_185_600_000_000_000;
+        s.begin(5, "Claude Code", t);
+        s.open.get_mut(&5).unwrap().folder = "/p".into();
+        let mut at = t;
+        let mut row = |s: &mut Sink, pid, act| {
+            at += 1;
+            s.row(5, did(at, pid, act));
+        };
+        for i in 0..1_000 {
+            let (from, path) = (format!("/p/out/x/{i}.tmp"), format!("/p/out/x/{i}"));
+            row(&mut s, 6, Act::Create { path: from.clone() });
+            row(&mut s, 6, Act::Rename { from, path });
+            row(
+                &mut s,
+                6,
+                Act::Read {
+                    path: format!("/home/dana/a/b/c/{i}"),
+                },
+            );
+            row(
+                &mut s,
+                6,
+                Act::Read {
+                    path: format!("/usr/lib/{i}"),
+                },
+            );
+        }
+        row(
+            &mut s,
+            6,
+            Act::Delete {
+                path: "/p/out/x/999".into(),
+            },
+        );
+        row(
+            &mut s,
+            6,
+            Act::Delete {
+                path: "/p/out/x/1".into(),
+            },
+        );
+        row(
+            &mut s,
+            6,
+            Act::Create {
+                path: "/h/Library/pnpm/store/1".into(),
+            },
+        );
+        // A name that tells of a secret, and another program.
+        row(
+            &mut s,
+            6,
+            Act::Read {
+                path: "/p/node_modules/x/server.key".into(),
+            },
+        );
+        row(
+            &mut s,
+            7,
+            Act::OpenWrite {
+                path: "/p/node_modules/x/index.js".into(),
+            },
+        );
+        row(&mut s, 6, Act::End { code: 0, signal: 0 });
+        // A minute later it has names again.
+        at += 2 * TOLD_TOGETHER;
+        s.row(
+            5,
+            did(
+                at,
+                7,
+                Act::OpenWrite {
+                    path: "/p/z".into(),
+                },
+            ),
+        );
+        s.end(5, 0);
+        s.flush().unwrap();
+        let rows = load(&s.done[0].0).unwrap().rows;
+        assert_eq!(
+            counted(&rows)
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>(),
+            [
+                (6, "/h/Library/pnpm", [1, 0, 0, 0]),
+                (6, "/home/dana/a/b", [0, 0, 0, 900]),
+                (6, "/p/out", [950, 1, 950, 0]),
+                (6, "/usr", [0, 0, 0, 1_000]),
+            ]
+            .into()
+        );
+        let named = |path: &str| rows.iter().filter(|r| r.act.path() == Some(path)).count();
+        assert_eq!((named("/p/out/x/1"), named("/p/out/x/999")), (2, 0));
+        for path in [
+            "/p/node_modules/x/server.key",
+            "/p/node_modules/x/index.js",
+            "/p/z",
+        ] {
+            assert_eq!(named(path), 1, "{path}");
+        }
+        // Before the end of the program that did it.
+        let end = rows.iter().position(|r| matches!(r.act, Act::End { .. }));
+        assert!(matches!(rows[end.unwrap() - 1].act, Act::ManyFiles { .. }));
+    }
+
+    #[test]
+    fn what_is_counted_for_long_is_told_meanwhile() {
+        let d = folder();
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        s.begin(5, "Claude Code", now());
+        let read = || Act::Read {
+            path: "/usr/lib/a".into(),
+        };
+        s.row(5, did(now(), 5, read()));
+        s.flush().unwrap();
+        s.row(5, did(now(), 5, read()));
+        let told = |s: &mut Sink| {
+            s.flush().unwrap();
+            let rows = load(&s.open[&5].path).unwrap().rows;
+            counted(&rows).iter().map(|c| c.2[3]).collect::<Vec<_>>()
+        };
+        assert!(told(&mut s).is_empty());
+        for of in s.open.get_mut(&5).unwrap().many.values_mut() {
+            of.since -= 2 * TOLD_TOGETHER;
+        }
+        assert_eq!(told(&mut s), [2]);
+        assert_eq!(told(&mut s), [2], "once");
+    }
+
+    #[test]
+    fn files_are_counted_in_few_folders() {
+        let of = |path| counted_in(path, Path::new("/home/d/p"));
+        for (path, folder) in [
+            ("/home/d/p/src/a/b.rs", "/home/d/p/src"),
+            ("/home/d/p/a.rs", "/home/d/p"),
+            ("/home/d/p2/a/b/c.rs", "/home/d/p2/a"),
+            ("/tmp/a", "/tmp"),
+            ("/a", ""),
+            ("/home/d/p/x/node_modules/a/b", "/home/d/p/x/node_modules"),
+            ("/usr/lib/a", "/usr"),
+            (r"C:\Users\d\a\b\c.txt", r"C:\Users\d\a"),
+        ] {
+            assert_eq!(of(path), folder);
+        }
     }
 
     #[test]

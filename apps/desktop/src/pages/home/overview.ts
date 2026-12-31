@@ -79,11 +79,10 @@ const subscribe = (l: () => void) => {
 };
 export const useRange = () => useSyncExternalStore(subscribe, () => range);
 
-/** Agents work on while nobody clicks, so it is read again now and then as long as it can be seen. */
-const EVERY = 30_000;
-
+/** Read again when the recorder wrote something down, which it does of each refusal too, and never on a timer. Without a
+ * recorder it is read when the window comes to the front. */
 export function useActivity() {
-  const kept = useRead(() => call<Kept[]>("plugin:findings|refused"), []);
+  const kept = useRead(() => call<Kept[]>("plugin:findings|refused"), ["recordings"]);
   const recorded = useRead(readRecorded, ["recordings"]);
   const [one, two] = [kept.again, recorded.again];
   const again = useCallback(() => {
@@ -91,10 +90,6 @@ export function useActivity() {
     two();
   }, [one, two]);
   useEffect(() => on("findings", again), [again]);
-  useEffect(() => {
-    const timer = setInterval(() => document.visibilityState === "visible" && again(), EVERY);
-    return () => clearInterval(timer);
-  }, [again]);
   // One that cannot be read does not hide the other, but reads and sends are then not known.
   const read = (kept.data || kept.error) && (recorded.data !== undefined || recorded.error);
   return {

@@ -131,6 +131,7 @@ pub(crate) fn each_text(act: &mut Act, fix: &mut dyn FnMut(&mut String)) {
         | Act::Symlink { path }
         | Act::Mknod { path }
         | Act::Ours { path }
+        | Act::ManyFiles { path, .. }
         | Act::Change { path, .. } => fix(path),
         Act::PickedUp { path, program, .. } => {
             fix(path);
@@ -372,6 +373,13 @@ mod tests {
             Act::Link { path: s() },
             Act::Symlink { path: s() },
             Act::Mknod { path: s() },
+            Act::ManyFiles {
+                path: s(),
+                files: 1,
+                deleted: 0,
+                other: 0,
+                read: 0,
+            },
             Act::Change {
                 path: s(),
                 what: vec![],

@@ -38,8 +38,8 @@ impl Source {
     }
 }
 
-fn is_zero(n: &u32) -> bool {
-    *n == 0
+fn is_zero<N: Default + PartialEq>(n: &N) -> bool {
+    *n == N::default()
 }
 
 /// What is known of a secret in a temporary file. Never its value, nor anything made from that.
@@ -210,6 +210,21 @@ pub enum Act {
         target: u32,
         signal: u32,
     },
+    /// What a program did with files of a folder, as numbers. One that goes through very many has only the first told by
+    /// name: an install writes a hundred thousand, and no name among them says anything.
+    ManyFiles {
+        path: String,
+        /// Made or opened for writing.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        files: u64,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        deleted: u64,
+        /// Renamed, saved, new folders and new permissions.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        other: u64,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        read: u64,
+    },
     /// A program the agent did not start opened a file the agent wrote.
     PickedUp {
         path: String,
@@ -301,6 +316,7 @@ impl Act {
             | Act::Symlink { path }
             | Act::Mknod { path }
             | Act::Change { path, .. }
+            | Act::ManyFiles { path, .. }
             | Act::PickedUp { path, .. } => Some(path),
             _ => None,
         }

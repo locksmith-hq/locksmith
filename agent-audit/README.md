@@ -58,6 +58,12 @@ conversation has is counted while its lines are read, never when somebody asks, 
 that are other than before. The recorder looks at a recording when it wrote to one, never on a timer. The
 recordings stay the truth: they are what `check` and the server look at, and a missing or broken index is made from them again.
 
+A program that goes through very many files has the first 100 a minute that it changes told by name, and the first 100 that it
+reads. The rest is a line for each folder with how many it wrote, deleted, changed and read, and no text. One install wrote a
+hundred thousand files, which pushed out all older recordings, and the rule holds for whatever program does that. A file whose
+name says that it holds secrets is always told by name. Reads of the system's own files and of installed packages (`routine` in
+`agent-audit-core/src/names.rs`) are only counted.
+
 When the server says that the plan has no recordings, nothing more is sent, and what is recorded until it has them again never
 is: the recorder then only asks, without a line of a recording.
 
@@ -233,7 +239,7 @@ Web requests in HTTP/2 and the messages of a WebSocket are kept as text, one ent
 (gzip, deflate, Brotli, Zstandard). Other programs with their own
 encryption (in Rust those with `ring` instead of AWS-LC) give the name only. `--names-only` turns contents off.
 The always-on recorder deletes finished recordings after 30 days, and the oldest when all take more than 2 GB (`--days`,
-`--megabytes`). On macOS the system keeps finished ones compressed after an hour, so much more of them fits; they read as before. When it makes room, recordings that the server does not have to their end go last.
+`--megabytes`). On macOS the system keeps finished ones compressed after an hour, so much more of them fits; they read as before. When it makes room, recordings that the server does not have to their end go last, and an agent whose recordings take more than a quarter of it gives up its own oldest first.
 
 Hooks run as the person and write tool calls in the person's own folder, and the agent's session file is the person's too. The
 recorder adds the calls to the recording as they come. An agent could write there, so a tool call is what the agent *said*; the rest of the recording is what it did.

@@ -232,7 +232,7 @@ export const EARLIER = "a program that started earlier";
 const SYSTEM =
   /^(\/(usr|lib|lib64|bin|sbin|proc|sys|dev|run|nix\/store|snap|system|library|opt\/homebrew|private\/var\/db)\/|\/etc\/(ld\.so|ssl\/|alternatives\/|nsswitch\.conf|host\.conf|gai\.conf|locale|localtime)|c:\/(windows|program files|program files \(x86\))\/)/;
 const PACKAGES =
-  /\/(node_modules|site-packages|dist-packages|__pycache__|\.cache|\.npm|\.cargo\/registry|\.rustup|library\/caches|\.git\/objects|appdata\/local\/microsoft|\.nvm\/versions|\.pyenv\/versions)\//;
+  /\/(node_modules|site-packages|dist-packages|__pycache__|\.cache|\.npm|(library|share)\/pnpm|pnpm\/store|\.pnpm-store|\.yarn|\.bun\/install|\.cargo\/(registry|git)|\.rustup|go\/pkg\/mod|\.m2\/repository|\.gradle\/caches|library\/caches|\.git\/objects|appdata\/local\/microsoft|\.nvm\/versions|\.pyenv\/versions)\//;
 
 /** Among those, the ones that hold secrets: a program that reads them says a lot. */
 const SECRET =
@@ -284,6 +284,8 @@ type Said = Omit<Deed, "t" | "times">;
 const telling = (d: Deed) => !!d.secretsOf || !!d.secret;
 
 /** What a line says, for the lines that are about a file, the network or another program. */
+const many = (n: number, of: string) => `${n.toLocaleString("en")} ${of}${n === 1 ? "" : "s"}`;
+
 function say(r: Row): Said | undefined {
   const path = str(r.path);
   const file = (verb: string, what = path): Said => ({ kind: "file", verb, what });
@@ -296,6 +298,13 @@ function say(r: Row): Said | undefined {
     case "open_write":
     case "saved":
       return { ...file("Wrote"), ...(typeof r.size === "number" && { bytes: r.size }) };
+    // What a program did with very many files: the first were told by name.
+    case "many_files": {
+      const [files, deleted, other] = [num(r.files), num(r.deleted), num(r.other)];
+      if (files) return file(`Wrote ${many(files, "file")} in`);
+      if (deleted) return file(`Deleted ${many(deleted, "file")} in`);
+      return other ? file(`Made ${many(other, "change")} in`) : undefined;
+    }
     case "delete":
       return file("Deleted");
     case "rename":
@@ -945,6 +954,11 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
         if (r.do === "read" && routine(str(r.path))) of(r).routine++;
         else if (r.do === "rename" && swapped(of(r), str(r.from), str(r.path))) break;
         else {
+          if (r.do === "many_files" && num(r.read)) {
+            const [what, read] = [str(r.path), num(r.read)];
+            if (routine(`${what}/`)) of(r).routine += read;
+            else add(of(r), r.t, { kind: "read", verb: `Read ${many(read, "file")} in`, what });
+          }
           const d = say(r);
           if (d?.kind === "file" && SYSTEMS_OWN.test(d.what)) d.own = true;
           if (d) add(of(r), r.t, d);

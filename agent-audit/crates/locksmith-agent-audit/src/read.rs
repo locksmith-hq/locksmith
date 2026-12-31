@@ -186,11 +186,19 @@ fn plain(s: &str) -> String {
         .collect()
 }
 
+fn is_routine_folder(path: &str) -> bool {
+    routine(path) || routine(&format!("{path}/"))
+}
+
 /// Every program reads hundreds of these, and they say nothing about the agent.
 fn routine_reads(rows: &mut dyn Iterator<Item = &Row>) -> Option<String> {
-    let n = rows
-        .filter(|r| matches!(&r.act, Act::Read { path } if routine(path)))
-        .count();
+    let n: u64 = rows
+        .map(|r| match &r.act {
+            Act::Read { path } if routine(path) => 1,
+            Act::ManyFiles { path, read, .. } if is_routine_folder(path) => *read,
+            _ => 0,
+        })
+        .sum();
     (n > 0).then(|| format!("read      {n} files of the system and of installed packages"))
 }
 
@@ -234,6 +242,30 @@ fn words(r: &Row) -> Option<String> {
             format!("secrets   left in {path}: {}", names.join(", "))
         }
         Act::OpenWrite { path } => format!("wrote     {path}"),
+        Act::ManyFiles {
+            path,
+            files,
+            deleted,
+            other,
+            read,
+        } => {
+            let read = if is_routine_folder(path) { 0 } else { *read };
+            let all = [
+                (*files, "written"),
+                (*deleted, "deleted"),
+                (*other, "other changes"),
+                (read, "read"),
+            ];
+            let all: Vec<_> = all
+                .iter()
+                .filter(|(n, _)| *n > 0)
+                .map(|(n, what)| format!("{n} {what}"))
+                .collect();
+            if all.is_empty() {
+                return None;
+            }
+            format!("files     in {path}: {}", all.join(", "))
+        }
         Act::Delete { path } => format!("deleted   {path}"),
         Act::Rename { from, path } => format!("renamed   {from} to {path}"),
         Act::Mkdir { path } => format!("new folder {path}"),

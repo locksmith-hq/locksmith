@@ -15,9 +15,9 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 /// The topic of the window's `live` event (`src/lib/read.ts`).
 pub const WRITTEN: &str = "recordings";
-/// A busy agent does something many times a second, and the window reads the whole list again each time it is told. The
+/// A busy agent does something many times a second, and the window reads what changed each time it is told. The
 /// first news is told at once, and what comes in this time after it is told together.
-const TOGETHER: Duration = Duration::from_secs(2);
+const TOGETHER: Duration = Duration::from_secs(3);
 /// An update of the recorder ends the connection. How long until the first try to have it back, and how many there are.
 const FIRST_WAIT: Duration = Duration::from_secs(2);
 const TRIES: u32 = 5;
@@ -80,7 +80,7 @@ fn once(at: &Path, together: Duration, tell: &mut dyn FnMut()) -> bool {
                 return true;
             }
             // It also says when the server took some of a recording: nothing here changes with that.
-            news |= line.trim() == "written";
+            news |= matches!(line.trim(), "written" | "late");
             if !c.buffer().contains(&b'\n') {
                 break;
             }
@@ -128,6 +128,8 @@ mod tests {
             2
         );
         assert_eq!(told("one", &["ok\nwritten\n"]), 2);
+        // What it writes comes late now.
+        assert_eq!(told("late", &["ok\nlate\n"]), 2);
         // The server took some of it.
         assert_eq!(told("sent", &["ok\nsent\n"]), 1);
     }

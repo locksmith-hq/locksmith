@@ -88,23 +88,18 @@ import {
   lookingIn,
   matching,
   projectOf,
+  readsFrom,
   sinceOf,
   type Looking,
 } from "./recordings-search";
 import { Sites } from "./recordings-sites";
-import {
-  AgentIcon,
-  FIRST_PAGE,
-  OlderRecordings,
-  RecordingsTable,
-  StateBadge,
-  calledOf,
-  type At,
-} from "./recordings-table";
+import { AgentIcon, FIRST_PAGE, OlderRecordings, RecordingsTable, calledOf, type At } from "./recordings-table";
+import { Overloaded } from "./late";
 import { filesChanged, filesRead, folderOf, type Step } from "./recordings-steps";
 import { SECRETS, isAmong, isIdle } from "./recordings-state";
 import { Secrets, happenedIn, type Happened } from "./secrets";
 import { ThisComputer, TopBanner, useHere } from "./this-computer";
+import { Times } from "./times";
 
 /** What was recorded of an agent on this computer. Times are milliseconds since 1970. */
 export interface Recorded {
@@ -146,6 +141,8 @@ interface Recording extends Part {
   sites: number;
   /** Whether its last line arrived; false while the agent still runs or the recorder was stopped. */
   ended: boolean;
+  /** Whether the agent is still open. Only this computer knows it of its own. */
+  open?: boolean | null;
 }
 type Talk = Conversation<Recording>;
 
@@ -163,17 +160,35 @@ const recordingsList = async (
   const key = JSON.stringify([before?.id, looking, free, local, opened]);
   const same = asked.get(key);
   if (same) return same;
-  const answer = call<Recording[]>("plugin:recordings|recordings_list", {
+  const list = JSON.stringify([before?.id, looking, free, opened]);
+  const had = told.get(list);
+  const answer = call<News>("plugin:recordings|recordings_list", {
     before: before && { id: before.id, name: before.name },
     looking,
     opened,
     free,
     local,
+    had: had?.token,
+  }).then(({ token, order, rows }) => {
+    const now = new Map(order.map((k) => [k, rows[k] ?? had!.rows.get(k)!]));
+    told.delete(list);
+    told.set(list, { token, rows: now });
+    if (told.size > MOST_TOLD) told.delete(told.keys().next().value!);
+    return [...now.values()];
   });
   asked.set(key, answer);
   setTimeout(() => asked.delete(key));
   return answer;
 };
+/** An answer: every row's key, and the rows that are not as they were in the answer before (`mirror.rs`). */
+interface News {
+  token: string;
+  order: string[];
+  rows: Record<string, Recording>;
+}
+/** The last answer of each list, which the next one goes on from. */
+const told = new Map<string, { token: string; rows: Map<string, Recording> }>();
+const MOST_TOLD = 8;
 /** What was asked for in this moment. */
 const asked = new Map<string, Promise<Recording[]>>();
 const newestRecordings = (local = false) => recordingsList(undefined, undefined, local);
@@ -350,7 +365,10 @@ function Line({ m, short }: OfMoment) {
   if (m.kind === "asked") {
     return (
       <TimelineItem icon={<Icon />} title="Request" when={clock(+time)} dateTime={time.toISOString()}>
-        <ClampedText lines={3}>{m.title}</ClampedText>
+        {/* As wide as its longest line, so that one from right to left begins near the others and not across the window. */}
+        <ClampedText lines={3} dir={readsFrom(m.title)} className="w-fit max-w-full">
+          {m.title}
+        </ClampedText>
       </TimelineItem>
     );
   }
@@ -368,7 +386,7 @@ function Line({ m, short }: OfMoment) {
               variant="ghost"
               className="h-auto shrink justify-start gap-1 p-0! text-left font-semibold whitespace-normal hover:bg-transparent"
             >
-              <Cut>{m.title}</Cut>
+              <Cut dir="auto">{m.title}</Cut>
               <ChevronRight
                 className={`size-3.5 flex-none text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`}
               />
@@ -385,7 +403,7 @@ function Line({ m, short }: OfMoment) {
         )}
         {(detail || facts.length > 0) && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5">
-            {detail && <Cut>{detail}</Cut>}
+            {detail && <Cut dir="auto">{detail}</Cut>}
             {facts}
           </div>
         )}
@@ -541,6 +559,8 @@ interface Opened {
   read: Read;
   /** Whether older actions were asked for: they stay then, however long it gets. */
   asked?: boolean;
+  /** Only its newest page, before it is known which older runs there are. It is not kept for the next visit. */
+  partial?: boolean;
 }
 /** Recordings that show at once when they are opened again. Each can be many megabytes. */
 const OPENED = 4;
@@ -589,11 +609,12 @@ function Detail({
   const show = useCallback(
     (next: NonNullable<typeof got>) => {
       latest.current = next;
+      setGot(next);
+      if (next.partial) return;
       const { key } = now.current;
       memory.delete(key);
       memory.set(key, next);
       if (memory.size > OPENED) memory.delete(memory.keys().next().value!);
-      setGot(next);
     },
     [memory],
   );
@@ -609,20 +630,32 @@ function Detail({
       turn.current = turn.current.then(async () => {
         if (!on()) return;
         try {
-          const had = anew ? undefined : latest.current;
-          if (had) had.asked = true;
-          // Its newest page does not wait for the list of its runs.
-          const newest = now.current.runs[0]!.id;
-          let first = had ? undefined : recordingPage(newest);
-          first?.catch(() => {}); // Whoever waits for it hears of it.
-          const runs = had?.runs ?? (await allRuns(now.current));
+          const had = anew || latest.current?.partial ? undefined : latest.current;
+          const asked = !!had || (!anew && latest.current?.asked);
+          let runs = had?.runs;
+          let first: Promise<Lines> | undefined;
+          const newest = now.current.runs[0]!;
+          if (!runs) {
+            // Its newest page shows at once: it does not wait for the list of its runs.
+            const mine = now.current.runs;
+            const all = allRuns(now.current);
+            all.catch(() => {}); // Whoever waits for either hears of it.
+            first = recordingPage(newest.id);
+            // One that cannot be read may have another id since, which that list knows.
+            const early = await first.catch(() => undefined);
+            if (!on()) return;
+            if (early) show({ runs: mine, read: [withOlder(undefined, early)], asked, partial: true });
+            runs = await all;
+            if (!on()) return;
+          }
+          const of = runs;
           const page = (id: string, before?: number) => {
-            const early = id === newest && before === undefined ? first : undefined;
+            const early = id === newest.id && before === undefined ? first : undefined;
             first = undefined;
             return early ?? recordingPage(id, before);
           };
-          await readOn(had?.read ?? [], runs, page, (read) => {
-            if (on()) show({ runs, read, asked: had?.asked });
+          await readOn(had?.read ?? [], of, page, (read) => {
+            if (on()) show({ runs: of, read, asked });
             return on();
           });
         } catch (e) {
@@ -654,12 +687,12 @@ function Detail({
       if (!stillGood(latest.current, listed, latest.current.asked)) return load(undefined, true);
       // One that cannot be read now is tried with the next news.
       const next = await readNew(latest.current, listed.runs, newerPage).catch(() => undefined);
-      if (next && here.current) show({ ...next, asked: latest.current.asked });
+      if (next && here.current) show({ ...latest.current, ...next });
     });
   }, [listed, show, load]);
   const recording = useMemo(() => conversationsOf(got?.runs ?? listed.runs)[0]!, [got, listed]);
   const { story, steps } = useMemo(() => toldOf(got?.read ?? [], got?.runs ?? []), [got]);
-  const older = !!got && isMore(got.read, got.runs);
+  const older = !!got && (got.partial || isMore(got.read, got.runs));
   const key = looking && JSON.stringify(looking);
   /** The search for which everything was asked for. Another one shows only what matches again. */
   const [every, setEvery] = useState<string>();
@@ -1076,6 +1109,7 @@ export function Page({ go }: { go: (page: string) => void }) {
   return (
     <motion.div ref={page} initial={waited.current && FADED} animate={SHOWN}>
       {error && <Failed error={error} />}
+      {here.data?.state === "on" && <Overloaded />}
       <ThisComputer here={here} free={free} onChange={again} />
       {(known.length > 0 || searching) && (
         <FilterBar
@@ -1206,27 +1240,31 @@ export function Item({ item, go }: { item: string; go: (page: string) => void })
           </BreadcrumbItem>
           <BreadcrumbSeparator />
           <BreadcrumbItem className="min-w-0">
-            <BreadcrumbPage className="line-clamp-1 font-sans wrap-anywhere">{name}</BreadcrumbPage>
+            <BreadcrumbPage dir={readsFrom(name)} className="line-clamp-1 text-left font-sans wrap-anywhere">
+              {name}
+            </BreadcrumbPage>
           </BreadcrumbItem>
         </BreadcrumbList>
       </Breadcrumb>
       {open ? (
         <>
-          <header className="mb-5 flex items-start gap-3.5">
-            <AgentIcon agent={open.agent} size={38} />
-            <div className="min-w-0 flex-1">
-              <h1 className="m-0 text-2xl leading-8 font-bold tracking-tight">
-                <Cut>{name}</Cut>
-              </h1>
-              <p className="m-0 truncate text-sm text-muted-foreground">
-                {projectOf(open) && `${home(open.folder)} on `}
-                {open.computer}
-              </p>
+          <header className="mb-5 flex flex-wrap items-start gap-x-8 gap-y-4">
+            <div className="flex min-w-80 flex-1 items-start gap-3.5">
+              <AgentIcon agent={open.agent} size={38} />
+              <div className="min-w-0 flex-1">
+                <h1 className="m-0 text-2xl leading-8 font-bold tracking-tight">
+                  <Cut dir={readsFrom(name)}>{name}</Cut>
+                </h1>
+                <p className="m-0 truncate text-sm text-muted-foreground">
+                  {projectOf(open) && `${home(open.folder)} on `}
+                  {open.computer}
+                </p>
+              </div>
             </div>
-            <span className="flex h-8 flex-none items-center">
-              <StateBadge r={open} />
-            </span>
+            <Times r={open} />
           </header>
+          {/* Only this computer's own recorder says that one is open. */}
+          {open.open && !open.ended && <Overloaded />}
           {/* Another recording begins at its top. */}
           <Detail key={open.key} recording={open} looking={handed?.looking} go={go} />
         </>

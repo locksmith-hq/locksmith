@@ -1551,6 +1551,8 @@ impl Sink {
                 }
                 room -= size;
                 eprintln!("Deleted the old recording {}", path.display());
+                #[cfg(unix)]
+                crate::index::wake();
             }
         }
         Ok(())

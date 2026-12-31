@@ -184,6 +184,8 @@ pub fn record(
     let (mut n, mut left, mut looked, mut missing) =
         (0u64, None::<Instant>, now(), Missing::default());
     let mut next = Instant::now();
+    #[cfg(unix)]
+    let mut late = crate::late::Late::default();
     let mut told = p.mark.map_or(
         Until::Guess(Behind {
             least: p.late,
@@ -214,6 +216,8 @@ pub fn record(
             Ok(News::Upto(t)) => {
                 if let Until::Told(upto, at, _) = &mut told {
                     (*upto, *at) = ((*upto).max(t), Instant::now());
+                    #[cfg(unix)]
+                    late.came(Duration::from_nanos(now().saturating_sub(*upto)), *at);
                 }
             }
             Ok(News::Lost(lost)) => sink.gap(lost),
@@ -224,6 +228,10 @@ pub fn record(
             }
         }
         next = Instant::now() + Duration::from_millis(100);
+        #[cfg(unix)]
+        if late.keep() {
+            crate::local::tell_all(crate::local::LATE);
+        }
         let stop = (p.stop)();
         if stop {
             for x in news.try_iter() {

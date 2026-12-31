@@ -572,7 +572,7 @@ impl Decision {
     }
 
     /// Hide is strictest, then approve, then allow.
-    fn strictness(self) -> u8 {
+    pub(crate) fn strictness(self) -> u8 {
         match self {
             Self::Allow { .. } => 0,
             Self::Approve { .. } => 1,

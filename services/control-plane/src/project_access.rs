@@ -272,11 +272,11 @@ pub async fn grants_of(c: &mut PgConnection, user: Option<Uuid>) -> Result<Vec<G
     grants(c, user, true).await
 }
 
-/// As [`grants_of`]; without `requested`, only those that no access request gave.
+/// As [`grants_of`]; without `ending`, only those with no end that no access request gave.
 async fn grants(
     c: &mut PgConnection,
     user: Option<Uuid>,
-    requested: bool,
+    ending: bool,
 ) -> Result<Vec<Granted>, ApiError> {
     let Some(user) = user else {
         return Ok(Vec::new());
@@ -290,11 +290,11 @@ async fn grants(
            AND e.org_id = g.org_id AND e.project_id = g.project_id \
          WHERE (g.expires_at IS NULL OR g.expires_at > now()) \
          AND (g.environment_id IS NOT NULL OR e.id IS NOT NULL) AND g.agent_id IS NULL \
-         AND ($2 OR g.request_id IS NULL) \
+         AND ($2 OR (g.request_id IS NULL AND g.expires_at IS NULL)) \
          AND (g.user_id = $1 OR g.group_id IN (SELECT group_id FROM group_members WHERE user_id = $1))",
     )
     .bind(user)
-    .bind(requested)
+    .bind(ending)
     .fetch_all(c)
     .await?;
     Ok(rows
@@ -507,14 +507,15 @@ impl Access {
         self.reach_with(c, true).await
     }
 
-    /// The caller's reach without what they were given for a while on an access request.
+    /// The caller's reach by roles and grants with no end: without what they were given for a while, on a request or
+    /// by an admin.
     pub(crate) async fn lasting_reach(&self, c: &mut PgConnection) -> Result<Reach, ApiError> {
         self.reach_with(c, false).await
     }
 
-    async fn reach_with(&self, c: &mut PgConnection, requested: bool) -> Result<Reach, ApiError> {
+    async fn reach_with(&self, c: &mut PgConnection, ending: bool) -> Result<Reach, ApiError> {
         let scope = self.scope(c).await?;
-        let mut grants = grants(c, self.caller.user, requested).await?;
+        let mut grants = grants(c, self.caller.user, ending).await?;
         grants.retain(|g| scope.within(g.project_id));
         Ok(Reach { scope, grants })
     }

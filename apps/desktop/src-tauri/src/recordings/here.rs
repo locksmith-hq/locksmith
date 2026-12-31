@@ -128,6 +128,13 @@ pub async fn recorder_here<R: Runtime>(
     .await
 }
 
+/// By how many minutes this computer tells the recorder late what happens; 0 when it is on time. `null` when the recorder
+/// cannot say.
+#[tauri::command]
+pub async fn recorder_late() -> Result<Option<u64>> {
+    crate::blocking(|| Ok(super::local::late())).await
+}
+
 /// Installs the recorder. It connects it to the workspace shown, as the computer `name`; without a name it records for this
 /// computer only: nothing is made at the server, and one that was connected before no longer is.
 ///

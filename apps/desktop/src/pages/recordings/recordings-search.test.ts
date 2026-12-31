@@ -1,6 +1,16 @@
 import { expect, test } from "vitest";
 import { tell, type Row } from "./recordings-model";
-import { didOf, lookingIn, matching, projectOf, showOf, sinceOf, timesOf, type Did } from "./recordings-search";
+import {
+  didOf,
+  lookingIn,
+  matching,
+  projectOf,
+  readsFrom,
+  showOf,
+  sinceOf,
+  timesOf,
+  type Did,
+} from "./recordings-search";
 import { stepsOf } from "./recordings-steps";
 
 let t = 1_798_000_000e9;
@@ -68,4 +78,16 @@ test("names, counts and times read plainly", () => {
   expect(sinceOf("Today", now)).toBe(new Date(2026, 11, 26).toISOString());
   expect(sinceOf("Last 7 days", now)).toBe(new Date(2026, 11, 19, 15, 30).toISOString());
   expect(sinceOf("Last 30 days", now)).toBe(new Date(2026, 10, 26, 15, 30).toISOString());
+});
+
+test("a title reads the way of its own words", () => {
+  const all = [
+    "מיקום Argo תחת pi api",
+    "PR שלא עובר בבדיקות",
+    "إصلاح the build",
+    "Fix the invoices",
+    "Say שלום to the user",
+    "",
+  ];
+  expect(all.map(readsFrom)).toEqual(["rtl", "rtl", "rtl", "ltr", "ltr", "ltr"]);
 });

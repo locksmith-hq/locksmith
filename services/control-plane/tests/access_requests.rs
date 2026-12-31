@@ -986,14 +986,16 @@ async fn a_manager_gives_only_what_they_may_use_for_good_and_never_production() 
     }
 }
 
-/// Nora has no role on the project. What she was given on a request is not hers to pass on; a lasting grant is.
+/// Nora has no role on the project. What she was given for a while, on a request or by an admin, is not hers to pass on;
+/// a grant with no end is.
 #[tokio::test]
-async fn access_from_a_request_is_not_passed_on() {
+async fn access_that_ends_is_not_passed_on() {
     let s = shop().await;
     s.reports("vic", "nora").await;
     let nora = s.w.person("nora").await.id;
     let grant = "INSERT INTO access_grants (org_id, project_id, environment_id, secret_id, user_id, request_id, expires_at) \
                  SELECT $1, $2, $3, $4, $5, CASE WHEN $6 <> $1 THEN $6 END, now() + interval '1 hour'";
+    let endless = "UPDATE access_grants SET expires_at = NULL WHERE org_id = $1 AND user_id = $2 AND request_id IS NULL";
     let request = Uuid::now_v7();
     s.w.exec(grant, &[s.org, s.project, s.dev, s.dev_key, nora, request])
         .await;
@@ -1005,6 +1007,10 @@ async fn access_from_a_request_is_not_passed_on() {
         .expect(StatusCode::NOT_FOUND);
     s.w.exec(grant, &[s.org, s.project, s.dev, s.dev_key, nora, s.org])
         .await;
+    s.approve("nora", id(&r.body))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    s.w.exec(endless, &[s.org, nora]).await;
     let r = s.approve("nora", id(&r.body)).await;
     assert_eq!(r.expect(StatusCode::OK).body["basis"], "manager");
 }

@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import * as seed from "./data";
-import { paid } from "./paid";
+import { paid, registerPaid } from "./paid";
 import { goTo, openConsole, page, pickAction } from "./test-console";
 
 test.each([
@@ -50,6 +50,17 @@ test.each([
   } finally {
     delete paid.pages[key];
     delete paid.menu;
+  }
+});
+
+test("a paid build's button stands in the top bar before the announcements", async () => {
+  registerPaid({ topBar: [() => <button type="button">Made</button>] });
+  try {
+    await openConsole("#/home");
+    const made = screen.getByRole("button", { name: "Made" });
+    expect(made.nextElementSibling).toBe(screen.getByRole("button", { name: /^Announcements/ }));
+  } finally {
+    delete paid.topBar;
   }
 });
 

@@ -43,6 +43,8 @@ export interface Paid {
   needs?: Record<string, string>;
   /** Pages this build adds to a product's menu. */
   menu?: MenuPage[];
+  /** Buttons this build adds to the top bar, before the announcements. Each draws what it opens. */
+  topBar?: ComponentType[];
   /**
    * Plan features (`FEATURES` in ./plans.tsx) whose page draws its own locked notice, because it still has something to
    * do after a workspace leaves the plan, such as deciding what already waits.
@@ -148,6 +150,7 @@ export function registerPaid(more: Partial<Paid>) {
   Object.assign(paid.pages, more.pages);
   if (more.needs) paid.needs = { ...paid.needs, ...more.needs };
   if (more.menu) paid.menu = [...(paid.menu ?? []), ...more.menu];
+  if (more.topBar) paid.topBar = [...(paid.topBar ?? []), ...more.topBar];
   if (more.billing) paid.billing = more.billing;
   if (more.plans) paid.plans = more.plans;
   if (more.projectAccess) paid.projectAccess = more.projectAccess;

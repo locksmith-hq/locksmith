@@ -1591,6 +1591,9 @@ export function Console() {
                   })}
                 />
                 <LiveNotice />
+                {paid.topBar?.map((Item, i) => (
+                  <Item key={i} />
+                ))}
                 <AnnouncementMenu />
                 <NoticeMenu />
                 <Workspace at={at} limit={wsLimit} current={menuOf(route) === "workspace"} />

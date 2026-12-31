@@ -19,6 +19,7 @@ const PARTS: &[&str] = &[
     "findings",
     "panel",
     "presence",
+    "quit",
     "recordings",
     "sandbox",
     "settings",

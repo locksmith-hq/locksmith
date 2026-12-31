@@ -1,12 +1,13 @@
 // The table of recordings, in the desktop app and in the console: a row for each conversation, which opens its page. The
 // console also says on which machine it was and whose. It knows nothing of where it is shown.
-import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { AgentLogo, agentLogoFor } from "@locksmith-hq/ui/agent-logo";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { PagerBar } from "@locksmith-hq/ui/pager-bar";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { CircleAlert, FilePen, Globe, KeyRound, Send, Terminal, type LucideIcon } from "lucide-react";
+import { CircleAlert, CircleDashed, FilePen, Globe, KeyRound, Send, Terminal, type LucideIcon } from "lucide-react";
+import { saidOf, type Pause } from "./pauses";
 import type { Conversation, Part } from "./recordings-conversations";
 import { plain } from "./recordings-model";
 import { home, nameOf } from "./recordings-moments";
@@ -136,6 +137,24 @@ const ROOM = {
   alone: { activity: "@max-[860px]:hidden", duration: "@max-[740px]:hidden" },
 };
 
+/** Those after the last of `r`, and before the last of the `newer` row above it. */
+const pausesBetween = (all: Pause[] | undefined, r: Listed, newer?: Listed) =>
+  (all ?? []).filter((p) => p.from >= Date.parse(r.last_at) && (!newer || p.from < Date.parse(newer.last_at)));
+
+/** Where nothing was recorded, because the user had quit the app. */
+const PausedRow = ({ pauses }: { pauses: Pause[] }) => (
+  <TableRow className="bg-muted/50 hover:bg-muted/50">
+    <TableCell colSpan={7} className="py-2.5 text-[13px] whitespace-normal text-muted-foreground">
+      <span className="flex items-center gap-2.5">
+        <CircleDashed className="mx-0.5 size-4 flex-none" aria-hidden="true" />
+        <span>
+          <span className="font-medium text-foreground">{saidOf(pauses)}</span> Locksmith was closed.
+        </span>
+      </span>
+    </TableCell>
+  </TableRow>
+);
+
 export interface RecordingsTableProps<R extends Listed> {
   /** All that are loaded. The one that was active last comes first. */
   rows: Conversation<R>[];
@@ -150,6 +169,8 @@ export interface RecordingsTableProps<R extends Listed> {
   machine?: { label: string; name: (r: Conversation<R>) => string; user?: (r: Conversation<R>) => string };
   /** What the rows are, in the plural, below a long table. */
   noun?: string;
+  /** The times in which nothing was recorded, which stand among the rows. */
+  pauses?: Pause[];
 }
 
 export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
@@ -183,7 +204,7 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {shown.map((r) => {
+          {shown.map((r, n) => {
             const name = calledOf(r);
             const project = plain(projectOf(r));
             const state = stateOf(r, now / 1000);
@@ -206,65 +227,76 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
               r.matches?.[0] && <MatchLine key="match" m={r.matches[0]} />,
             ].filter(Boolean);
             const look = "line-clamp-2 text-left font-medium whitespace-normal wrap-anywhere";
+            const newer = rows[(page - 1) * at.size + n - 1];
+            const paused = pausesBetween(p.pauses, r, newer);
             return (
-              <TableRow key={r.key} className="cursor-pointer" onClick={(e) => press(e, r)}>
-                <TableCell>
-                  <div className={`flex min-w-44 gap-2.5 ${under.length ? "items-start" : "items-center"}`}>
-                    <AgentIcon agent={r.agent} />
-                    <div className="min-w-0">
-                      {href ? (
-                        <a className={look} dir={readsFrom(name)} title={name} href={href(r)} onClick={() => p.open(r)}>
-                          {name}
-                        </a>
-                      ) : (
-                        <button
-                          type="button"
-                          className={`${look} cursor-pointer rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50`}
-                          dir={readsFrom(name)}
-                          title={name}
-                          onClick={() => p.open(r)}
-                        >
-                          {name}
-                        </button>
-                      )}
-                      {under}
-                    </div>
-                  </div>
-                </TableCell>
-                {machine && (
+              <Fragment key={r.key}>
+                {paused.length > 0 && <PausedRow pauses={paused} />}
+                <TableRow className="cursor-pointer" onClick={(e) => press(e, r)}>
                   <TableCell>
-                    <span className="block max-w-44 truncate" title={machine.name(r)}>
-                      {machine.name(r)}
+                    <div className={`flex min-w-44 gap-2.5 ${under.length ? "items-start" : "items-center"}`}>
+                      <AgentIcon agent={r.agent} />
+                      <div className="min-w-0">
+                        {href ? (
+                          <a
+                            className={look}
+                            dir={readsFrom(name)}
+                            title={name}
+                            href={href(r)}
+                            onClick={() => p.open(r)}
+                          >
+                            {name}
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            className={`${look} cursor-pointer rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50`}
+                            dir={readsFrom(name)}
+                            title={name}
+                            onClick={() => p.open(r)}
+                          >
+                            {name}
+                          </button>
+                        )}
+                        {under}
+                      </div>
+                    </div>
+                  </TableCell>
+                  {machine && (
+                    <TableCell>
+                      <span className="block max-w-44 truncate" title={machine.name(r)}>
+                        {machine.name(r)}
+                      </span>
+                      {machine.user && (
+                        <span
+                          className="block max-w-44 truncate text-[13px] text-muted-foreground"
+                          title={machine.user(r)}
+                        >
+                          {machine.user(r)}
+                        </span>
+                      )}
+                    </TableCell>
+                  )}
+                  <TableCell>{p.when(Date.parse(r.last_at))}</TableCell>
+                  <TableCell className={`tabular-nums ${room.duration}`}>{brief((r.worked + goesOn) / 1000)}</TableCell>
+                  <TableCell>
+                    <StateBadge r={r} narrow />
+                  </TableCell>
+                  <TableCell>
+                    <SecretAmounts r={r} />
+                  </TableCell>
+                  <TableCell className={`text-muted-foreground ${room.activity}`} title={activityOf(r)}>
+                    <span className="block whitespace-nowrap">
+                      {activityOf(r.commands ? { commands: r.commands, files: 0, sites: 0 } : r, true)}
                     </span>
-                    {machine.user && (
-                      <span
-                        className="block max-w-44 truncate text-[13px] text-muted-foreground"
-                        title={machine.user(r)}
-                      >
-                        {machine.user(r)}
+                    {!!r.commands && r.files + r.sites > 0 && (
+                      <span className="block text-[13px] whitespace-nowrap">
+                        {activityOf({ files: r.files, sites: r.sites }, true)}
                       </span>
                     )}
                   </TableCell>
-                )}
-                <TableCell>{p.when(Date.parse(r.last_at))}</TableCell>
-                <TableCell className={`tabular-nums ${room.duration}`}>{brief((r.worked + goesOn) / 1000)}</TableCell>
-                <TableCell>
-                  <StateBadge r={r} narrow />
-                </TableCell>
-                <TableCell>
-                  <SecretAmounts r={r} />
-                </TableCell>
-                <TableCell className={`text-muted-foreground ${room.activity}`} title={activityOf(r)}>
-                  <span className="block whitespace-nowrap">
-                    {activityOf(r.commands ? { commands: r.commands, files: 0, sites: 0 } : r, true)}
-                  </span>
-                  {!!r.commands && r.files + r.sites > 0 && (
-                    <span className="block text-[13px] whitespace-nowrap">
-                      {activityOf({ files: r.files, sites: r.sites }, true)}
-                    </span>
-                  )}
-                </TableCell>
-              </TableRow>
+                </TableRow>
+              </Fragment>
             );
           })}
         </TableBody>

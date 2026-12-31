@@ -158,7 +158,7 @@ impl Tray {
             .on_tray_icon_event(move |icon, e| on_click(icon.app_handle(), &e))
             .on_menu_event(move |app, e| match e.id().as_ref() {
                 "open" => show_window(app),
-                "quit" => app.exit(0),
+                crate::quit::ITEM => crate::quit::asked(app),
                 page => open_page(app, page),
             })
             .build(app)?;

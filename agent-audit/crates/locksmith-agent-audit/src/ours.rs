@@ -59,6 +59,22 @@ fn signed(program: &Path, code: &str, by: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// Whether this process runs code that is signed as the app with this certificate, and is not another one by now.
+pub fn runs_signed(pid: u32, by: &str) -> bool {
+    let hex = by.len() == 40 && by.bytes().all(|b| b.is_ascii_hexdigit());
+    hex && Command::new("/usr/bin/codesign")
+        .args(["--verify", "-R"])
+        .arg(format!(
+            "=identifier \"{APP}\" and certificate leaf = H\"{by}\""
+        ))
+        .arg(pid.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

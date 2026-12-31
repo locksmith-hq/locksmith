@@ -381,7 +381,7 @@ pub fn late() -> Option<u64> {
 }
 
 /// What a recorder answers after `ok`, when that is one word.
-fn word(at: &Path, question: &str) -> Option<String> {
+pub fn word(at: &Path, question: &str) -> Option<String> {
     let mut said = String::new();
     ask(at, question).ok()??.read_line(&mut said).ok()?;
     said.trim().strip_prefix("ok ").map(str::to_owned)
@@ -905,7 +905,7 @@ pub fn asked(at: &Path, what: &str, about: &Value) -> Result<Option<Vec<Value>>>
 }
 
 /// Asks the recorder. None when nobody answers there: it is off, or from before it could.
-fn ask(at: &Path, question: &str) -> Result<Option<BufReader<UnixStream>>> {
+pub fn ask(at: &Path, question: &str) -> Result<Option<BufReader<UnixStream>>> {
     let mut c = match UnixStream::connect(at) {
         Ok(c) => c,
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {

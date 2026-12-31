@@ -16,6 +16,7 @@ mod mirror;
 /// What a search finds. This one file of the recorder's crate, without what the rest of it brings.
 #[path = "../../../../../agent-audit/crates/agent-audit-core/src/names.rs"]
 mod names;
+mod open;
 mod temporary;
 
 use crate::api;
@@ -29,8 +30,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Emitter, Runtime, State};
 
+pub use open::{after_quit, quits};
+
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("recordings")
+        .setup(|_, _| {
+            open::start();
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             recordings_list,
             recording_page,
@@ -50,6 +57,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             here::recorder_here_update,
             here::recorder_here_allow,
             guard::recorder_here_block,
+            open::recorder_after_quit,
+            open::recorder_after_quit_set,
+            open::recorder_pauses,
         ])
         .build()
 }

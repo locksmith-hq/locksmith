@@ -100,6 +100,7 @@ import { Overloaded } from "./late";
 import { filesChanged, filesRead, folderOf, type Step } from "./recordings-steps";
 import { SECRETS, isAmong, isIdle } from "./recordings-state";
 import { Secrets, happenedIn, type Happened } from "./secrets";
+import { readAfterQuit, usePauses } from "./after-quit";
 import { ThisComputer, TopBanner, useHere } from "./this-computer";
 import { Times } from "./times";
 
@@ -904,6 +905,9 @@ const OlderActions = ({ loading, left, onClick }: { loading: boolean; left: bool
   </div>
 );
 
+/** Whether the plan keeps recordings on the server, for Settings. Undefined until that is known. */
+export const usePlanKeeps = () => useRead(entitled, [], PLAN_NOW).data;
+
 /** The agent whose recordings were asked for on another page, until this page opens. */
 let wanted = "";
 /** What the app calls some agents, and the recorder calls them. */
@@ -1144,6 +1148,7 @@ export function Page({ go }: { go: (page: string) => void }) {
   }, [typed, words]);
   const plan = useRead(entitled, [], PLAN_NOW);
   const here = useHere();
+  const pauses = usePauses(here.data?.state);
   const { data: all, known, error, again, fresh, more, loading, failed, loadMore } = useRecordings(query);
   // The server tells which have to do with secrets, not what became of them.
   const found = useMemo(
@@ -1227,6 +1232,8 @@ export function Page({ go }: { go: (page: string) => void }) {
       ) : (
         <RecordingsTable
           rows={data}
+          // Among what a search found they would say nothing.
+          pauses={searching ? undefined : pauses}
           at={at}
           onAt={setAt}
           when={(ms) => <TimeStamp at={ms} />}
@@ -1408,6 +1415,11 @@ function Asks({ page }: { page: string }) {
   // It stays while the user moves between pages, so it looks again on each.
   const { again } = here;
   useEffect(again, [page, again]);
+  const always = plan.data;
+  useEffect(() => {
+    // So that Rust knows it when the user quits.
+    if (always !== undefined) readAfterQuit(always).catch(() => {});
+  }, [always]);
   return plan.data === undefined ? null : <TopBanner here={here} free={!plan.data} />;
 }
 

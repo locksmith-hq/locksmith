@@ -2098,6 +2098,12 @@ impl Sink {
         .into())
     }
 
+    /// Whether the recorder has to end, because the user quit the app (`quit.rs`).
+    #[cfg(unix)]
+    pub fn quits(&self, an_agent_runs: bool, of_an_agent: impl Fn(u32) -> bool) -> bool {
+        crate::quit::turn(&self.folder, self.handled, an_agent_runs, of_an_agent)
+    }
+
     /// After each batch. A disk that cannot be written must stop the recorder with an error, not leave a file that
     /// looks complete. A full one is waited for.
     pub fn flush(&mut self) -> Result<(), Fail> {
@@ -2471,17 +2477,22 @@ pub fn watch(place: &Place, agents: &[String], keep: Keep) -> Result<ExitCode, F
     if let Err(e) = own.and_then(|p| safe::named_by(std::process::id(), &p, &safe::ADMIN, false)) {
         eprintln!("What files and encrypted requests hold is not recorded: {e}");
     }
+    #[cfg(unix)]
+    crate::local::start(folder.clone());
+    #[cfg(target_os = "macos")]
+    crate::renew::start();
+    #[cfg(unix)]
+    if stays_paused(&folder) {
+        only.says("")?;
+        return Ok(ExitCode::from(crate::quit::ENDED));
+    }
     let sending = send::start(folder.clone(), true);
     #[cfg(unix)]
-    {
-        crate::index::start(folder.clone());
-        crate::local::start(folder.clone());
-    }
+    crate::index::start(folder.clone());
     #[cfg(target_os = "macos")]
-    {
-        crate::leave::start();
-        crate::renew::start();
-    }
+    crate::leave::start();
+    #[cfg(unix)]
+    let paused_in = folder.clone();
     let mut sink = Sink::new(folder, keep);
     #[cfg(target_os = "macos")]
     {
@@ -2489,6 +2500,10 @@ pub fn watch(place: &Place, agents: &[String], keep: Keep) -> Result<ExitCode, F
     }
     sink.on_since = only.on_since;
     platform::record(What::Every, &Agents::new(agents), &mut sink, &mut || {
+        #[cfg(unix)]
+        if let Err(e) = crate::quit::resume(&paused_in) {
+            eprintln!("Since when nothing was recorded is not written down: {e}");
+        }
         crate::service::say(None);
         eprintln!("Recording every agent that starts.")
     })
@@ -2503,7 +2518,39 @@ pub fn watch(place: &Place, agents: &[String], keep: Keep) -> Result<ExitCode, F
     sink.close()?;
     only.says("")?;
     sending.finish();
-    Ok(ExitCode::SUCCESS)
+    #[cfg(unix)]
+    if crate::quit::ends() {
+        crate::quit::pause(&paused_in)?;
+        crate::service::say_paused();
+        eprintln!("The user quit Locksmith, so nothing is recorded until it opens.");
+        return Ok(ExitCode::from(crate::quit::ENDED));
+    }
+    // launchd starts one again only when it did not end well, once the user chose that it may end at Quit.
+    Ok(if cfg!(target_os = "macos") {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+/// The system started this recorder, and the user quit the app before: it ends again unless the app opens now.
+#[cfg(unix)]
+fn stays_paused(folder: &Path) -> bool {
+    if !crate::quit::is_paused(folder) {
+        return false;
+    }
+    // systemd must hear from it, or takes it for one that did not start.
+    #[cfg(target_os = "linux")]
+    platform::tell_service("READY=1");
+    platform::stop_when_asked();
+    let stays = crate::quit::stays_paused(folder);
+    // The app can be removed while nothing is recorded, and that starts this too.
+    #[cfg(target_os = "macos")]
+    let stays = stays && (crate::leave::while_paused() || crate::quit::stays_paused(folder));
+    if stays {
+        crate::service::say_paused();
+    }
+    stays
 }
 
 /// The agent and its process, which all the recordings of one that ran for long have in their names behind the time.

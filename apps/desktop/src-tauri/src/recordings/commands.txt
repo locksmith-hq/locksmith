@@ -17,3 +17,6 @@ recorder_here_off
 recorder_here_update
 recorder_here_allow
 recorder_here_block
+recorder_after_quit
+recorder_after_quit_set
+recorder_pauses

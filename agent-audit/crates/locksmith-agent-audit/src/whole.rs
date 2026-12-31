@@ -232,6 +232,10 @@ pub fn record(
         if late.keep() {
             crate::local::tell_all(crate::local::LATE);
         }
+        #[cfg(unix)]
+        if one.is_none() && sink.quits(!f.roots().is_empty(), |pid| f.root_of(pid).is_some()) {
+            crate::platform::stop_now();
+        }
         let stop = (p.stop)();
         if stop {
             for x in news.try_iter() {

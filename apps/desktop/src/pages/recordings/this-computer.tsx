@@ -12,6 +12,7 @@ import { Spinner } from "@locksmith-hq/ui/spinner";
 import { MonitorDot, ShieldCheck, ShieldOff, TriangleAlert, X } from "lucide-react";
 import { call, messageOf } from "../../lib/bridge";
 import { useRead, type Read } from "../../lib/read";
+import { readAfterQuit } from "./after-quit";
 
 /** The recorder on this computer, as the `recordings` part tells it (`here.rs`). */
 export interface Here {
@@ -285,6 +286,8 @@ export function ThisComputer({
 }) {
   const [stopping, setStopping] = useState(false);
   const [block, setBlock] = useState(true);
+  // Not told what the plan is: whoever asks for that says it.
+  const ends = useRead(() => readAfterQuit(), []).data?.on === false;
   const { busy, failed, run } = useStep(() => {
     here.again();
     onChange();
@@ -340,7 +343,7 @@ export function ThisComputer({
               : apart
                 ? "This computer is recorded, and the recordings stay on it. Connect it to keep a tamper-evident copy of new ones in the workspace."
                 : free && sends === false
-                  ? `This computer is recorded. ${STAYS}`
+                  ? `This computer is recorded${ends ? " while Locksmith is open" : ""}. ${STAYS}`
                   : "This computer is recorded."}
           </p>
           {apart && (

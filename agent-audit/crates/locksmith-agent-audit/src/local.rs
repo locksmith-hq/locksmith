@@ -15,8 +15,13 @@
 //!   is news, never what: who follows asks again.
 //!   Only of what this program records: `run` is a program of its own, whose recordings `list` has without such news.
 //!
+//! - `open`: `ok`, and the connection stays for as long as the app is open. A line `quit` on it says that the user quits
+//!   the app, and is answered `ok` when that counts (`src/quit.rs`)
+//! - `after-quit`: `ok keep`, `ok stop` or `ok locked`, whether the recorder goes on after that; `after-quit keep` makes it
+//! - `pauses`: `ok`, then `{"from":…,"to":…}` for each time nothing was recorded because of it, in milliseconds
+//!
 //! Anything else, and a recording of somebody else, is answered `no`.
-use crate::{Fail, safe, send};
+use crate::{Fail, quit, safe, send};
 use agent_audit_core::store::in_use;
 use agent_audit_core::{Act, Row};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
@@ -30,9 +35,9 @@ use std::time::Duration;
 
 /// In a folder only an administrator can write in, so no other program can answer there.
 const SOCKET: &str = if cfg!(target_os = "macos") {
-    "/var/run/locksmith-agent-audit.sock"
+    crate::service::SOCKET_MACOS
 } else {
-    "/run/locksmith-agent-audit/recordings.sock"
+    crate::service::SOCKET_LINUX
 };
 /// Answers at one time. More wait for nothing: they are closed.
 const MOST: usize = 8;
@@ -43,6 +48,9 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// Who can follow at one time: one account, and all of them.
 const FOLLOW: usize = 8;
 const FOLLOW_ALL: usize = 64;
+
+/// Open apps, of everybody.
+pub const MOST_APPS: usize = 64;
 
 /// What is told to who follows.
 pub const WRITTEN: &str = "written\n";
@@ -123,7 +131,55 @@ pub fn start(folder: PathBuf) {
     }
 }
 
+/// The socket, when the system made it, to start the recorder with the first question.
+#[cfg(target_os = "linux")]
+fn given() -> Option<UnixListener> {
+    use std::os::fd::FromRawFd;
+    let is = |name: &str, value: &str| std::env::var(name).is_ok_and(|v| v == value);
+    if !is("LISTEN_PID", &std::process::id().to_string()) || !is("LISTEN_FDS", "1") {
+        return None;
+    }
+    // SAFETY: systemd gives the first one this number, to this process only, and nothing else here takes it. What the
+    // recorder starts does not get it.
+    unsafe {
+        libc::fcntl(3, libc::F_SETFD, libc::FD_CLOEXEC);
+        Some(UnixListener::from_raw_fd(3))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn given() -> Option<UnixListener> {
+    use std::os::fd::FromRawFd;
+    unsafe extern "C" {
+        fn launch_activate_socket(
+            name: *const libc::c_char,
+            fds: *mut *mut libc::c_int,
+            count: *mut usize,
+        ) -> libc::c_int;
+    }
+    let (mut fds, mut count) = (std::ptr::null_mut(), 0);
+    // SAFETY: launchd gives an array of `count` open files, which is ours to free. Each is this process's own.
+    unsafe {
+        if launch_activate_socket(c"Recordings".as_ptr(), &raw mut fds, &raw mut count) != 0
+            || fds.is_null()
+        {
+            return None;
+        }
+        let first = (count > 0).then(|| *fds);
+        libc::free(fds.cast());
+        first.map(|fd| {
+            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            UnixListener::from_raw_fd(fd)
+        })
+    }
+}
+
 fn listen(at: &Path, folder: PathBuf) -> std::io::Result<()> {
+    if let Some(listener) = given() {
+        listener.set_nonblocking(false)?;
+        serve(listener, folder);
+        return Ok(());
+    }
     if let Some(around) = at.parent().filter(|p| !p.exists()) {
         std::fs::create_dir(around)?;
         std::fs::set_permissions(around, PermissionsExt::from_mode(0o755))?;
@@ -133,6 +189,11 @@ fn listen(at: &Path, folder: PathBuf) -> std::io::Result<()> {
     let listener = UnixListener::bind(at)?;
     // Everybody may ask. What is answered depends on who does.
     std::fs::set_permissions(at, PermissionsExt::from_mode(0o666))?;
+    serve(listener, folder);
+    Ok(())
+}
+
+fn serve(listener: UnixListener, folder: PathBuf) {
     std::thread::spawn(move || {
         let now = Arc::new(AtomicUsize::new(0));
         for c in listener.incoming() {
@@ -154,7 +215,32 @@ fn listen(at: &Path, folder: PathBuf) -> std::io::Result<()> {
             });
         }
     });
+}
+
+/// On a thread of its own, so that it is none of the few that answer.
+fn open_apart(c: UnixStream) -> std::io::Result<()> {
+    std::thread::Builder::new().spawn(move || {
+        // An app that is gone is no news here: `quit.rs` knows it.
+        let _ = open(c);
+    })?;
     Ok(())
+}
+
+/// Stays for as long as the app is open. Then what it was told last is known.
+fn open(c: UnixStream) -> std::io::Result<()> {
+    let Some(app) = quit::opened(peer_pid(&c)?) else {
+        return (&c).write_all(b"no\n");
+    };
+    let mut told = (&c).write_all(b"ok\n").and(c.set_read_timeout(None));
+    let mut lines = BufReader::new((&c).take(LONGEST));
+    let mut line = String::new();
+    while told.is_ok() && matches!(lines.read_line(&mut line), Ok(n) if n > 0) {
+        let good = line == "quit\n" && quit::quits(app);
+        told = (&c).write_all(if good { b"ok\n" } else { b"no\n" });
+        line.clear();
+    }
+    quit::gone(app);
+    told
 }
 
 /// The agent's own work goes first. On Linux this counts for this thread.
@@ -212,6 +298,20 @@ fn answer(mut c: UnixStream, folder: &Path) -> Result<(), Fail> {
             writeln!(c, "ok {}", if sends { "yes" } else { "no" })?;
         }
         ["late"] => writeln!(c, "ok {}", crate::late::minutes())?,
+        ["open"] => open_apart(c)?,
+        ["after-quit"] => writeln!(c, "ok {}", quit::after(folder).word())?,
+        ["after-quit", "keep"] => {
+            quit::keep(folder)?;
+            c.write_all(b"ok\n")?;
+        }
+        ["pauses"] => {
+            let mut out = String::from("ok\n");
+            for p in quit::pauses(folder) {
+                out += &serde_json::to_string(&p)?;
+                out.push('\n');
+            }
+            c.write_all(out.as_bytes())?;
+        }
         ["follow"] => {
             if !follow(who, c.try_clone()?)? {
                 c.write_all(b"no\n")?;
@@ -247,9 +347,41 @@ fn whose(folder: &Path, name: &str) -> Option<(String, std::fs::File)> {
     }
 }
 
+/// The program on the other side, as the system knows it.
+fn peer_pid(c: &UnixStream) -> std::io::Result<u32> {
+    #[cfg(target_os = "linux")]
+    return Ok(credentials(c)?.pid.cast_unsigned());
+    #[cfg(target_os = "macos")]
+    {
+        let (mut pid, mut size) = (
+            0 as libc::pid_t,
+            size_of::<libc::pid_t>() as libc::socklen_t,
+        );
+        // SAFETY: the system writes at most `size` bytes in `pid`, which both live until the call is over.
+        let bad = unsafe {
+            libc::getsockopt(
+                c.as_raw_fd(),
+                libc::SOL_LOCAL,
+                libc::LOCAL_PEERPID,
+                (&raw mut pid).cast(),
+                &raw mut size,
+            )
+        };
+        if bad != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(pid.cast_unsigned())
+    }
+}
+
 /// The account of the program on the other side, as the system knows it.
 #[cfg(target_os = "linux")]
 fn peer(c: &UnixStream) -> std::io::Result<u32> {
+    Ok(credentials(c)?.uid)
+}
+
+#[cfg(target_os = "linux")]
+fn credentials(c: &UnixStream) -> std::io::Result<libc::ucred> {
     let mut who = libc::ucred {
         pid: 0,
         uid: u32::MAX,
@@ -267,7 +399,7 @@ fn peer(c: &UnixStream) -> std::io::Result<u32> {
         )
     };
     if bad == 0 {
-        Ok(who.uid)
+        Ok(who)
     } else {
         Err(std::io::Error::last_os_error())
     }
@@ -315,6 +447,45 @@ pub mod tests {
         let mut said = String::new();
         c.read_to_string(&mut said).unwrap();
         said
+    }
+
+    #[test]
+    fn the_app_stays_connected_and_another_program_cannot_quit_for_it() {
+        let d = tempfile::tempdir().unwrap();
+        let folder = d.path().join("kept");
+        std::fs::create_dir(&folder).unwrap();
+        let at = d.path().join("run/r.sock");
+        listen(&at, folder.clone()).unwrap();
+
+        let mut app = UnixStream::connect(&at).unwrap();
+        let mut said = BufReader::new(app.try_clone().unwrap());
+        let mut answer = |app: &mut UnixStream, word: &str| {
+            app.write_all(word.as_bytes()).unwrap();
+            let mut line = String::new();
+            said.read_line(&mut line).unwrap();
+            line
+        };
+        assert_eq!(answer(&mut app, "open\n"), "ok\n");
+        // This test is not the app.
+        assert_eq!(answer(&mut app, "quit\n"), "no\n");
+        assert_eq!(answer(&mut app, "something\n"), "no\n");
+
+        assert_eq!(ask(&at, "after-quit"), "ok keep\n");
+        quit::stop(&folder).unwrap();
+        assert_eq!(ask(&at, "after-quit"), "ok stop\n");
+        // Only an administrator makes it stop.
+        assert_eq!(ask(&at, "after-quit stop"), "no\n");
+        assert_eq!(ask(&at, "after-quit keep"), "ok\n");
+        assert_eq!(ask(&at, "after-quit"), "ok keep\n");
+
+        assert_eq!(ask(&at, "pauses"), "ok\n");
+        quit::pause(&folder).unwrap();
+        quit::resume(&folder).unwrap();
+        let said = ask(&at, "pauses");
+        assert!(
+            said.starts_with("ok\n{\"from\":") && said.contains("\"to\":"),
+            "{said}"
+        );
     }
 
     #[test]

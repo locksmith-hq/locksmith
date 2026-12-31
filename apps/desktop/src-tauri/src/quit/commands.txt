@@ -1,0 +1,4 @@
+# Commands of `quit`, called from the message at the first Quit and nowhere else.
+leave
+stay
+open_settings

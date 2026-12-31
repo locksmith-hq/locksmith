@@ -8,6 +8,8 @@ import { Switch } from "@locksmith-hq/ui/switch";
 import { useSharedAppearance } from "../../lib/appearance";
 import { api, call, messageOf, session, signOut } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
+import { KeepRecording } from "../recordings/after-quit";
+import { usePlanKeeps } from "../recordings";
 import { Plan } from "./Plan";
 import { AgentSandbox } from "./Sandbox";
 
@@ -20,6 +22,7 @@ export function Page() {
   const server = useRead(session, []).data?.server;
   const email = useRead(async () => unwrap(await api.GET("/v1/me")).email, []).data;
   const login = useRead(() => call<boolean>(`${COMMAND}starts_at_login`), []);
+  const always = usePlanKeeps();
   const [error, setError] = useState("");
   const run = (action: Promise<unknown>, then = login.again) => {
     setError("");
@@ -48,6 +51,8 @@ export function Page() {
           onCheckedChange={(on) => run(call(`${COMMAND}set_starts_at_login`, { on }))}
         />
       </SettingRow>
+      {/* The key: it is asked again once the plan is known. */}
+      <KeepRecording key={String(always)} always={always} run={run} />
       <AgentSandbox run={run} />
       <SettingRow title="Appearance">
         <AppearanceToggle labels value={appearance} onValueChange={setAppearance} />

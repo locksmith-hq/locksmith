@@ -216,11 +216,18 @@ export const told = <T extends { id: string }>(rows: T[]) => {
   return { token: "1", order: keys, rows: Object.fromEntries(rows.map((r, i) => [String(i), r])) };
 };
 let marks: string[] = [];
+let afterQuit = true;
+/** From a time when the setting was off. */
+const pauses = [{ from: now - 100 * 60_000, to: now - 70 * 60_000 }];
 export default {
   "GET /v1/entitlements": { features: ["security_watch"] },
   "plugin:recordings|recordings_list": () => told(rows),
   "plugin:recordings|working_here": () => rows.filter((r) => !r.ended),
   "plugin:recordings|recorder_here": () => ({ state: "on", current: true, id: "rcc_1", sends: true, blocks: null }),
+  "plugin:recordings|recorder_after_quit": ({ always }: { always?: boolean }) =>
+    always ? { on: true, locked: true } : { on: afterQuit, locked: false },
+  "plugin:recordings|recorder_after_quit_set": ({ on }: { on: boolean }) => void (afterQuit = on),
+  "plugin:recordings|recorder_pauses": () => pauses,
   "plugin:recordings|recorder_late": () => Number(new URLSearchParams(location.search).get("late")),
   "plugin:recordings|recordings_looked": () => marks,
   "plugin:recordings|recordings_look": (args: { marks: string[] }) => {

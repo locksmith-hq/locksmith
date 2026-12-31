@@ -53,7 +53,14 @@ export function sameMoment(a: Moment, b: Moment): boolean {
     for (const c of s.commands) {
       n += 1 + c.text.length;
       for (const d of c.deeds)
-        n += 1 + d.times + (d.bytes ?? 0) + (d.text?.length ?? 0) + (d.secret ? 1 : 0) + (d.secretsOf?.length ?? 0);
+        n +=
+          1 +
+          d.times +
+          (d.bytes ?? 0) +
+          (d.text?.length ?? 0) +
+          (d.secret ? 1 : 0) +
+          (d.secretsOf?.length ?? 0) +
+          (d.held?.length ?? 0);
     }
     return n;
   };

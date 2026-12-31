@@ -101,6 +101,11 @@ impl Cleaner {
         if let Act::Args { args } = &mut act {
             *args = self.args(args);
         }
+        if let Act::ManyFiles { names, .. } = &mut act
+            && !names.is_empty()
+        {
+            *names = crate::listed::cleaned(names, |s| self.text(s));
+        }
         each_text(&mut act, &mut |s| {
             let clean = self.text(s);
             if clean != *s {
@@ -131,6 +136,7 @@ pub(crate) fn each_text(act: &mut Act, fix: &mut dyn FnMut(&mut String)) {
         | Act::Symlink { path }
         | Act::Mknod { path }
         | Act::Ours { path }
+        | Act::ManyFiles { path, .. }
         | Act::Change { path, .. } => fix(path),
         Act::PickedUp { path, program, .. } => {
             fix(path);
@@ -167,11 +173,19 @@ pub(crate) fn each_text(act: &mut Act, fix: &mut dyn FnMut(&mut String)) {
         Act::Listen { to, .. } | Act::Bind { to, .. } => fix(to),
         Act::Lookup { name } => fix(name),
         Act::Content {
-            name, text, holds, ..
+            name,
+            text,
+            holds,
+            secrets,
+            ..
         } => {
             fix(name);
-            fix(text);
             holds.iter_mut().for_each(&mut *fix);
+            for s in secrets {
+                fix(&mut s.name);
+                fix(&mut s.from);
+            }
+            fix(text);
         }
         Act::Call {
             agent,
@@ -354,6 +368,7 @@ mod tests {
                     name: s(),
                     kind: String::new(),
                     from: s(),
+                    line: 0,
                 }],
             },
             Act::Create { path: s() },
@@ -372,6 +387,14 @@ mod tests {
             Act::Link { path: s() },
             Act::Symlink { path: s() },
             Act::Mknod { path: s() },
+            Act::ManyFiles {
+                path: s(),
+                files: 1,
+                deleted: 0,
+                other: 0,
+                read: 0,
+                names: String::new(),
+            },
             Act::Change {
                 path: s(),
                 what: vec![],

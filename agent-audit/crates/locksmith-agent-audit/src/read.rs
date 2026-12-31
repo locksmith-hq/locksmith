@@ -5,7 +5,7 @@ use crate::safe;
 use agent_audit_core::content::routine;
 use agent_audit_core::store::{Check, Loaded, load_from};
 use agent_audit_core::story::{Did, Story, Tie};
-use agent_audit_core::{Act, Row, Source};
+use agent_audit_core::{Act, Left, Row, Source};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -168,6 +168,19 @@ fn clock(t: u64) -> String {
     format!("{:02}:{:02}:{:02}", w.hour(), w.minute(), w.second())
 }
 
+/// A secret and where it is.
+fn placed(of: &Left) -> String {
+    let name = [&of.name, &of.kind].into_iter().find(|n| !n.is_empty());
+    let name = name.map_or("a secret", String::as_str);
+    let line = (of.line > 0).then(|| format!("line {}", of.line));
+    let from = Some(of.from.clone()).filter(|f| !f.is_empty());
+    let at: Vec<String> = from.into_iter().chain(line).collect();
+    if at.is_empty() {
+        return name.into();
+    }
+    format!("{name} ({})", at.join(", "))
+}
+
 /// A row in words.
 fn say(r: &Row) -> Option<String> {
     words(r).map(|w| plain(&w))
@@ -186,11 +199,19 @@ fn plain(s: &str) -> String {
         .collect()
 }
 
+fn is_routine_folder(path: &str) -> bool {
+    routine(path) || routine(&format!("{path}/"))
+}
+
 /// Every program reads hundreds of these, and they say nothing about the agent.
 fn routine_reads(rows: &mut dyn Iterator<Item = &Row>) -> Option<String> {
-    let n = rows
-        .filter(|r| matches!(&r.act, Act::Read { path } if routine(path)))
-        .count();
+    let n: u64 = rows
+        .map(|r| match &r.act {
+            Act::Read { path } if routine(path) => 1,
+            Act::ManyFiles { path, read, .. } if is_routine_folder(path) => *read,
+            _ => 0,
+        })
+        .sum();
     (n > 0).then(|| format!("read      {n} files of the system and of installed packages"))
 }
 
@@ -234,6 +255,31 @@ fn words(r: &Row) -> Option<String> {
             format!("secrets   left in {path}: {}", names.join(", "))
         }
         Act::OpenWrite { path } => format!("wrote     {path}"),
+        Act::ManyFiles {
+            path,
+            files,
+            deleted,
+            other,
+            read,
+            ..
+        } => {
+            let read = if is_routine_folder(path) { 0 } else { *read };
+            let all = [
+                (*files, "written"),
+                (*deleted, "deleted"),
+                (*other, "other changes"),
+                (read, "read"),
+            ];
+            let all: Vec<_> = all
+                .iter()
+                .filter(|(n, _)| *n > 0)
+                .map(|(n, what)| format!("{n} {what}"))
+                .collect();
+            if all.is_empty() {
+                return None;
+            }
+            format!("files     in {path}: {}", all.join(", "))
+        }
         Act::Delete { path } => format!("deleted   {path}"),
         Act::Rename { from, path } => format!("renamed   {from} to {path}"),
         Act::Mkdir { path } => format!("new folder {path}"),
@@ -249,13 +295,17 @@ fn words(r: &Row) -> Option<String> {
             bytes,
             text,
             holds,
+            secrets,
             later,
-        } if of != "read" || !holds.is_empty() => {
+        } if of != "read" || !secrets.is_empty() => {
             let mut s = format!("{of:<9} {name}, {bytes} bytes");
             if *later {
                 s += ", changed again since";
             }
-            if !holds.is_empty() {
+            if !secrets.is_empty() {
+                let all: Vec<String> = secrets.iter().map(placed).collect();
+                s += &format!(", with {}", all.join(", "));
+            } else if !holds.is_empty() {
                 s += &format!(", with a secret from {}", holds.join(" and "));
             }
             if !text.is_empty() {
@@ -758,6 +808,7 @@ mod tests {
             bytes: 7,
             text: "two\nlines".into(),
             holds: holds.iter().map(|h| (*h).into()).collect(),
+            secrets: vec![],
             later: false,
         };
         let w = say(&row(1, 5, content("sent", &["/p/.env"]))).unwrap();
@@ -766,6 +817,25 @@ mod tests {
             "sent      a.test:443 (192.0.2.1), 7 bytes, with a secret from /p/.env: two lines"
         );
         assert!(say(&row(1, 5, content("read", &[]))).is_none());
+        let mut named = content("sent", &["/p/.env"]);
+        if let Act::Content { secrets, text, .. } = &mut named {
+            text.clear();
+            let is = |name: &str, kind: &str, from: &str, line| Left {
+                name: name.into(),
+                kind: kind.into(),
+                from: from.into(),
+                line,
+            };
+            *secrets = vec![
+                is("DB_PASSWORD", "", "/p/.env", 3),
+                is("", "github-pat", "", 7),
+                is("", "", "", 0),
+            ];
+        }
+        assert_eq!(
+            say(&row(1, 5, named)).unwrap(),
+            "sent      a.test:443 (192.0.2.1), 7 bytes, with DB_PASSWORD (/p/.env, line 3), github-pat (line 7), a secret"
+        );
         let read = |p: &str| row(1, 5, Act::Read { path: p.into() });
         assert_eq!(say(&read("/p/a.rs")).unwrap(), "read      /p/a.rs");
         assert!(say(&read("/usr/lib/x.so")).is_none());

@@ -1,3 +1,4 @@
+import { deflateRawSync } from "node:zlib";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import type { FileState } from "./secrets";
 import { useState } from "react";
@@ -21,7 +22,17 @@ const body = jsonl([
   { t: 600_000, pid: 1, do: "start", child: 5 },
   { t: 1_000_000, pid: 5, do: "args", args: ["make", "build"] },
   { t: 2_000_000, pid: 5, do: "open_write", path: "/p/out.txt" },
-  { t: 3_000_000, pid: 5, do: "content", of: "sent", name: "api.test:443", bytes: 12, text: "hi", holds: ["/p/.env"] },
+  {
+    t: 3_000_000,
+    pid: 5,
+    do: "content",
+    of: "sent",
+    name: "api.test:443",
+    bytes: 12,
+    text: "hi",
+    holds: ["/p/.env"],
+    secrets: [{ name: "DB_PASSWORD", from: "/p/.env", line: 3 }],
+  },
   { t: 4_000_000, pid: 5, do: "read", path: "/usr/lib/x" },
   { t: 5_000_000, pid: 5, do: "end", code: 0, signal: 0 },
 ]);
@@ -545,12 +556,47 @@ test("a line has the time of its latest command, and keeps the hooks apart until
   expect(steps).toHaveTextContent("node hook.js");
 });
 
+test("files that are only counted are named on a click", async () => {
+  const s = 1e9;
+  const files = Array.from({ length: 60 }, (_, i) => `w/p/gen/${String(i).padStart(2, "0")}.ts`);
+  const names = deflateRawSync(files.join("\n")).toString("base64");
+  const path = "/p/gen";
+  bodies = {
+    [complete.id]: [
+      jsonl([
+        { t: s, pid: 1, do: "recording", agent: "Codex", platform: "linux", version: "0" },
+        { t: 2 * s, pid: 1, do: "start", child: 5 },
+        { t: 2 * s, pid: 5, do: "args", args: ["make", "gen"] },
+        { t: 3 * s, pid: 5, do: "many_files", path, files: 60, names },
+        { t: 3 * s, pid: 5, do: "many_files", path: "/p/x", files: 2, names: "AAAA" },
+        { t: 4 * s, pid: 5, do: "end", code: 0, signal: 0 },
+      ]),
+    ],
+  };
+  recordings = [complete];
+  await show();
+  const timeline = await screen.findByRole("list", { name: "What the agent did" });
+  await userEvent.click(within(timeline).getByRole("button", { name: /make gen/ }));
+  await userEvent.click(within(timeline).getByRole("button", { name: "Show every action" }));
+  const [good, bad] = within(timeline).getAllByRole("button", { name: "Show names" });
+  await userEvent.click(good!);
+  const list = await within(timeline).findByRole("list", { name: "Files" });
+  expect(list).toHaveTextContent("Wrote /p/gen/00.ts");
+  const shown = within(list).getAllByRole("listitem").length;
+  await userEvent.click(within(timeline).getByRole("button", { name: `Show ${60 - shown} more files` }));
+  expect(list).toHaveTextContent("Wrote /p/gen/59.ts");
+  await userEvent.click(bad!);
+  expect(await within(timeline).findByText("The names can't be read.")).toBeVisible();
+});
+
 test("the timeline is short, and every action is there on a click", async () => {
   recordings = [complete];
   await show();
   const timeline = await screen.findByRole("list", { name: "What the agent did" });
   expect(timeline).toHaveTextContent("Codex started");
-  expect(screen.getByRole("region", { name: "Secrets" })).toHaveTextContent("1 secret was sent out");
+  expect(screen.getByRole("region", { name: "Secrets" })).toHaveTextContent(
+    "1 secret was sent outIt left this computer, so replace it.DB_PASSWORDfrom /p/.env to api.test",
+  );
   const leak = within(timeline).getByRole("button", { name: "Sent a secret from .env to api.test" });
   expect(timeline).toHaveTextContent("By make build");
   expect(timeline).not.toHaveTextContent("/p/out.txt");
@@ -560,7 +606,7 @@ test("the timeline is short, and every action is there on a click", async () => 
   expect(steps).toHaveTextContent("Wrote out.txt");
   await userEvent.click(within(steps).getByRole("button", { name: "Show every action" }));
   expect(within(steps).getByRole("list", { name: "Every action" })).toHaveTextContent(
-    "Sent to api.test:443, 12 bytes, with a secret from /p/.env",
+    "Sent to api.test:443, 12 bytes, with DB_PASSWORD from line 3 of /p/.env",
   );
   expect(steps).toHaveTextContent("hi");
   await userEvent.click(within(steps).getByRole("button", { name: "Hide every action" }));
@@ -1657,9 +1703,9 @@ test("the note goes with the recorder", async () => {
     recordings = [{ ...running, open: true }];
     const open = render(<Window at="recordings/rec_4" />);
     expect(await screen.findByText(text)).toBeVisible();
-    // It was stopped, which nobody tells.
+    // It was stopped, which the app tells.
     late = null;
-    act(() => void vi.advanceTimersByTime(30_000));
+    await tell("live", ["recordings"]);
     await waitFor(() => expect(screen.queryByText(text)).not.toBeInTheDocument());
     open.unmount();
 

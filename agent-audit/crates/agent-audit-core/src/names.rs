@@ -81,6 +81,13 @@ fn names(row: &Value) -> Vec<(&'static str, String)> {
         // Writing and saving are one thing, so `saved` does not count again.
         "create" | "open_write" | "delete" | "mkdir" | "rmdir" | "link" | "symlink" | "mknod"
         | "change" => file(text("path")),
+        "many_files"
+            if ["files", "deleted", "other"]
+                .iter()
+                .any(|n| row[*n].as_u64() > Some(0)) =>
+        {
+            file(text("path"))
+        }
         "rename" => [file(text("from")), file(text("path"))].concat(),
         "secret_read" => vec![(SECRET, text("path").to_owned())],
         "args" => {
@@ -181,10 +188,10 @@ fn changed(path: &str) -> Option<String> {
     if own {
         return None;
     }
-    // Git's own files say nothing one by one.
+    // Git's own files say nothing one by one, and neither do those of installed packages.
     Some(match path.find("/.git/") {
         Some(at) => path[..at + "/.git".len()].to_owned(),
-        None => path.to_owned(),
+        None => packages(path).unwrap_or(path).to_owned(),
     })
 }
 
@@ -210,11 +217,41 @@ pub(crate) fn telling(path: &str) -> bool {
         || low.contains("/keychains/")
 }
 
+/// Folders of installed packages, and what package managers and other tools keep to be quicker.
+const PACKAGES: &[&str] = &[
+    "/node_modules/",
+    "/site-packages/",
+    "/dist-packages/",
+    "/__pycache__/",
+    "/.cache/",
+    "/.npm/",
+    "/library/pnpm/",
+    "/share/pnpm/",
+    "/pnpm/store/",
+    "/.pnpm-store/",
+    "/.yarn/",
+    "/.bun/install/",
+    "/.cargo/registry/",
+    "/.cargo/git/",
+    "/.rustup/",
+    "/go/pkg/mod/",
+    "/.m2/repository/",
+    "/.gradle/caches/",
+    "/library/caches/",
+    "/.git/objects/",
+    "/appdata/local/microsoft/",
+    "/.nvm/versions/",
+    "/.pyenv/versions/",
+];
+
 /// Files that belong to the system or to installed packages: every program reads hundreds of them, and none is about
 /// what the agent does.
 pub fn routine(path: &str) -> bool {
-    let p = path.replace('\\', "/");
-    let low = p.to_ascii_lowercase();
+    routine_folder(path).is_some() || packages(path).is_some()
+}
+
+/// The folder of the system that a [`routine`] file is in.
+pub fn routine_folder(path: &str) -> Option<&str> {
     const SYSTEM: &[&str] = &[
         "/usr/",
         "/lib/",
@@ -243,23 +280,22 @@ pub fn routine(path: &str) -> bool {
         "c:/program files/",
         "c:/program files (x86)/",
     ];
-    const ANYWHERE: &[&str] = &[
-        "/node_modules/",
-        "/site-packages/",
-        "/dist-packages/",
-        "/__pycache__/",
-        "/.cache/",
-        "/.npm/",
-        "/.cargo/registry/",
-        "/.rustup/",
-        "/library/caches/",
-        "/.git/objects/",
-        "/appdata/local/microsoft/",
-        "/.nvm/versions/",
-        "/.pyenv/versions/",
-    ];
-    !telling(path)
-        && (SYSTEM.iter().any(|s| low.starts_with(s)) || ANYWHERE.iter().any(|s| low.contains(s)))
+    let low = plain(path)?;
+    let folder = SYSTEM.iter().find(|s| low.starts_with(**s))?;
+    // Every one of these is ASCII, so it ends at the same place in the name as it was told.
+    path.get(..folder.trim_end_matches('/').len())
+}
+
+/// The folder of installed packages, or of what a tool keeps to be quicker, that this file is in: the outermost one.
+pub fn packages(path: &str) -> Option<&str> {
+    let low = plain(path)?;
+    let end = |folder: &&str| Some(low.find(*folder)? + folder.len() - 1);
+    path.get(..PACKAGES.iter().filter_map(end).min()?)
+}
+
+/// As the lists above write it, or `None` when the name tells of a secret.
+fn plain(path: &str) -> Option<String> {
+    (!telling(path)).then(|| path.replace('\\', "/").to_ascii_lowercase())
 }
 
 /// The file that this line says was read, as [`changed`] knows it, or `None` when it is another line or a file that says

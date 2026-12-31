@@ -16,6 +16,7 @@ import {
   withoutOldest,
   type Row,
   type Story,
+  whereIs,
 } from "./recordings-model";
 import { stateOf } from "./recordings-state";
 import { effectsOf, filesChanged, find, folderOf, itself, stepsOf, waits } from "./recordings-steps";
@@ -354,6 +355,39 @@ test("without hooks nothing is called housekeeping, and a shell's own command is
   expect([s.hooked, s.commands.some(dull)]).toEqual([false, false]);
 });
 
+test("very many files are told as numbers, and those of the system and of packages that were read are only counted", () => {
+  const path = "/home/d/p/node_modules";
+  const s = tell([
+    agent(),
+    row(1, "many_files", { path, files: 1200, deleted: 3, other: 40, read: 7 }),
+    row(1, "many_files", { path: "/home/d/.npm", deleted: 1 }),
+    row(1, "many_files", { path: "/home/d/.cache", other: 2 }),
+    row(1, "many_files", { path: "/usr", read: 5 }),
+    row(1, "many_files", { path: "/home/d/p/src", read: 900 }),
+  ]);
+  expect(s.commands[0]!.routine).toBe(12);
+  expect(s.commands[0]!.deeds.map((d) => `${d.verb} ${d.what}`)).toEqual([
+    `Wrote 1,200 files, deleted 3 files and made 40 other changes in ${path}`,
+    "Deleted 1 file in /home/d/.npm",
+    "Made 2 other changes in /home/d/.cache",
+    "Read 900 files in /home/d/p/src",
+  ]);
+});
+
+test("the packed names stay with what counts them, also those of a row without numbers", () => {
+  const s = tell([
+    agent(),
+    row(1, "many_files", { path: "/p/a", files: 2, read: 3, names: "one" }),
+    row(1, "many_files", { path: "/p/a", names: "two" }),
+    row(1, "many_files", { path: "/p/b", files: 1 }),
+  ]);
+  expect(s.commands[0]!.deeds.map((d) => [d.verb, d.listed])).toEqual([
+    ["Read 3 files in", ["one", "two"]],
+    ["Wrote 2 files in", ["one", "two"]],
+    ["Wrote 1 file in", undefined],
+  ]);
+});
+
 test("creating, writing and saving a file is one thing, and the same thing again is counted", () => {
   const path = "/home/d/a";
   const s = tell([
@@ -401,6 +435,29 @@ test("a secret that was sent is kept with its file, beside other things sent to 
   const s = tell([agent(), sent("one"), sent("two", ["/home/d/.env"])]);
   expect(s.commands[0]!.deeds).toMatchObject([{ text: "one" }, { text: "two", secretsOf: ["/home/d/.env"] }]);
   expect(count(s)).toEqual({ places: 1, secrets: 1, secretsRead: 0, secretsRefused: 0, secretsBlocked: 0 });
+});
+
+test("which secrets a file or what was sent had is told with their lines, also of a temporary file that is gone", () => {
+  const secrets = [{ name: "DB_PASSWORD", kind: "", from: "/p/.env", line: 3 }, { kind: "github-pat" }, {}];
+  const sent = (all: object[]) =>
+    row(1, "content", { of: "sent", name: "a.example", bytes: 9, holds: ["/p/.env"], secrets: all });
+  const s = tell([
+    agent(),
+    row(1, "content", { of: "saved", name: "/tmp/a", bytes: 9, text: "x" }),
+    row(1, "left_secrets", { path: "/tmp/a", secrets: secrets.slice(0, 1) }),
+    row(1, "left_secrets", { path: "/tmp/b", secrets: secrets.slice(1, 2) }),
+    row(1, "delete", { path: "/tmp/b" }),
+    sent(secrets.slice(0, 1)),
+    sent(secrets),
+  ]);
+  const env = { name: "DB_PASSWORD", from: "/p/.env", line: 3 };
+  expect(s.commands[0]!.deeds).toMatchObject([
+    { verb: "Wrote", what: "/tmp/a", text: "x", held: [env] },
+    { verb: "Wrote", what: "/tmp/b", held: [{ name: "github-pat" }] },
+    { verb: "Deleted", what: "/tmp/b" },
+    { verb: "Sent to", held: [env, { name: "github-pat" }, { name: "a secret" }] },
+  ]);
+  expect([env, { name: "x", line: 2 }, { name: "x" }].map(whereIs)).toEqual(["line 3 of /p/.env", "line 2", ""]);
 });
 
 test("an older recording does not call it a secret that Chrome asked Google for the time", () => {
@@ -578,6 +635,8 @@ test("the agent's words cannot hide or turn around what is shown", () => {
 
 test("system and package files are routine on every system, the person's are not", () => {
   for (const p of ["/usr/lib/a", "/home/d/x/node_modules/y/z", "C:\\Windows\\System32\\a.dll", "/etc/ssl/openssl.cnf"])
+    expect(routine(p), p).toBe(true);
+  for (const p of ["/Users/d/Library/pnpm/store/v10/files/0/a", "/home/d/go/pkg/mod/a.go", "/home/d/.m2/repository/a"])
     expect(routine(p), p).toBe(true);
   for (const p of ["/home/d/usr/lib/a", "/etc/passwd", "C:\\Users\\d\\a"]) expect(routine(p), p).toBe(false);
 });

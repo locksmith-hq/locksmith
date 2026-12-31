@@ -2,22 +2,13 @@
 // the recorder).
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { TriangleAlert } from "lucide-react";
-import { useEffect } from "react";
 import { call } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
 
-/** Asked again this often while the note shows: a recorder that was stopped tells nobody that it caught up. */
-const AGAIN = 30_000;
-
 export function Overloaded() {
-  // The recorder tells when it changes. One that cannot say has nothing to show.
-  const { data, again } = useRead(() => call<number | null>("plugin:recordings|recorder_late"), ["recordings"]);
-  const shows = !!data;
-  useEffect(() => {
-    if (!shows) return;
-    const timer = setInterval(again, AGAIN);
-    return () => clearInterval(timer);
-  }, [shows, again]);
+  // The recorder tells when it changes, and the app when the recorder is gone (`follow.rs`). One that cannot say has
+  // nothing to show.
+  const { data } = useRead(() => call<number | null>("plugin:recordings|recorder_late"), ["recordings"]);
   if (!data) return null;
   return (
     <Alert role="status" className="mb-4 border-(--border)">

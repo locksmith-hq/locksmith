@@ -91,6 +91,9 @@ fn fit(act: &mut Act, most: usize) {
     if let Act::Call { asks: many, .. } | Act::Content { holds: many, .. } = act {
         many.truncate(most / 16);
     }
+    if let Act::Content { secrets, .. } = act {
+        secrets.truncate(most / 64);
+    }
     let mut left = most;
     each_text(act, &mut |s| {
         if s.len() > left {
@@ -118,6 +121,8 @@ pub struct Writer<W: Write> {
     lost: u64,
     last: u64,
     bytes: u64,
+    /// How much of that is sure to be on the disk.
+    synced: u64,
 }
 
 /// A new file only its owner can read. When the disk has no room for even an empty one, it is made later.
@@ -168,6 +173,17 @@ impl Writer<Private> {
         }
     }
 
+    /// Has the disk keep what was written, also when the power goes. Nothing is asked of it when nothing was written since.
+    pub fn sync(&mut self) -> io::Result<()> {
+        if let Some(f) = &self.out.file
+            && self.synced != self.bytes
+        {
+            f.sync_data()?;
+            self.synced = self.bytes;
+        }
+        Ok(())
+    }
+
     /// Whether the file at this path is still this one, as long as it was written. Call it after `flush`.
     pub fn intact(&self, path: &Path) -> bool {
         let Some(ours) = &self.out.file else {
@@ -200,6 +216,7 @@ impl<W: Write> Writer<W> {
             lost: 0,
             last: 0,
             bytes: 0,
+            synced: 0,
         }
     }
 
@@ -471,6 +488,33 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn a_secret_in_a_packed_name_is_taken_out() {
+        use crate::listed;
+        let token = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
+        let names = vec![
+            listed::line(listed::MADE, &format!("/p/{token}")),
+            listed::line(listed::MADE, "/p/z"),
+        ];
+        let act = Act::ManyFiles {
+            path: "/p".into(),
+            files: 2,
+            deleted: 0,
+            other: 0,
+            read: 0,
+            names: listed::pack(names).remove(0),
+        };
+        let Act::ManyFiles { names, .. } = Cleaner::new().act(act) else {
+            unreachable!()
+        };
+        let text = listed::text(&names).unwrap();
+        assert!(
+            !text.contains(&token) && text.contains("[REDACTED]"),
+            "{text}"
+        );
+        assert!(text.ends_with("w/p/z"), "{text}");
     }
 
     #[test]

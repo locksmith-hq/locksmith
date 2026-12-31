@@ -58,6 +58,28 @@ conversation has is counted while its lines are read, never when somebody asks, 
 that are other than before. The recorder looks at a recording when it wrote to one, never on a timer. The
 recordings stay the truth: they are what `check` and the server look at, and a missing or broken index is made from them again.
 
+What a recording keeps is decided in one place, `agent-audit-core/src/keep.rs`: every row is kept always, told by name, or only
+counted. Programs, commands, sites,
+tool calls, all that has to do with a secret, and changes to what runs later by itself (a shell profile, a git hook) or to what an
+agent may do are always kept. Of other files, the first
+100 a minute that a program changes in the project are told by name with the beginning of their text, and 100 elsewhere, and as
+many that it reads. The rest is a line for each folder with how many it wrote, deleted, changed and read, and no text. Reads of
+the system's own files and of installed packages (`routine` in `names.rs`) are only counted. One install wrote a hundred
+thousand files, which pushed out all older recordings, and the rule holds for whatever program does that.
+
+No name is lost by that: the names of the counted files are in the same line, packed (`listed.rs`). 45,605 files that were
+written and read took 0.6 MB, with no text of them. What a program changes is listed each time, and a file that is only read once
+in a recording, because every program reads the same system files. The app names them on a click, and its search looks through the
+lists of changed files (`listed` in the index), which stay packed there too.
+
+What was recorded is written after each batch, and the disk is asked every 5 seconds to keep it (`sync` in `store.rs`). So a
+recorder that is killed loses what it had not handled yet, and a power cut a few seconds.
+
+A file in which a secret was found, or whose name says so, is told by name with its text, and so is where a temporary one with
+secrets went, also when it is gone. Which secrets they were is said by their name and line, never by their value. When they are
+far down in a long text, the lines around them are kept in place of its beginning. The first 256 KB of a file are looked at, and
+64 KB once a program goes through very many. A value is also found when it is sent as base64, hex or in a web address.
+
 When the server says that the plan has no recordings, nothing more is sent, and what is recorded until it has them again never
 is: the recorder then only asks, without a line of a recording.
 
@@ -233,7 +255,7 @@ Web requests in HTTP/2 and the messages of a WebSocket are kept as text, one ent
 (gzip, deflate, Brotli, Zstandard). Other programs with their own
 encryption (in Rust those with `ring` instead of AWS-LC) give the name only. `--names-only` turns contents off.
 The always-on recorder deletes finished recordings after 30 days, and the oldest when all take more than 2 GB (`--days`,
-`--megabytes`). On macOS the system keeps finished ones compressed after an hour, so much more of them fits; they read as before. When it makes room, recordings that the server does not have to their end go last.
+`--megabytes`). On macOS the system keeps finished ones compressed after an hour, so much more of them fits; they read as before. When it makes room, recordings that the server does not have to their end go last, and an agent whose recordings take more than a quarter of it gives up its own oldest first.
 
 Hooks run as the person and write tool calls in the person's own folder, and the agent's session file is the person's too. The
 recorder adds the calls to the recording as they come. An agent could write there, so a tool call is what the agent *said*; the rest of the recording is what it did.

@@ -55,6 +55,7 @@ import { useRead, type Topic } from "../../lib/read";
 import { Cut } from "./cut";
 import { Effects, quietOf, stopped } from "./effects";
 import { useHold } from "./hold";
+import { namesOf, type Name } from "./listed";
 import { Appears, Unfolds } from "./moving";
 import {
   beside,
@@ -80,7 +81,7 @@ import {
   type Part,
   type Read,
 } from "./recordings-conversations";
-import { placesOf, withOlder, type Deed, type Lines } from "./recordings-model";
+import { placesOf, whereIs, withOlder, type Deed, type Lines } from "./recordings-model";
 import {
   ACTIONS as DONE,
   WHEN,
@@ -509,19 +510,22 @@ function StepRow({ step, short, timed }: { step: Step; short: (path: string) => 
 function Actions({ deeds, programs }: { deeds: Deed[]; programs: string[] }) {
   const [most, setMost] = useState(ACTIONS);
   const rows = [
-    ...programs.map((p) => ({ verb: "Started", what: p, more: "", text: undefined })),
+    ...programs.map((p) => ({ verb: "Started", what: p, more: "", text: undefined, of: undefined })),
     ...deeds.map((d) => ({
       verb: d.verb,
       what: d.what,
       more: [
         d.bytes !== undefined && plural(d.bytes, "byte"),
         d.times > 1 && `${d.times} times`,
-        d.secretsOf && `with a secret from ${d.secretsOf.join(" and ")}`,
+        d.held
+          ? `with ${d.held.map((h) => [h.name, whereIs(h)].filter(Boolean).join(" from ")).join(", ")}`
+          : d.secretsOf && `with a secret from ${d.secretsOf.join(" and ")}`,
         d.secret && d.secret !== "blocked" && "holds secrets",
       ]
         .filter(Boolean)
         .join(", "),
       text: d.text,
+      of: d.listed && d,
     })),
   ];
   return (
@@ -531,6 +535,7 @@ function Actions({ deeds, programs }: { deeds: Deed[]; programs: string[] }) {
           <li key={`${i} ${r.what}`} className="min-w-0 wrap-anywhere">
             {r.verb} <span className="text-foreground">{r.what}</span>
             {r.more && `, ${r.more}`}
+            {r.of && <Names of={r.of} />}
             {r.text && (
               <ClampedText lines={3} className="mt-1 rounded-md bg-muted px-2 py-1">
                 <code className="font-mono whitespace-pre-wrap">{r.text}</code>
@@ -549,6 +554,55 @@ function Actions({ deeds, programs }: { deeds: Deed[]; programs: string[] }) {
         >
           Show {plural(Math.min(100, rows.length - most), "more action", "more actions")}
         </Button>
+      )}
+    </>
+  );
+}
+
+/** The files that an action only counts, once they are asked for. */
+function Names({ of }: { of: Deed }) {
+  const [names, setNames] = useState<Name[] | "failed">();
+  const [open, setOpen] = useState(false);
+  const [most, setMost] = useState(ACTIONS);
+  const show = () => {
+    setOpen(!open);
+    if (!names || names === "failed") namesOf(of).then(setNames, () => setNames("failed"));
+  };
+  return (
+    <>
+      {" "}
+      <Button
+        type="button"
+        variant="link"
+        size="sm"
+        className="h-auto w-fit p-0 text-xs"
+        aria-expanded={open}
+        onClick={show}
+      >
+        {open ? "Hide names" : "Show names"}
+      </Button>
+      {open && names === "failed" && <p className="m-0 mt-1">The names can't be read.</p>}
+      {open && Array.isArray(names) && (
+        <div className="mt-1 grid gap-1 rounded-md bg-muted px-2 py-1.5">
+          <ul className="m-0 grid list-none gap-1 p-0" aria-label="Files">
+            {names.slice(0, most).map((n) => (
+              <li key={`${n.verb} ${n.path}`} className="min-w-0 wrap-anywhere">
+                {n.verb} <span className="text-foreground">{n.path}</span>
+              </li>
+            ))}
+          </ul>
+          {names.length > most && (
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="h-auto w-fit p-0 text-xs"
+              onClick={() => setMost(most + 100)}
+            >
+              Show {plural(Math.min(100, names.length - most), "more file", "more files")}
+            </Button>
+          )}
+        </div>
       )}
     </>
   );

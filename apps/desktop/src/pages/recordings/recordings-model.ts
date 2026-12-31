@@ -13,6 +13,15 @@ export interface Row {
 
 type Kind = "file" | "read" | "network" | "process";
 
+/** A secret that was in a file or in what was sent: which one, never its value. */
+export interface Held {
+  /** What the file calls it, or else what kind of key it is. */
+  name: string;
+  /** The file it came from, when that is another one. */
+  from?: string;
+  line?: number;
+}
+
 /** One thing a command did, in words. */
 export interface Deed {
   /** In seconds. */
@@ -25,6 +34,8 @@ export interface Deed {
   bytes?: number;
   /** The files whose secrets were in it: a secret left the computer. */
   secretsOf?: string[];
+  /** The secrets that were in it. */
+  held?: Held[];
   /** The file holds secrets, and the command read it, was refused, or was stopped by Locksmith. */
   secret?: "read" | "refused" | "blocked";
   /** The file was a temporary one, into which a secret was copied. */
@@ -34,6 +45,8 @@ export interface Deed {
   /** Shells of the agent read it each time they start, whatever they run. */
   startup?: boolean;
   times: number;
+  /** The packed names of files that were only counted: `namesOf` reads them. */
+  listed?: string[];
   /** A file the agent keeps for itself, which no tool call asked for. */
   own?: boolean;
 }
@@ -232,7 +245,7 @@ export const EARLIER = "a program that started earlier";
 const SYSTEM =
   /^(\/(usr|lib|lib64|bin|sbin|proc|sys|dev|run|nix\/store|snap|system|library|opt\/homebrew|private\/var\/db)\/|\/etc\/(ld\.so|ssl\/|alternatives\/|nsswitch\.conf|host\.conf|gai\.conf|locale|localtime)|c:\/(windows|program files|program files \(x86\))\/)/;
 const PACKAGES =
-  /\/(node_modules|site-packages|dist-packages|__pycache__|\.cache|\.npm|\.cargo\/registry|\.rustup|library\/caches|\.git\/objects|appdata\/local\/microsoft|\.nvm\/versions|\.pyenv\/versions)\//;
+  /\/(node_modules|site-packages|dist-packages|__pycache__|\.cache|\.npm|(library|share)\/pnpm|pnpm\/store|\.pnpm-store|\.yarn|\.bun\/install|\.cargo\/(registry|git)|\.rustup|go\/pkg\/mod|\.m2\/repository|\.gradle\/caches|library\/caches|\.git\/objects|appdata\/local\/microsoft|\.nvm\/versions|\.pyenv\/versions)\//;
 
 /** Among those, the ones that hold secrets: a program that reads them says a lot. */
 const SECRET =
@@ -255,6 +268,16 @@ export const plain = (s: string) =>
 const str = (v: unknown) => (typeof v === "string" ? plain(v) : "");
 const num = (v: unknown) => (typeof v === "number" ? v : 0);
 const list = (v: unknown) => (Array.isArray(v) ? v.map(str) : []);
+const heldIn = (v: unknown): Held[] =>
+  (Array.isArray(v) ? (v as Row[]) : []).map((s) => ({
+    name: str(s.name) || str(s.kind) || "a secret",
+    ...(str(s.from) && { from: str(s.from) }),
+    ...(num(s.line) > 0 && { line: num(s.line) }),
+  }));
+/** "line 3 of /p/.env", or as much of it as is known. */
+export const whereIs = ({ from, line }: Held) => [line && `line ${line}`, from].filter(Boolean).join(" of ");
+/** Each once. */
+const each = (all: Held[]) => [...new Map(all.map((h) => [JSON.stringify([h.name, h.from, h.line]), h])).values()];
 const place = (r: Row) => (r.host ? `${str(r.host)} (${str(r.to)})` : str(r.to));
 
 /** Programs of the same computer talking to each other, its own name server included, and connections to nowhere. */
@@ -281,9 +304,11 @@ const onlyTheTime = (r: Row) =>
 type Said = Omit<Deed, "t" | "times">;
 
 /** It is about secrets, so a reader must see it whatever else is left out. */
-const telling = (d: Deed) => !!d.secretsOf || !!d.secret;
+const telling = (d: Deed) => !!d.secretsOf || !!d.secret || !!d.held;
 
 /** What a line says, for the lines that are about a file, the network or another program. */
+const many = (n: number, of: string) => `${n.toLocaleString("en")} ${of}${n === 1 ? "" : "s"}`;
+
 function say(r: Row): Said | undefined {
   const path = str(r.path);
   const file = (verb: string, what = path): Said => ({ kind: "file", verb, what });
@@ -296,6 +321,18 @@ function say(r: Row): Said | undefined {
     case "open_write":
     case "saved":
       return { ...file("Wrote"), ...(typeof r.size === "number" && { bytes: r.size }) };
+    // What a program did with very many files: the first were told by name.
+    case "many_files": {
+      const [files, deleted, other] = [num(r.files), num(r.deleted), num(r.other)];
+      const all = [
+        ...(files ? [`wrote ${many(files, "file")}`] : []),
+        ...(deleted ? [`deleted ${many(deleted, "file")}`] : []),
+        ...(other ? [`made ${many(other, "other change")}`] : []),
+      ];
+      if (!all.length) return undefined;
+      const said = [all.slice(0, -1).join(", "), all.at(-1)].filter(Boolean).join(" and ");
+      return file(`${said.charAt(0).toUpperCase()}${said.slice(1)} in`);
+    }
     case "delete":
       return file("Deleted");
     case "rename":
@@ -784,6 +821,8 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
       return;
     }
     if (d.secretsOf) same.secretsOf = [...new Set([...(same.secretsOf ?? []), ...d.secretsOf])];
+    if (d.held) same.held = d.kind === "network" ? each([...(same.held ?? []), ...d.held]) : d.held;
+    if (d.listed) same.listed = [...(same.listed ?? []), ...d.listed];
     if (d.text !== undefined) same.text = d.text;
     if (d.bytes !== undefined) same.bytes = d.bytes;
     else if (same.verb === d.verb && d.text === undefined) same.times++;
@@ -909,6 +948,7 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
       case "content": {
         const [kind, verb] = HELD[str(r.of)] ?? [];
         const holds = list(r.holds);
+        const held = heldIn(r.secrets);
         if (!kind || !verb || (kind === "read" && routine(str(r.name)))) break;
         add(of(r), r.t, {
           kind,
@@ -917,7 +957,15 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
           bytes: num(r.bytes),
           ...(str(r.text) && { text: str(r.text) }),
           ...(holds.length > 0 && !here(str(r.name)) && !onlyTheTime(r) && { secretsOf: holds }),
+          ...(held.length > 0 && { held }),
         });
+        break;
+      }
+      case "left_secrets": {
+        const [c, what, held] = [of(r), str(r.path), heldIn(r.secrets)];
+        const wrote = newest(c.deeds, (d) => d.kind === "file" && d.what === what && d.verb !== "Deleted");
+        if (wrote) wrote.held = held;
+        else add(c, r.t, { kind: "file", verb: "Wrote", what, held });
         break;
       }
       case "secret_read": {
@@ -945,7 +993,21 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
         if (r.do === "read" && routine(str(r.path))) of(r).routine++;
         else if (r.do === "rename" && swapped(of(r), str(r.from), str(r.path))) break;
         else {
+          const listed = r.do === "many_files" && str(r.names) ? { listed: [str(r.names)] } : {};
+          if (r.do === "many_files" && num(r.read)) {
+            const [what, read] = [str(r.path), num(r.read)];
+            if (routine(`${what}/`)) of(r).routine += read;
+            else add(of(r), r.t, { kind: "read", verb: `Read ${many(read, "file")} in`, what, ...listed });
+          }
           const d = say(r);
+          if (d) Object.assign(d, listed);
+          // The names that did not fit in the row with the numbers.
+          else if (listed.listed && !num(r.read))
+            for (const reads of [true, false]) {
+              const of_it = (x: Deed) => !!x.listed && x.what === r.path && (x.kind === "read") === reads;
+              const was = newest(of(r).deeds, of_it);
+              if (was) was.listed = [...was.listed!, ...listed.listed];
+            }
           if (d?.kind === "file" && SYSTEMS_OWN.test(d.what)) d.own = true;
           if (d) add(of(r), r.t, d);
         }

@@ -38,8 +38,8 @@ impl Source {
     }
 }
 
-fn is_zero(n: &u32) -> bool {
-    *n == 0
+fn is_zero<N: Default + PartialEq>(n: &N) -> bool {
+    *n == N::default()
 }
 
 /// What is known of a secret in a temporary file. Never its value, nor anything made from that.
@@ -54,6 +54,9 @@ pub struct Left {
     /// The file it was copied from.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub from: String,
+    /// Where it is in the file it came from, or else in this one, from 1. Not said of a file that is only known by its copy.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub line: u32,
 }
 
 /// What happened. Program output and the text of a prompt are never here, only the name an agent gives a conversation. What files and connections held is only in
@@ -189,6 +192,9 @@ pub enum Act {
         /// The files whose secrets were in what was sent.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         holds: Vec<String>,
+        /// The secrets that were in it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        secrets: Vec<Left>,
         /// The file was changed again before the recorder could look at it, or so close to it that this may be its text
         /// after that.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -209,6 +215,24 @@ pub enum Act {
     Signal {
         target: u32,
         signal: u32,
+    },
+    /// What a program did with files of a folder, as numbers. One that goes through very many has only the first in rows of
+    /// their own: an install writes a hundred thousand. The names of the others are packed in here.
+    ManyFiles {
+        path: String,
+        /// Made or opened for writing.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        files: u64,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        deleted: u64,
+        /// Renamed, saved, new folders and new permissions.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        other: u64,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        read: u64,
+        /// See [`crate::listed`]. A file that very many programs read is named once in a recording.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        names: String,
     },
     /// A program the agent did not start opened a file the agent wrote.
     PickedUp {
@@ -301,6 +325,7 @@ impl Act {
             | Act::Symlink { path }
             | Act::Mknod { path }
             | Act::Change { path, .. }
+            | Act::ManyFiles { path, .. }
             | Act::PickedUp { path, .. } => Some(path),
             _ => None,
         }

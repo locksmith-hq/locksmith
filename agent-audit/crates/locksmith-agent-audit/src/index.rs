@@ -21,11 +21,11 @@ use std::time::{Duration, Instant};
 
 const NAME: &str = "index.sqlite";
 /// Another number makes the database anew. Raise it with every change of [`TABLES`] or of what is put in them.
-const VERSION: i64 = 3;
+const VERSION: i64 = 5;
 /// How much of a recording is put in at once: what a recorder that is killed does again.
 const AT_ONCE: u64 = 32 << 20;
 /// What is written within this time is put in together, while an app follows and while none does.
-const SOON: Duration = Duration::from_millis(200);
+const SOON: Duration = Duration::from_secs(1);
 const LATER: Duration = Duration::from_secs(5);
 /// Steps of one temporary file, and characters of a command line: an agent's shell gets whole scripts.
 const MOST_STEPS: u64 = 200;
@@ -35,7 +35,14 @@ const MOST_COMMAND: usize = 1_000;
 const QUARTER: u64 = 15 * 60 * 1_000_000_000;
 
 /// `recording.now`: the part that the next lines are of. A part is what a recording has of one conversation.
+/// `part.changed`: the `state.revision` with which something last changed that the part's row says. `state.made` tells this
+/// database from another one, whose revisions say nothing here.
+/// `talk`: a conversation of an account, which can be in many recordings, with its counts ready: nobody counts them for an
+/// answer. A part without a conversation has one of its own. `by_hook`, `by_log`, `by_model`: calls that ran a command, by
+/// who told of them, and `calls` is how many told of any.
 /// `seen`: what it can be found by (`agent_audit_core::names`), and the files that were read and deleted.
+/// `listed`: the packed names of the files that were only counted. They stay packed, because a row for each would take ten
+/// times the room, and a search unpacks them.
 /// `secret.place`: where the line ends that last tells of it.
 /// `process`: what each one that runs now runs. `step`: what was done with a temporary file. It has the file's name while it
 /// is there, and `file` once that got a secret; the steps of the others go with them. The step `content` says only how large
@@ -49,14 +56,29 @@ CREATE TABLE recording (
 CREATE TABLE part (
     id INTEGER PRIMARY KEY, recording INTEGER NOT NULL REFERENCES recording ON DELETE CASCADE,
     conversation TEXT NOT NULL DEFAULT '', began INTEGER NOT NULL DEFAULT 0, last INTEGER NOT NULL DEFAULT 0,
-    asked INTEGER NOT NULL DEFAULT 0, lost INTEGER NOT NULL DEFAULT 0, told INTEGER, turn INTEGER
+    asked INTEGER NOT NULL DEFAULT 0, lost INTEGER NOT NULL DEFAULT 0, told INTEGER, turn INTEGER,
+    talk INTEGER NOT NULL DEFAULT 0, changed INTEGER NOT NULL DEFAULT 1
 ) STRICT;
 CREATE INDEX part_recording ON part (recording);
 CREATE INDEX part_conversation ON part (conversation);
+CREATE INDEX part_talk ON part (talk);
+CREATE INDEX part_changed ON part (changed);
+CREATE TABLE talk (
+    id INTEGER PRIMARY KEY, user TEXT NOT NULL, conversation TEXT NOT NULL, files INTEGER NOT NULL DEFAULT 0,
+    files_read INTEGER NOT NULL DEFAULT 0, sites INTEGER NOT NULL DEFAULT 0, by_hook INTEGER NOT NULL DEFAULT 0,
+    by_log INTEGER NOT NULL DEFAULT 0, by_model INTEGER NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE UNIQUE INDEX talk_of ON talk (user, conversation) WHERE conversation <> '';
+CREATE TABLE state (made TEXT NOT NULL, revision INTEGER NOT NULL) STRICT;
+INSERT INTO state VALUES (lower(hex(randomblob(8))), 1);
 CREATE TABLE seen (
     part INTEGER NOT NULL REFERENCES part ON DELETE CASCADE, kind TEXT NOT NULL, name TEXT NOT NULL,
     times INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (part, kind, name)
 ) STRICT, WITHOUT ROWID;
+CREATE TABLE listed (
+    id INTEGER PRIMARY KEY, part INTEGER NOT NULL REFERENCES part ON DELETE CASCADE, names TEXT NOT NULL
+) STRICT;
+CREATE INDEX listed_part ON listed (part);
 CREATE TABLE call (
     part INTEGER NOT NULL REFERENCES part ON DELETE CASCADE, id TEXT NOT NULL, source TEXT NOT NULL,
     command INTEGER NOT NULL, waits INTEGER NOT NULL, PRIMARY KEY (part, id, source)
@@ -87,6 +109,7 @@ CREATE TABLE file (
     id INTEGER PRIMARY KEY, recording INTEGER NOT NULL REFERENCES recording ON DELETE CASCADE, part INTEGER NOT NULL,
     first TEXT NOT NULL, names TEXT NOT NULL, path TEXT NOT NULL, program TEXT NOT NULL, over INTEGER, moved_to TEXT
 ) STRICT;
+CREATE INDEX file_recording ON file (recording);
 CREATE INDEX file_there ON file (recording, path) WHERE over IS NULL;
 CREATE TABLE file_secret (
     id INTEGER PRIMARY KEY, file INTEGER NOT NULL REFERENCES file ON DELETE CASCADE, name TEXT NOT NULL,
@@ -106,35 +129,6 @@ CREATE INDEX step_path ON step (recording, path) WHERE path IS NOT NULL;
 CREATE INDEX step_file ON step (file) WHERE file IS NOT NULL;
 ";
 
-/// What version 3 has more, so that an index of version 2 needs no recording read again.
-/// `talk`: a conversation of an account, which can be in many recordings, with its counts ready: nobody counts them for an
-/// answer. A part without a conversation has one of its own. `by_hook`, `by_log`, `by_model`: calls that ran a command, by
-/// who told of them, and `calls` is how many told of any.
-/// `part.changed`: the `state.revision` with which something last changed that the part's row says. `state.made` tells this
-/// database from another one, whose revisions say nothing here.
-const TALKS: &str = "
-CREATE TABLE talk (
-    id INTEGER PRIMARY KEY, user TEXT NOT NULL, conversation TEXT NOT NULL, files INTEGER NOT NULL DEFAULT 0,
-    files_read INTEGER NOT NULL DEFAULT 0, sites INTEGER NOT NULL DEFAULT 0, by_hook INTEGER NOT NULL DEFAULT 0,
-    by_log INTEGER NOT NULL DEFAULT 0, by_model INTEGER NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0
-) STRICT;
-CREATE UNIQUE INDEX talk_of ON talk (user, conversation) WHERE conversation <> '';
-ALTER TABLE part ADD COLUMN talk INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE part ADD COLUMN changed INTEGER NOT NULL DEFAULT 1;
-CREATE INDEX part_talk ON part (talk);
-CREATE INDEX part_changed ON part (changed);
-CREATE INDEX file_recording ON file (recording);
-CREATE TABLE state (made TEXT NOT NULL, revision INTEGER NOT NULL) STRICT;
-INSERT INTO state VALUES (lower(hex(randomblob(8))), 1);
-INSERT INTO talk (user, conversation) SELECT DISTINCT r.user, p.conversation
-    FROM part p JOIN recording r ON r.id = p.recording WHERE p.conversation <> '';
-UPDATE part SET talk = (SELECT t.id FROM talk t JOIN recording r ON r.user = t.user
-    WHERE r.id = part.recording AND t.conversation = part.conversation) WHERE conversation <> '';
-INSERT INTO talk (id, user, conversation) SELECT -p.id, r.user, ''
-    FROM part p JOIN recording r ON r.id = p.recording WHERE p.conversation = '';
-UPDATE part SET talk = -id WHERE conversation = '';
-";
-
 /// Counts a conversation anew, over all its parts. Every other change adds what is new.
 const COUNT: &str = "
 UPDATE talk SET
@@ -146,7 +140,7 @@ UPDATE talk SET
             count(DISTINCT c.id) FILTER (WHERE c.command AND c.source = 'log'),
             count(DISTINCT c.id) FILTER (WHERE c.command AND c.source = 'model'), count(*)
         FROM part p JOIN call c ON c.part = p.id WHERE p.talk = talk.id AND c.source <> 'answer')
-WHERE ?1 IS NULL OR id = ?1";
+WHERE id = ?";
 
 /// Wakes the thread. None when it does not run, as in `run`.
 static WAKE: Mutex<Option<SyncSender<()>>> = Mutex::new(None);
@@ -317,13 +311,6 @@ impl Index {
         if version == 0 {
             let t = db.transaction()?;
             t.execute_batch(TABLES)?;
-            t.execute_batch(TALKS)?;
-            t.pragma_update(None, "user_version", VERSION)?;
-            t.commit()?;
-        } else if version == 2 {
-            let t = db.transaction()?;
-            t.execute_batch(TALKS)?;
-            t.execute(COUNT, [None::<i64>])?;
             t.pragma_update(None, "user_version", VERSION)?;
             t.commit()?;
         } else if version != VERSION {
@@ -706,6 +693,12 @@ impl Reading<'_> {
                         )?;
                     }
                 }
+            }
+            "many_files" if !text("names").is_empty() => {
+                self.run(
+                    "INSERT INTO listed (part, names) VALUES (?, ?)",
+                    params![self.part, text("names")],
+                )?;
             }
             "delete" if is_temporary(text("path")) => self.seen("deleted", text("path"))?,
             "title" if !text("title").is_empty() => {

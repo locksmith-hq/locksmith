@@ -20,6 +20,8 @@ use zeroize::{Zeroize, Zeroizing};
 
 /// How much of a file or a connection is looked at.
 pub const LOOK: usize = 64 * 1024;
+/// How much of a file is looked at. Nearly every file that a person or an agent writes is shorter.
+pub const FILE: usize = 256 * 1024;
 /// How much text a row keeps.
 const KEEP: usize = 2000;
 /// How long the name of a conversation can be, in characters.
@@ -106,6 +108,8 @@ struct Secret {
     /// What that file calls it, and which kind of key it is; empty when neither says so.
     name: String,
     kind: &'static str,
+    /// Where it is in that file, from 1, once that is known.
+    line: u32,
     /// Nobody would have it as the name of a file or a computer.
     random: bool,
 }
@@ -453,13 +457,6 @@ impl Contents {
         }
     }
 
-    /// The part of a text that is told, with room for a secret that begins in it.
-    fn shown<'a>(&self, s: &'a str) -> &'a str {
-        let told = s.char_indices().nth(KEEP).map_or(s.len(), |(i, _)| i);
-        let end = s.len().min(told + self.longest);
-        &s[..s.ceil_char_boundary(end)]
-    }
-
     /// The secrets that are in a text.
     fn in_text(&mut self, s: &str) -> BTreeSet<usize> {
         let mut found = BTreeSet::new();
@@ -541,21 +538,14 @@ impl Contents {
                 all.push(Left::default());
             }
         }
-        let mut seen = HashSet::new();
-        all.retain(|l| seen.insert(l.clone()));
-        all.truncate(MOST_LEFT);
-        all
+        few(all)
     }
 
     fn of_file(&self, file: &str) -> impl Iterator<Item = Left> {
         self.secrets
             .iter()
             .filter(move |x| x.from == file)
-            .map(|x| Left {
-                name: x.name.clone(),
-                kind: x.kind.into(),
-                from: x.from.clone(),
-            })
+            .map(|x| x.told(x.from.clone(), x.line))
     }
 
     /// A temporary file is no more: the next one of its name can be anything.
@@ -565,6 +555,11 @@ impl Contents {
             self.seen.remove(path);
             self.with.remove(path);
         }
+    }
+
+    /// The text of this file was not put in the recording, so the same text is still to be told.
+    pub fn untold(&mut self, path: &str) {
+        self.seen.remove(path);
     }
 
     /// A temporary file has another name now.
@@ -592,11 +587,7 @@ impl Contents {
             .collect();
         let mut all: Vec<Left> = found
             .iter()
-            .map(|x| Left {
-                name: x.name.clone(),
-                kind: x.kind.into(),
-                from: x.from.clone(),
-            })
+            .map(|x| x.told(x.from.clone(), x.line))
             .collect();
         if SURE.is_match(text) {
             for (kind, form) in EACH.iter() {
@@ -608,15 +599,11 @@ impl Contents {
                     if told {
                         continue;
                     }
-                    let before =
-                        &text[text.floor_char_boundary(m.start().saturating_sub(100))..m.start()];
-                    let name = NAMED
-                        .captures(before)
-                        .map_or("", |c| c.get(1).map_or("", |n| n.as_str()));
                     all.push(Left {
-                        name: name_of(name),
+                        name: name_before(text, m.start()),
                         kind: (*kind).into(),
-                        from: String::new(),
+                        line: line_at(text, m.start()),
+                        ..Left::default()
                     });
                 }
             }
@@ -711,6 +698,16 @@ impl Contents {
         if *web != value {
             looks.push(web);
         }
+        for upper in [false, true] {
+            let mut hex = Zeroizing::new(String::with_capacity(value.len() * 2));
+            for c in value.bytes() {
+                let _ = match upper {
+                    true => write!(hex, "{c:02X}"),
+                    false => write!(hex, "{c:02x}"),
+                };
+            }
+            looks.push(hex);
+        }
         looks.iter().for_each(|l| self.begins.add(l));
         self.longest = looks.iter().map(|l| l.len()).fold(self.longest, usize::max);
         self.secrets.push(Secret {
@@ -722,6 +719,7 @@ impl Contents {
             } else {
                 kind
             },
+            line: 0,
             random,
         });
     }
@@ -818,7 +816,7 @@ impl Contents {
         if self.seen.insert(path.to_owned(), h.finish()) == Some(h.finish()) {
             return None;
         }
-        let bytes = &bytes[..bytes.len().min(LOOK)];
+        let bytes = &bytes[..bytes.len().min(FILE)];
         let whole = match two_byte_text(bytes) {
             Some(t) => t,
             // A program or a picture. Words found in it by chance say nothing.
@@ -834,6 +832,7 @@ impl Contents {
                 self.sure.insert(path.to_owned(), left);
             }
         }
+        let mut secrets = vec![];
         let mut text = if secret && is_json(&whole) {
             let most = self.secrets.len() + OF_ONE_FILE;
             Zeroizing::new(self.json(&whole, path, most))
@@ -932,20 +931,42 @@ impl Contents {
                     self.learn(w, path, "", "");
                 }
             }
-            // Most files have nothing of what was read before. Where the rules took nothing out, only what is told
-            // has to be looked at.
-            let looked = if *clean == **whole {
-                self.shown(&clean)
-            } else {
-                &whole
-            };
-            if self.in_text(looked).is_empty() {
-                return Some(told(of, path, size, &clean));
+            // Most files have nothing of what was read before.
+            if self.in_text(&whole).is_empty() {
+                return Some(told(of, path, size, area(&clean), secrets));
             }
-            whole
+            secrets = self.places(&whole, path);
+            whole.clone()
         };
+        if secret {
+            secrets = self.places(&whole, path);
+        }
         text = Zeroizing::new(self.cleaned(&text));
-        Some(told(of, path, size, &text))
+        Some(told(of, path, size, area(&text), secrets))
+    }
+
+    /// Which secrets are in the text of this file, and where. What only looks like a word is in many files by chance, so
+    /// it is only told of the file that it is from.
+    fn places(&mut self, text: &str, path: &str) -> Vec<Left> {
+        let mut all = vec![];
+        for i in self.in_text(text) {
+            let x = &mut self.secrets[i];
+            let own = x.from == path;
+            if !own && !x.random {
+                continue;
+            }
+            let at = text.find(x.looks[0].as_str());
+            let line = at.map_or(0, |at| line_at(text, at));
+            if let (true, Some(at)) = (own, at) {
+                x.line = line;
+                if x.name.is_empty() {
+                    x.name = name_before(text, at);
+                }
+            }
+            let from = if own { String::new() } else { x.from.clone() };
+            all.push(x.told(from, line));
+        }
+        few(all)
     }
 
     /// What went over a connection. `holds` names the files whose secrets left with it. An agent's sign-in at its own
@@ -966,19 +987,30 @@ impl Contents {
                 String::new()
             }
         }));
-        let mut holds: Vec<String> = found
+        let left: Vec<&Secret> = found
             .iter()
-            .map(|i| self.secrets[*i].from.clone())
-            .filter(|from| of == "sent" && !here(name) && !its_own(from, name))
+            .map(|i| &self.secrets[*i])
+            .filter(|x| of == "sent" && !here(name) && !its_own(&x.from, name))
             .collect();
+        let mut holds: Vec<String> = left.iter().map(|x| x.from.clone()).collect();
         holds.sort();
         holds.dedup();
+        let secrets = few(left
+            .iter()
+            .map(|x| x.told(x.from.clone(), x.line))
+            .collect());
+        let clean = self.cleaned(&said);
         Act::Content {
             of: of.into(),
             name: name.into(),
             bytes: size,
-            text: cut(&self.cleaned(&said)),
+            text: if holds.is_empty() {
+                cut(&clean)
+            } else {
+                area(&clean)
+            },
             holds,
+            secrets,
             later: false,
         }
     }
@@ -1014,13 +1046,92 @@ fn made_up(w: &str) -> bool {
         })
 }
 
-fn told(of: &str, path: &str, bytes: u64, clean: &str) -> Act {
+impl Secret {
+    fn told(&self, from: String, line: u32) -> Left {
+        Left {
+            name: self.name.clone(),
+            kind: self.kind.into(),
+            from,
+            line,
+        }
+    }
+}
+
+/// Each once, by where they are. A private key is known by each of its lines, and is one secret.
+fn few(mut all: Vec<Left>) -> Vec<Left> {
+    all.sort_by(|a, b| (&a.from, a.line).cmp(&(&b.from, b.line)));
+    let mut seen = HashSet::new();
+    all.retain(|l| {
+        let line = if l.kind == PRIVATE_KEY { 0 } else { l.line };
+        seen.insert((l.name.clone(), l.kind.clone(), l.from.clone(), line))
+    });
+    all.truncate(MOST_LEFT);
+    all
+}
+
+/// The line of this place, from 1.
+fn line_at(text: &str, at: usize) -> u32 {
+    text[..at].matches('\n').count() as u32 + 1
+}
+
+/// What the text calls the value that begins here.
+fn name_before(text: &str, at: usize) -> String {
+    let before = &text[text.floor_char_boundary(at.saturating_sub(100))..at];
+    let name = NAMED.captures(before).and_then(|c| c.get(1));
+    name_of(name.map_or("", |n| n.as_str()))
+}
+
+/// What is told of a clean text: its beginning. When secrets were taken out of what comes after that, the lines around each.
+fn area(clean: &str) -> String {
+    const NEAR: usize = 200;
+    let told = clean.char_indices().nth(KEEP).map_or(clean.len(), |c| c.0);
+    if !clean[told..].contains(GONE) {
+        return cut(clean);
+    }
+    let mut out = String::new();
+    let mut end = 0;
+    for (at, _) in clean.match_indices(GONE) {
+        let after = at + GONE.len();
+        // Two lines before and two after, and of a long line only what is near.
+        let first = clean[..at]
+            .rmatch_indices('\n')
+            .nth(2)
+            .map_or(0, |l| l.0 + 1);
+        let last = clean[after..].match_indices('\n').nth(2);
+        let last = last.map_or(clean.len(), |l| after + l.0 + 1);
+        let from = clean
+            .floor_char_boundary(first.max(at.saturating_sub(NEAR)))
+            .max(end);
+        let to = clean.ceil_char_boundary(last.min(after + NEAR));
+        if to <= from {
+            continue;
+        }
+        if from > end {
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str("\u{2026}\n");
+        }
+        out.push_str(&clean[from..to]);
+        end = to;
+        if out.len() > 4 * KEEP {
+            break;
+        }
+    }
+    if end < clean.len() {
+        out.push('\u{2026}');
+    }
+    cut(&out)
+}
+
+fn told(of: &str, path: &str, bytes: u64, text: String, secrets: Vec<Left>) -> Act {
     Act::Content {
         of: of.into(),
         name: path.into(),
         bytes,
-        text: cut(clean),
+        text,
         holds: vec![],
+        secrets,
         later: false,
     }
 }
@@ -1124,18 +1235,19 @@ mod tests {
     #[test]
     fn a_temporary_file_says_which_secrets_it_has_and_never_a_value() {
         let mut c = Contents::default();
-        let left = |name: &str, kind: &str, from: &str| Left {
+        let left = |name: &str, kind: &str, from: &str, line| Left {
             name: name.into(),
             kind: kind.into(),
             from: from.into(),
+            line,
         };
         let stripe = format!("{}_{}", "sk_live", "a1B2c3D4e5F6g7H8i9J0k1L2");
         let github = format!("{}_{}", "ghp", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8");
         let env = format!("STRIPE_KEY={stripe}\nSMTP_PASSWORD=purple-monkey/9\nPORT=3000\n");
         c.file("read", "/p/.env", env.as_bytes(), 9, false);
         let of_env = [
-            left("STRIPE_KEY", "stripe-live-key", "/p/.env"),
-            left("SMTP_PASSWORD", "", "/p/.env"),
+            left("STRIPE_KEY", "stripe-live-key", "/p/.env", 1),
+            left("SMTP_PASSWORD", "", "/p/.env", 2),
         ];
         let from = ["/p/.env".to_owned()];
 
@@ -1184,7 +1296,10 @@ mod tests {
             (github.clone(), ""),
         ] {
             c.file("saved", "/tmp/d", text.as_bytes(), 9, false);
-            assert_eq!(c.left_in("/tmp/d", &[]), [left(name, "github-token", "")]);
+            assert_eq!(
+                c.left_in("/tmp/d", &[]),
+                [left(name, "github-token", "", 1)]
+            );
         }
         // Its own name says that it is for secrets, and nothing is known of a file that was never read.
         c.file(
@@ -1194,10 +1309,13 @@ mod tests {
             9,
             false,
         );
-        assert_eq!(c.left_in("/tmp/w/.env", &[]), [left("DB_PASSWORD", "", "")]);
+        assert_eq!(
+            c.left_in("/tmp/w/.env", &[]),
+            [left("DB_PASSWORD", "", "", 1)]
+        );
         assert_eq!(
             c.left_in("/tmp/e", &["/p/other.key".into()]),
-            [left("", "", "/p/other.key")]
+            [left("", "", "/p/other.key", 0)]
         );
         assert!(c.left_in("/tmp/f", &[]).is_empty());
     }
@@ -1209,19 +1327,20 @@ mod tests {
             "-----BEGIN {0}-----\nbWFkZS11cC1rZXktbGluZS0xMjM0NTY3ODkw\nbWFkZS11cC1rZXktbGluZS0yMjM0NTY3ODkw\n-----END {0}-----\n",
             "OPENSSH PRIVATE KEY"
         );
-        let is = |from: &str| Left {
+        let is = |from: &str, line| Left {
             kind: PRIVATE_KEY.into(),
             from: from.into(),
+            line,
             ..Left::default()
         };
         c.file("saved", "/tmp/new", key.as_bytes(), 9, false);
-        assert_eq!(c.left_in("/tmp/new", &[]), [is("")]);
+        assert_eq!(c.left_in("/tmp/new", &[]), [is("", 1)]);
         let mut c = Contents::default();
         c.file("read", "/h/.ssh/id_x", key.as_bytes(), 9, false);
         c.file("saved", "/tmp/copy", key.as_bytes(), 9, true);
         assert_eq!(
             c.left_in("/tmp/copy", &["/h/.ssh/id_x".into()]),
-            [is("/h/.ssh/id_x")]
+            [is("/h/.ssh/id_x", 2)]
         );
     }
 
@@ -1443,6 +1562,89 @@ mod tests {
     }
 
     #[test]
+    fn a_secret_far_down_in_a_file_is_told_with_its_name_its_line_and_what_is_around_it() {
+        let value = "hV7qLw2ZrT9xKd4NbYc8"; // gitleaks:allow (made up)
+        let long = |line: &str| {
+            let mut all: Vec<String> = (1..=900).map(|i| format!("row_{i} = {i}")).collect();
+            all[699] = line.into();
+            all.join("\n")
+        };
+        let of = |a: Option<Act>| match a {
+            Some(Act::Content { text, secrets, .. }) => (text, secrets),
+            a => panic!("{a:?}"),
+        };
+        for (path, line, name) in [
+            (
+                "/p/settings.py",
+                format!("API_KEY = \"{value}\""),
+                "API_KEY",
+            ),
+            ("/p/.env", format!("DB_PASSWORD={value}"), "DB_PASSWORD"),
+        ] {
+            let mut c = Contents::default();
+            let text = long(&line);
+            let (told, secrets) = of(c.file("read", path, text.as_bytes(), 9_000, false));
+            let mut is = Left {
+                name: name.into(),
+                line: 700,
+                ..Left::default()
+            };
+            assert_eq!(secrets, [is.clone()], "{path}");
+            assert!(told.contains(GONE) && !told.contains(value), "{told}");
+            // In a file of settings every value is taken out, so all of it is around one.
+            if name == "API_KEY" {
+                assert!(
+                    told.contains("row_698") && told.contains("row_702"),
+                    "{told}"
+                );
+                assert!(!told.contains("row_1 ") && told.len() < 200, "{told}");
+            }
+            // The same is said of what is sent, wherever in it that is.
+            let sent = format!("{}{value}{}", "x ".repeat(5_000), " y".repeat(5_000));
+            let (told, secrets) = of(Some(c.wire("sent", "a.test:80", sent.as_bytes(), 9)));
+            is.from = path.into();
+            assert_eq!(secrets, [is], "{path}");
+            assert!(told.contains(GONE) && !told.contains(value) && told.len() < 500);
+            let (_, secrets) = of(Some(c.wire("sent", "localhost:80", sent.as_bytes(), 9)));
+            assert!(secrets.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_secret_is_found_deep_in_a_long_file_and_when_it_is_sent_as_hex() {
+        let mut c = Contents::default();
+        let value = "hV7qLw2ZrT9xKd4NbYc8"; // gitleaks:allow (made up)
+        let text = format!("{}API_KEY = \"{value}\"\n", "a = 1\n".repeat(30_000));
+        let long = c.file("read", "/p/a.py", text.as_bytes(), text.len() as u64, false);
+        let Some(Act::Content { text, secrets, .. }) = long else {
+            panic!()
+        };
+        assert_eq!((secrets.len(), secrets[0].line), (1, 30_001));
+        assert!(text.contains(GONE) && !text.contains(value), "{text}");
+        let hex: String = value.bytes().map(|b| format!("{b:02x}")).collect();
+        for sent in [hex.to_uppercase(), hex] {
+            let (text, holds) = parts(Some(c.wire("sent", "a:1", sent.as_bytes(), 9)));
+            assert_eq!(holds, ["/p/a.py"]);
+            assert!(!text.contains(&sent[..12]), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_text_with_very_many_secrets_is_still_short() {
+        let mut c = Contents::default();
+        let text: String = (0..3_000)
+            .map(|i| format!("TOKEN_{i}=abcd{i:08}efgh\n"))
+            .collect();
+        let Some(Act::Content { text, secrets, .. }) =
+            c.file("read", "/p/.env", text.as_bytes(), 9, false)
+        else {
+            panic!()
+        };
+        assert!(text.chars().count() <= KEEP + 1 && !text.contains("efgh"));
+        assert_eq!(secrets.len(), MOST_LEFT);
+    }
+
+    #[test]
     fn the_same_text_is_told_once_and_a_long_one_is_cut() {
         let mut c = Contents::default();
         assert!(c.file("saved", "/p/a", b"one", 3, false).is_some());
@@ -1493,6 +1695,7 @@ mod tests {
             "/usr/lib/x.so",
             r"C:\Windows\System32\a.dll",
             "/p/node_modules/a/i.js",
+            "/Users/me/Library/pnpm/store/v10/files/00/ab",
             "/etc/ld.so.cache",
         ] {
             assert!(routine(p), "{p}");

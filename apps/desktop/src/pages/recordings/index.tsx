@@ -92,19 +92,13 @@ import {
   type Looking,
 } from "./recordings-search";
 import { Sites } from "./recordings-sites";
-import {
-  AgentIcon,
-  FIRST_PAGE,
-  OlderRecordings,
-  RecordingsTable,
-  StateBadge,
-  calledOf,
-  type At,
-} from "./recordings-table";
+import { AgentIcon, FIRST_PAGE, OlderRecordings, RecordingsTable, calledOf, type At } from "./recordings-table";
+import { Overloaded } from "./late";
 import { filesChanged, filesRead, folderOf, type Step } from "./recordings-steps";
 import { SECRETS, isAmong, isIdle } from "./recordings-state";
 import { Secrets, happenedIn, type Happened } from "./secrets";
 import { ThisComputer, TopBanner, useHere } from "./this-computer";
+import { Times } from "./times";
 
 /** What was recorded of an agent on this computer. Times are milliseconds since 1970. */
 export interface Recorded {
@@ -146,6 +140,8 @@ interface Recording extends Part {
   sites: number;
   /** Whether its last line arrived; false while the agent still runs or the recorder was stopped. */
   ended: boolean;
+  /** Whether the agent is still open. Only this computer knows it of its own. */
+  open?: boolean | null;
 }
 type Talk = Conversation<Recording>;
 
@@ -1076,6 +1072,7 @@ export function Page({ go }: { go: (page: string) => void }) {
   return (
     <motion.div ref={page} initial={waited.current && FADED} animate={SHOWN}>
       {error && <Failed error={error} />}
+      {here.data?.state === "on" && <Overloaded />}
       <ThisComputer here={here} free={free} onChange={again} />
       {(known.length > 0 || searching) && (
         <FilterBar
@@ -1212,21 +1209,23 @@ export function Item({ item, go }: { item: string; go: (page: string) => void })
       </Breadcrumb>
       {open ? (
         <>
-          <header className="mb-5 flex items-start gap-3.5">
-            <AgentIcon agent={open.agent} size={38} />
-            <div className="min-w-0 flex-1">
-              <h1 className="m-0 text-2xl leading-8 font-bold tracking-tight">
-                <Cut>{name}</Cut>
-              </h1>
-              <p className="m-0 truncate text-sm text-muted-foreground">
-                {projectOf(open) && `${home(open.folder)} on `}
-                {open.computer}
-              </p>
+          <header className="mb-5 flex flex-wrap items-start gap-x-8 gap-y-4">
+            <div className="flex min-w-80 flex-1 items-start gap-3.5">
+              <AgentIcon agent={open.agent} size={38} />
+              <div className="min-w-0 flex-1">
+                <h1 className="m-0 text-2xl leading-8 font-bold tracking-tight">
+                  <Cut>{name}</Cut>
+                </h1>
+                <p className="m-0 truncate text-sm text-muted-foreground">
+                  {projectOf(open) && `${home(open.folder)} on `}
+                  {open.computer}
+                </p>
+              </div>
             </div>
-            <span className="flex h-8 flex-none items-center">
-              <StateBadge r={open} />
-            </span>
+            <Times r={open} />
           </header>
+          {/* Only this computer's own recorder says that one is open. */}
+          {open.open && !open.ended && <Overloaded />}
           {/* Another recording begins at its top. */}
           <Detail key={open.key} recording={open} looking={handed?.looking} go={go} />
         </>

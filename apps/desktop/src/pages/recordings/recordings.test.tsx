@@ -64,6 +64,7 @@ let recordings: Array<
     secret_others?: Others[];
     calls?: number;
     open?: boolean;
+    behind?: number;
     working?: boolean;
     title?: string | null;
     matches?: { kind: string; body: string; times: number }[];
@@ -79,6 +80,8 @@ let about: (id: string, secret: object) => unknown;
 /** From where older pages were asked for. */
 let readBack: number[];
 let here: Here | null;
+/** By how many minutes the recorder is late; undefined for one from before it could say. */
+let late: number | null | undefined;
 /** How the files an agent was blocked from are now, by path. */
 let states: Record<string, FileState>;
 let findings: object | undefined;
@@ -120,6 +123,7 @@ beforeEach(() => {
   since = {};
   readOn = [];
   plans = 0;
+  late = 0;
   asked = [];
   looked = [];
   found = undefined;
@@ -144,6 +148,10 @@ beforeEach(() => {
       return recordings.slice(from, from + 200);
     }
     if (command === "plugin:recordings|recorder_here") return here;
+    if (command === "plugin:recordings|recorder_late") {
+      if (late === undefined) throw new Error("no such command");
+      return late;
+    }
     if (command === "plugin:recordings|recordings_looked") return marks;
     if (command === "plugin:recordings|recordings_look") {
       if (marksFail) throw new Error("the disk is full");
@@ -1525,6 +1533,105 @@ test("another page leads to one recording, also when it is far down the list", a
   expect(await cards()).toHaveLength(25);
 });
 
+test("an open recording says when it was created, when it last changed and how long the agent worked", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: Date.parse("2026-12-27T09:05:00Z") });
+  try {
+    const began_at = "2026-12-27T07:40:51Z";
+    recordings = [
+      { ...running, open: true, working: true, began_at, last_at: "2026-12-27T09:04:30Z" },
+      // One that does not say whether it works, on a computer that is four minutes behind.
+      { ...running, id: "rec_late", open: true, behind: 240_000, began_at, last_at: "2026-12-27T09:00:51Z" },
+      { ...complete, id: "rec_old", last_at: "2026-12-26T10:16:05Z" },
+      { ...complete, id: "rec_year", began_at: "2025-12-28T10:00:00Z", last_at: "2025-12-28T10:00:08Z" },
+    ];
+    const said = () => screen.getAllByRole("term").map((t) => `${t.textContent}: ${t.nextElementSibling!.textContent}`);
+    const { unmount } = render(<Window at="recordings/rec_4" />);
+    await screen.findByText("Created");
+    expect(said()).toEqual(["Created: 1h ago", "Last update: just now", "Duration: 1h 24m 09s", "Status: Running"]);
+    act(() => void vi.advanceTimersByTime(3000));
+    expect(said()[2]).toBe("Duration: 1h 24m 12s");
+    unmount();
+
+    const behind = render(<Window at="recordings/rec_late" />);
+    await screen.findByText("Created");
+    expect(said().slice(2)).toEqual(["Duration: 1h 24m 12s", "Status: Running"]);
+    behind.unmount();
+
+    const old = render(<Window at="recordings/rec_old" />);
+    await screen.findByText("Created");
+    // Within a day it is how long ago, and before that the date. What is finished does not count on.
+    expect(said()).toEqual(["Created: 23h ago", "Last update: 22h ago", "Duration: 16m 05s", "Status: Finished"]);
+    act(() => void vi.advanceTimersByTime(90 * 60_000));
+    expect(said()[0]).toMatch(/^Created: Dec 26, \d+:00 [AP]M$/);
+    expect(said()[2]).toBe("Duration: 16m 05s");
+    old.unmount();
+
+    render(<Window at="recordings/rec_year" />);
+    await screen.findByText("Created");
+    expect(said()[0]).toMatch(/^Created: Dec 28, 2025, \d+:00 [AP]M$/);
+    expect(said()[2]).toBe("Duration: 8s");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a computer that is behind says by how much, until it caught up", async () => {
+  late = 4;
+  recordings = [{ ...running, open: true }, complete];
+  here = { state: "on", current: true, id: null, sends: false, blocks: null };
+  const { unmount } = render(<Page go={() => {}} />);
+  const note = async () => (await screen.findByText(/^This computer is overloaded/)).closest('[role="status"]');
+  expect(await note()).toHaveTextContent("This computer is overloaded, so updates arrive about 4 minutes late.");
+  late = 1;
+  await tell("live", ["recordings"]);
+  await waitFor(async () => expect(await note()).toHaveTextContent("arrive about a minute late."));
+  late = 0;
+  await tell("live", ["recordings"]);
+  await waitFor(() => expect(screen.queryByText(/^This computer is overloaded/)).not.toBeInTheDocument());
+  unmount();
+
+  late = 4;
+  const open = render(<Window at="recordings/rec_4" />);
+  expect(await note()).toBeVisible();
+  open.unmount();
+  // Nothing more comes of a finished one.
+  render(<Window at="recordings/rec_1" />);
+  await screen.findByText("Created");
+  expect(screen.queryByText(/^This computer is overloaded/)).not.toBeInTheDocument();
+});
+
+test("the note goes with the recorder", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    const text = /^This computer is overloaded/;
+    late = 4;
+    recordings = [{ ...running, open: true }];
+    const open = render(<Window at="recordings/rec_4" />);
+    expect(await screen.findByText(text)).toBeVisible();
+    // It was stopped, which nobody tells.
+    late = null;
+    act(() => void vi.advanceTimersByTime(30_000));
+    await waitFor(() => expect(screen.queryByText(text)).not.toBeInTheDocument());
+    open.unmount();
+
+    // It is off, whatever was heard last.
+    late = 4;
+    here = { state: "off", current: true, id: null, sends: null, blocks: null };
+    render(<Page go={() => {}} />);
+    await screen.findByText("Allow Agent Audit to record this computer");
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a recorder from before it could say how late it is shows no note", async () => {
+  late = undefined;
+  render(<Page go={() => {}} />);
+  await cards();
+  expect(screen.queryByText(/^This computer is overloaded/)).not.toBeInTheDocument();
+});
+
 test("a recording that cannot be asked for says why", async () => {
   listFails = true;
   render(<Window at="recordings/rec_1" />);
@@ -1536,7 +1643,7 @@ test("a press anywhere on a row opens it, but not on what does something of its 
   const go = vi.fn();
   render(<Page go={go} />);
   const [row] = await cards();
-  await userEvent.click(cell(row!, "Last activity").querySelector("button")!);
+  await userEvent.click(cell(row!, "Last update").querySelector("button")!);
   expect(go).not.toHaveBeenCalled();
   await userEvent.click(cell(row!, "Status"));
   expect(go.mock.calls).toEqual([["recordings/rec_1"]]);

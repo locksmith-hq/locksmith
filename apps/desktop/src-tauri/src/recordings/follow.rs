@@ -80,7 +80,7 @@ fn once(at: &Path, together: Duration, tell: &mut dyn FnMut()) -> bool {
                 return true;
             }
             // It also says when the server took some of a recording: nothing here changes with that.
-            news |= line.trim() == "written";
+            news |= matches!(line.trim(), "written" | "late");
             if !c.buffer().contains(&b'\n') {
                 break;
             }
@@ -128,6 +128,8 @@ mod tests {
             2
         );
         assert_eq!(told("one", &["ok\nwritten\n"]), 2);
+        // What it writes comes late now.
+        assert_eq!(told("late", &["ok\nlate\n"]), 2);
         // The server took some of it.
         assert_eq!(told("sent", &["ok\nsent\n"]), 1);
     }

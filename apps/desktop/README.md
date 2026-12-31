@@ -71,6 +71,10 @@ written (what was blocked is written too), never what. The part passes that on a
 once in two seconds and only while a window can be seen. The list is read again, and an open recording gets only the lines after those it has (`readNew`). What the user looks at does not move.
 A recorder from before `follow` says no: then the page reads again when the window comes to the front.
 
+**It says when it is behind.** A Mac with too much to do tells the recorder of events minutes after they happened. Then the
+page, and a recording whose agent is open, say so with the number of minutes (`recordings/late.tsx`), from half a minute on
+until it caught up. A recorder from before `late` says nothing, and neither does the page.
+
 **Running or Idle** is what the agent says itself (`recordings-state.ts`): a turn in its session file, a command or helper that it
 started and did not wait for (a command for 30 minutes at most, because a server never ends), and for Claude Code also its own
 `~/.claude/sessions/<pid>.json`, which the app reads (`ls_agents::at_work`), so that a recorder that is minutes behind on a busy

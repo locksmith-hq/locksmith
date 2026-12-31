@@ -43,6 +43,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             recordings_looked,
             recordings_look,
             here::recorder_here,
+            here::recorder_late,
             here::recorder_here_on,
             here::recorder_here_off,
             here::recorder_here_update,

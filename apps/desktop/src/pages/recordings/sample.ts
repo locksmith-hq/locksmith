@@ -216,6 +216,7 @@ export default {
   "plugin:recordings|recordings_list": () => rows,
   "plugin:recordings|working_here": () => rows.filter((r) => !r.ended),
   "plugin:recordings|recorder_here": () => ({ state: "on", current: true, id: "rcc_1", sends: true, blocks: null }),
+  "plugin:recordings|recorder_late": () => Number(new URLSearchParams(location.search).get("late")),
   "plugin:recordings|recordings_looked": () => marks,
   "plugin:recordings|recordings_look": (args: { marks: string[] }) => {
     marks = [...args.marks, ...marks];

@@ -175,7 +175,7 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
           <TableRow>
             <TableHead className="w-full">Recording</TableHead>
             {machine && <TableHead>{machine.label}</TableHead>}
-            <TableHead>Last activity</TableHead>
+            <TableHead>Last update</TableHead>
             <TableHead className={room.duration}>Duration</TableHead>
             <TableHead>Status</TableHead>
             <TableHead>Secrets</TableHead>

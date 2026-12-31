@@ -366,16 +366,23 @@ fn good_id(id: &str) -> Result<&str> {
 
 /// Whether the recorder also sends what it records. None when it does not run, or is from before it could say.
 pub fn sends() -> Option<bool> {
-    let mut said = String::new();
-    ask(Path::new(SOCKET), "sends")
-        .ok()??
-        .read_line(&mut said)
-        .ok()?;
-    match said.trim() {
-        "ok yes" => Some(true),
-        "ok no" => Some(false),
+    match word(Path::new(SOCKET), "sends")?.as_str() {
+        "yes" => Some(true),
+        "no" => Some(false),
         _ => None,
     }
+}
+
+/// By how many minutes the recorder hears late what happens here. None when it does not run, or is from before it could say.
+pub fn late() -> Option<u64> {
+    word(Path::new(SOCKET), "late")?.parse().ok()
+}
+
+/// What a recorder answers after `ok`, when that is one word.
+fn word(at: &Path, question: &str) -> Option<String> {
+    let mut said = String::new();
+    ask(at, question).ok()??.read_line(&mut said).ok()?;
+    said.trim().strip_prefix("ok ").map(str::to_owned)
 }
 
 /// The newest recordings that match, up to `most`. `before`: only older ones than this one. `computer`: what the server
@@ -1634,6 +1641,15 @@ pub mod tests {
             }
         });
         at
+    }
+
+    #[test]
+    fn a_recorder_says_a_word_or_is_from_before_it_could() {
+        let f = Fake::new("word");
+        let at = with_index(&f, &[("late", "ok 4\n"), ("sends", "no\n")]);
+        assert_eq!(word(&at, "late").as_deref(), Some("4"));
+        assert_eq!(word(&at, "sends"), None);
+        assert_eq!(word(&f.folder.join("nobody"), "late"), None);
     }
 
     #[test]

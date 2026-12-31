@@ -8,8 +8,10 @@
 //! - `read NAME FROM TO`: `ok SIZE`, then those bytes of it
 //! - `recordings {…}`, `working`, `secrets`, `temporary` and `place {…}`: what the index knows (`src/asked.rs`)
 //! - `sends`: `ok yes` or `ok no`, whether this computer also sends its recordings to a server
+//! - `late`: `ok MINUTES`, how late the system tells what happens (`src/late.rs`); `ok 0` when it is on time
 //! - `follow`: `ok`, and the connection stays: a line `written` each time something was added to a recording of this account,
-//!   and `sent` each time the server took some of one. It says that there is news, never what: who follows asks again.
+//!   `sent` each time the server took some of one, and `late` when that has another answer than before. It says that there
+//!   is news, never what: who follows asks again.
 //!   Only of what this program records: `run` is a program of its own, whose recordings `list` has without such news.
 //!
 //! Anything else, and a recording of somebody else, is answered `no`.
@@ -44,6 +46,8 @@ const FOLLOW_ALL: usize = 64;
 /// What is told to who follows.
 pub const WRITTEN: &str = "written\n";
 pub const SENT: &str = "sent\n";
+#[cfg(any(test, target_os = "macos"))]
+pub const LATE: &str = "late\n";
 
 /// The connections of those who follow, by account. They have no thread: the one that has news writes it.
 static FOLLOWERS: Mutex<Vec<(String, UnixStream)>> = Mutex::new(vec![]);
@@ -206,6 +210,7 @@ fn answer(mut c: UnixStream, folder: &Path) -> Result<(), Fail> {
             let sends = send::Server::read(folder).is_some();
             writeln!(c, "ok {}", if sends { "yes" } else { "no" })?;
         }
+        ["late"] => writeln!(c, "ok {}", crate::late::minutes())?,
         ["follow"] => {
             if !follow(who, c.try_clone()?)? {
                 c.write_all(b"no\n")?;
@@ -370,6 +375,7 @@ pub mod tests {
         assert_eq!(said.lines().count(), 2, "{said}");
         assert!(said.starts_with("ok 0\n") && said.contains(mine));
         assert_eq!(ask(&at, "sends"), "ok no\n");
+        assert_eq!(ask(&at, "late"), "ok 0\n");
         std::fs::write(folder.join("server.conf"), "# https://a.test 2026\n").unwrap();
         assert_eq!(ask(&at, "sends"), "ok yes\n");
     }

@@ -3,7 +3,10 @@
 // that while the user is busy with the rows. No React in here.
 import type { Conversation } from "./recordings-conversations";
 
-type Row = Pick<Conversation, "key" | "last_at" | "started" | "conversation" | "computer_id"> & { name?: string };
+type Row = Pick<Conversation, "key" | "last_at" | "started" | "conversation" | "computer_id"> & {
+  name?: string;
+  runs?: { id: string; name?: string }[];
+};
 
 export interface Order {
   /** Which list this is. Another one, such as of a search, is ordered anew. */
@@ -18,14 +21,25 @@ export interface Order {
 
 /** What a row is for as long as the list is open. A recording that was changed here gets another id at the server. */
 const idOf = (r: Row) => (r.conversation || !r.name ? r.key : `${r.computer_id}:${r.name}`);
+/** The order after agents that were only opened began a conversation: such a row is still the same one. */
+function named(rows: Row[], had: Order): Order {
+  const now = new Map<string, string>();
+  for (const r of rows) {
+    if (!r.conversation || had.rows.has(r.key)) continue;
+    const was = r.runs?.map((p) => `${r.computer_id}:${p.name}`).find((id) => had.rows.has(id));
+    if (was) now.set(was, r.key);
+  }
+  return now.size ? { ...had, rows: new Map([...had.rows].map(([id, at]) => [now.get(id) ?? id, at])) } : had;
+}
 const at = (r: Row) => Date.parse(r.last_at);
 
 /** The order with these rows in it. While `held`, what begins waits. */
-export function ordered(rows: Row[], list: string, had?: Order, held = false): Order {
+export function ordered(rows: Row[], list: string, before?: Order, held = false): Order {
   const sorted = [...rows].sort((a, b) => at(b) - at(a));
   const entries = (of: Row[]) => of.map((r) => [idOf(r), r.started] as const);
-  if (had?.list !== list || !had.rows.size)
+  if (before?.list !== list || !before.rows.size)
     return { list, opened: sorted[0] ? at(sorted[0]) : 0, rows: new Map(entries(sorted)), waiting: 0 };
+  const had = named(rows, before);
   // An agent that is started again in a conversation begins too. Older runs that load only make the start earlier.
   const begins = (r: Row) => {
     const started = had.rows.get(idOf(r));

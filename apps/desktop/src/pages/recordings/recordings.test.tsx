@@ -493,14 +493,23 @@ test("a row that changes lights up once, and one that only goes on does not", as
 });
 
 test("the list can show only the agents that run now", async () => {
-  const now = new Date().toISOString();
-  recordings = [{ ...running, last_at: now, open: true, working: true }, complete];
-  render(<Page go={() => {}} />);
-  await waitFor(async () => expect(await cards()).toHaveLength(2));
-  await userEvent.click(screen.getByRole("button", { name: /^Filter/ }));
-  await userEvent.click(await screen.findByRole("checkbox", { name: "Running" }));
-  await waitFor(async () => expect(await cards()).toHaveLength(1));
-  expect(looked).toEqual([]);
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    const now = new Date().toISOString();
+    recordings = [{ ...running, last_at: now, open: true, working: true }, complete];
+    render(<Page go={() => {}} />);
+    await waitFor(async () => expect(await cards()).toHaveLength(2));
+    await userEvent.click(screen.getByRole("button", { name: /^Filter/ }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Running" }));
+    await waitFor(async () => expect(await cards()).toHaveLength(1));
+    expect(looked).toEqual([]);
+    // It goes when it gets quiet, though nothing tells of that.
+    vi.setSystemTime(Date.now() + 40 * 60_000);
+    await act(() => vi.advanceTimersByTimeAsync(16_000));
+    expect(screen.queryByRole("table", { name: "Recordings" })).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("what the user reads further down stays where it is when more comes in above it", async () => {

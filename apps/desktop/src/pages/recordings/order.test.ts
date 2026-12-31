@@ -8,7 +8,7 @@ const row = (key: string, last: number, started = 0) => ({
   conversation: null,
   computer_id: "rcc_1",
 });
-const keys = (rows: ReturnType<typeof row>[], order: ReturnType<typeof ordered>) =>
+const keys = (rows: Parameters<typeof ordered>[0], order: ReturnType<typeof ordered>) =>
   inOrder(rows, order).map((r) => r.key);
 
 const first = [row("a", 10), row("b", 30), row("c", 20)];
@@ -57,6 +57,29 @@ test("a recording keeps its place when the server gives it another id", () => {
   const order = ordered(named, "all");
   const now = named.map((r) => (r.key === "b" ? { ...r, key: "rec_b" } : r));
   expect(keys(now, ordered(now, "all", order))).toEqual(["rec_b", "c", "a"]);
+});
+
+test("a row stays where it is when its agent begins a conversation", () => {
+  const files = first.map((r) => ({ ...r, name: `${r.key}.jsonl` }));
+  const order = ordered(files, "all");
+  const talk = { body: "talk", count: 1 };
+  const now = files.map((r) =>
+    r.key === "c"
+      ? {
+          ...r,
+          key: "rcc_1:talk",
+          last_at: row("c", 90).last_at,
+          conversation: talk,
+          runs: [{ id: r.key, name: r.name }],
+        }
+      : r,
+  );
+  const held = ordered(now, "all", order, true);
+  expect([held.waiting, keys(now, held)]).toEqual([0, ["b", "rcc_1:talk", "a"]]);
+  // A second conversation in the same recording is another row.
+  const second = { ...now[2]!, key: "rcc_1:other" };
+  const both = [...now, second];
+  expect(keys(both, ordered(both, "all", held))).toEqual(["rcc_1:other", "b", "rcc_1:talk", "a"]);
 });
 
 test("agents that take turns do not make the order old, a row that is a minute newer than one above it does", () => {

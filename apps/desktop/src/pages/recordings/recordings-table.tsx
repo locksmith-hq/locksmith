@@ -119,7 +119,7 @@ const SIZES = [10, 25, 50];
 export const FIRST_PAGE: At = { page: 1, size: 25 };
 
 /** The time now, a few times a minute while `on`. */
-function useNow(on: boolean): number {
+export function useNow(on: boolean): number {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!on) return;

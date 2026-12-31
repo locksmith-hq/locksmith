@@ -98,7 +98,7 @@ import {
   type Looking,
 } from "./recordings-search";
 import { Sites } from "./recordings-sites";
-import { AgentIcon, FIRST_PAGE, OlderRecordings, RecordingsTable, calledOf, type At } from "./recordings-table";
+import { AgentIcon, FIRST_PAGE, OlderRecordings, RecordingsTable, calledOf, useNow, type At } from "./recordings-table";
 import { Overloaded } from "./late";
 import { filesChanged, filesRead, folderOf, type Step } from "./recordings-steps";
 import { SECRETS, STATUS, isAmong, isIdle, isIn, type State } from "./recordings-state";
@@ -1170,15 +1170,17 @@ export function Page({ go }: { go: (page: string) => void }) {
     failed,
     loadMore,
   } = useRecordings(sent);
+  const now = useNow(!!picks.status?.length);
   // The server tells which have to do with secrets, not what became of them.
   const found = useMemo(
     () =>
       all &&
       conversationsOf(all).filter(
         (r) =>
-          (!picks.secrets?.length || isAmong(r, picks.secrets)) && (!picks.status?.length || isIn(r, picks.status)),
+          (!picks.secrets?.length || isAmong(r, picks.secrets)) &&
+          (!picks.status?.length || isIn(r, picks.status, now / 1000)),
       ),
-    [all, picks.secrets, picks.status],
+    [all, picks.secrets, picks.status, now],
   );
   // An agent that was only opened has nothing to tell. A search still finds it.
   const idles = useMemo(() => (askedIn(query) ? [] : (found ?? []).filter(isIdle)), [found, query]);

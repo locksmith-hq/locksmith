@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { Marked } from "marked";
 
-import { PLANS, RUNS, plain, slugger } from "./core.mjs";
+import { PLANS, RUNS, isUpcoming, plain, slugger } from "./core.mjs";
 
 /** The latest release, as src/site.ts states it (scripts/set-version.sh rewrites that line at each release). */
 export function latestVersion() {
@@ -26,6 +26,7 @@ export const AGENT_RULES = [
   "Use a secret through Locksmith instead of holding it: `smith run` for a command, or the agent gateway (HTTP relay, Git, databases, AWS, Smith MCP).",
   "When Locksmith refuses a request, ask a person for access; do not look for another route to the same secret or tool.",
   "Check a page's `plans` and `runs` before telling someone a feature is available to them. A page that names neither is on every plan (free, team, enterprise), in the cloud and self-hosted.",
+  "A page with `coming_in` is about a feature of that coming release: say that the latest release does not have it yet.",
 ];
 
 /** A page's plans and where it runs, with the defaults spelled out: a page that names none is on every plan, everywhere. */
@@ -55,6 +56,7 @@ export function agentFrontMatter(page, facts) {
     `plans: ${yamlList(plans)}`,
     `runs: ${yamlList(runs)}`,
     ...(page.status ? [`status: ${page.status}`] : []),
+    ...(isUpcoming(page.since, facts.version) ? [`coming_in: ${yamlString(page.since)}`] : []),
     `docs_version: ${yamlString(facts.version)}`,
     ...(page.updated ? [`updated: ${page.updated.slice(0, 10)}`] : []),
     "---",

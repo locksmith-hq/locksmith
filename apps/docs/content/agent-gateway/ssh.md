@@ -1,6 +1,7 @@
 ---
 description: Let agents log in to your servers over SSH without holding a private key.
 nav: SSH servers
+since: 0.2.0
 ---
 
 # SSH servers

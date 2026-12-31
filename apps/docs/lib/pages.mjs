@@ -36,7 +36,7 @@ function updated(path) {
 /**
  * @typedef {{ depth: number, text: string, id: string }} Heading
  * @typedef {{ route: string, file: string, title: string, description: string, nav: string, plans: string[],
- *   runs: string[], status: string | null, layout: string, headings: Heading[], updated: string | null }} PageMeta
+ *   runs: string[], status: string | null, since: string | null, layout: string, headings: Heading[], updated: string | null }} PageMeta
  * @typedef {PageMeta & { body: string, sections: { id: string, heading: string, text: string }[] }} Page
  */
 
@@ -53,6 +53,8 @@ export function readPages({ withDates = false } = {}) {
     const runs = list(data.runs);
     for (const p of plans) if (!PLANS.includes(p)) throw new Error(`${file}: unknown plan "${p}"`);
     for (const r of runs) if (!RUNS.includes(r)) throw new Error(`${file}: unknown runs "${r}"`);
+    const since = data.since ? String(data.since) : null;
+    if (since && !/^\d+\.\d+\.\d+$/.test(since)) throw new Error(`${file}: since must be a version such as 0.2.0`);
     if (!data.description) throw new Error(`${file}: front matter needs a description (search results and SEO)`);
 
     const next = slugger();
@@ -82,6 +84,7 @@ export function readPages({ withDates = false } = {}) {
       plans,
       runs,
       status: data.status ? String(data.status) : null,
+      since,
       layout: String(data.layout ?? "page"),
       headings,
       updated: withDates ? updated(path) : null,

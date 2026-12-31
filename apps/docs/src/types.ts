@@ -16,6 +16,8 @@ export interface PageMeta {
   plans: ("free" | "team" | "enterprise")[];
   runs: ("cloud" | "self-hosted")[];
   status: string | null;
+  /** The release the page's feature comes with, when the docs were first written before it. */
+  since: string | null;
   layout: "page" | "home";
   headings: Heading[];
   updated: string | null;

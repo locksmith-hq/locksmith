@@ -2,6 +2,7 @@
 description: Give each agent session its own PostgreSQL login, made when it connects and removed when it is done.
 nav: Dynamic secrets
 plans: [enterprise]
+since: 0.2.0
 ---
 
 # Dynamic secrets

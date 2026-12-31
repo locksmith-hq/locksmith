@@ -3,8 +3,11 @@
 // recording for each run and says in it which conversation the agent works on. Nothing here guesses: a recording that does
 // not say is shown as one of its own. No React in here.
 import {
+  SLICE,
   because,
+  breathe,
   newStoryOf,
+  settled,
   storyOf,
   withNewer,
   withOlder,
@@ -213,7 +216,7 @@ export async function readOn(
   had: Read,
   runs: Part[],
   page: (id: string, before?: number) => Promise<Lines>,
-  tell: (all: Read) => boolean,
+  tell: (all: Read) => boolean | Promise<boolean>,
 ): Promise<void> {
   let all = had;
   do {
@@ -226,9 +229,9 @@ export async function readOn(
     await readBack(
       goesOn ? all[at] : undefined,
       (before) => page(run.id, before),
-      (l) => {
+      async (l) => {
         all = [...newer, l];
-        on = tell(all);
+        on = await tell(all);
         return on;
       },
     );
@@ -239,7 +242,7 @@ export async function readOn(
 /** What is loaded grows to this while an agent goes on, in characters. The first read can end a page above `AT_ONCE`. */
 const TOO_MUCH = AT_ONCE * 1.5;
 
-/** What is loaded, without its oldest actions once it is too much: each news tells all of it again. "Load more" reads on
+/** What is loaded, without its oldest actions once it is too much for the memory and for what is drawn. "Load more" reads on
  * from the end of the list, so nothing may be missing before that. */
 function bounded(read: Read): Read {
   const sizes = (l: Loaded) => l.pages.reduce((sum, p) => sum + p.size, 0);
@@ -329,19 +332,57 @@ function once(all: Story[]): Story[] {
   });
 }
 
-/** The steps of all that is loaded, the oldest first, and one story of it for the figures. `worked`: how many seconds the
- * runs took, without the time between them. */
-export function toldOf(had: Read, runs: Part[]): { story: Story; steps: Step[]; worked: number } {
-  const all = once(had.map((l, i) => within(l, runs[i]!)).reverse());
+/** The steps of all that is loaded, the oldest first, and one story of it for the figures. */
+interface Told {
+  story: Story;
+  steps: Step[];
+  /** How many seconds the runs took, without the time between them. */
+  worked: number;
+}
+/** What the page shows was told for it before, by `ready`. */
+const tolds = new WeakMap<Read, { runs: Part[]; told: Told }>();
+
+export function toldOf(had: Read, runs: Part[]): Told {
+  const known = tolds.get(had);
+  if (known?.runs === runs) return known.told;
+  const telling = parts(had, runs);
+  for (;;) {
+    const next = telling.next();
+    if (next.done) return next.value;
+  }
+}
+
+/** Tells it a part at a time and lets the window draw in between, so that `toldOf` has it at once. */
+export async function ready(had: Read, runs: Part[], pause = breathe): Promise<void> {
+  for (const l of had) await settled(l, pause);
+  const telling = parts(had, runs);
+  for (let began = performance.now(); ;) {
+    const next = telling.next();
+    if (next.done) return void tolds.set(had, { runs, told: next.value });
+    if (performance.now() - began < SLICE) continue;
+    await pause();
+    began = performance.now();
+  }
+}
+
+function* parts(had: Read, runs: Part[]): Generator<void, Told> {
+  const each: Story[] = [];
+  for (const [i, l] of had.entries()) {
+    each.push(within(l, runs[i]!));
+    yield;
+  }
+  const all = once(each.reverse());
   const [first, last] = [all[0], all.at(-1)];
   if (!first || !last)
     return { story: storyOf({ rows: [], pages: [], start: [], unread: 0, next: null }), steps: [], worked: 0 };
   const worked = all.reduce((n, s) => n + s.to - s.from, 0);
-  const steps = all.flatMap((s, i) => {
+  const steps: Step[] = [];
+  for (const [i, s] of all.entries()) {
     const those = stepsOf(s);
     // Each run has one step with these ids.
-    return i === all.length - 1 ? those : those.map((x) => ({ ...x, id: `${all.length - 1 - i} ${x.id}` }));
-  });
+    for (const x of those) steps.push(i === all.length - 1 ? x : { ...x, id: `${all.length - 1 - i} ${x.id}` });
+    yield;
+  }
   if (all.length === 1) return { story: first, steps, worked };
   const story: Story = {
     ...last,

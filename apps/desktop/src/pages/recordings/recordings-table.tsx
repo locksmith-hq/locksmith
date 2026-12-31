@@ -102,7 +102,10 @@ const MatchLine = ({ m }: { m: Match }) => {
   // A long path is cut at its end, which is the name that was searched for.
   const said = m.kind === "file" || m.kind === "secret" ? nameOf(m.body) : home(m.body);
   return (
-    <span className="flex max-w-96 items-center gap-1.5 text-[13px] text-muted-foreground" title={plain(m.body)}>
+    <span
+      className="flex max-w-96 items-center in-data-resized:max-w-none gap-1.5 text-[13px] text-muted-foreground"
+      title={plain(m.body)}
+    >
       <Icon className="size-3.5 flex-none" aria-hidden="true" />
       <span className="truncate">{plain(said)}</span>
       <span className="-ml-1.5 flex-none">, {timesOf(m.times)}</span>
@@ -174,7 +177,7 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
   };
   return (
     <div className="@container">
-      <Table aria-label="Recordings">
+      <Table aria-label="Recordings" resizable="recordings">
         <TableHeader>
           <TableRow>
             <TableHead className="w-full">Recording</TableHead>
@@ -201,7 +204,7 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
               project && project !== name && (
                 <span
                   key="project"
-                  className="block max-w-72 truncate text-[13px] text-muted-foreground"
+                  className="block max-w-72 truncate in-data-resized:max-w-none text-[13px] text-muted-foreground"
                   title={plain(r.folder)}
                 >
                   {project}
@@ -237,12 +240,12 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
                 </TableCell>
                 {machine && (
                   <TableCell>
-                    <span className="block max-w-44 truncate" title={machine.name(r)}>
+                    <span className="block max-w-44 truncate in-data-resized:max-w-none" title={machine.name(r)}>
                       {machine.name(r)}
                     </span>
                     {machine.user && (
                       <span
-                        className="block max-w-44 truncate text-[13px] text-muted-foreground"
+                        className="block max-w-44 truncate in-data-resized:max-w-none text-[13px] text-muted-foreground"
                         title={machine.user(r)}
                       >
                         {machine.user(r)}

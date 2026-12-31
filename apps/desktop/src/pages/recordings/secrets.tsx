@@ -572,7 +572,7 @@ function Told({
     <div className="divide-y divide-border overflow-hidden rounded-lg border border-border text-xs text-muted-foreground">
       {did.some((h) => h.kind === "maybe") && (
         <p className="m-0 bg-muted px-3 py-2.5 leading-5">
-          The command had the secret and then connected to this site. What it sent could not be read, so this is not
+          This command used the secret and connected to this site. What it sent could not be read, so this is not
           certain.
         </p>
       )}

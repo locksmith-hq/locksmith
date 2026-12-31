@@ -11,12 +11,16 @@ use std::collections::{HashMap, HashSet};
 /// So long after a program read a secret, a site it reaches is told. A server reads its keys as it starts, and reaches
 /// sites all day.
 const SOON: u64 = 60_000_000_000;
+/// The programs of a pipe start this close to each other. Others of one parent have nothing to do with each other: a server in
+/// the background, and the next command.
+const PIPE: u64 = 1_000_000_000;
 /// So many are remembered.
 const MOST: usize = 10_000;
 
 struct Reader {
     pid: u32,
-    parent: u32,
+    /// And when it started.
+    parent: Option<(u32, u64)>,
     at: u64,
     ended: Option<u64>,
     file: String,
@@ -42,11 +46,12 @@ impl Maybe {
     }
 
     pub fn read(&mut self, pid: u32, t: u64, file: &str) {
-        self.readers.retain(|r| r.at + SOON >= t);
+        self.readers
+            .retain(|r| r.at + SOON >= t && (r.pid != pid || r.file != file));
         if self.readers.len() < MOST {
             self.readers.push(Reader {
                 pid,
-                parent: self.began.get(&pid).map_or(0, |b| b.0),
+                parent: self.began.get(&pid).copied(),
                 at: t,
                 ended: None,
                 file: file.to_owned(),
@@ -83,12 +88,15 @@ impl Maybe {
         let had = |r: &&Reader| {
             let soon = r.at <= t && t - r.at <= SOON;
             let itself = r.pid == pid && r.ended.is_none();
-            let beside = me.is_some_and(|(parent, born)| {
-                parent != agent
-                    && parent == r.parent
-                    && r.pid != pid
-                    && r.ended.is_none_or(|e| e >= born)
-            });
+            let beside = me
+                .zip(r.parent)
+                .is_some_and(|((parent, born), (of, began))| {
+                    parent != agent
+                        && parent == of
+                        && born.abs_diff(began) < PIPE
+                        && r.pid != pid
+                        && r.ended.is_none_or(|e| e >= born)
+                });
             soon && (itself || beside)
         };
         let mut files: Vec<String> = self
@@ -159,6 +167,12 @@ mod tests {
         m.ended(5, S + 3);
         m.started(2, 6, S + 4);
         assert!(files(&mut m, 6, 2 * S).is_empty());
+        // `npm run dev & sleep 5; cat .env`
+        let mut m = Maybe::default();
+        m.started(2, 6, S);
+        m.started(2, 5, 6 * S);
+        m.read(5, 6 * S + 2, ENV);
+        assert!(files(&mut m, 6, 7 * S).is_empty());
         // Two tools that the agent runs at once.
         let mut m = Maybe::default();
         m.started(1, 5, S);

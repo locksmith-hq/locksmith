@@ -1241,6 +1241,10 @@ impl Sink {
                 o.maybe.given(row.pid, given);
             }
             Act::End { .. } => o.maybe.ended(row.pid, row.t),
+            // The first time it is told, which `row` hears of. A program that runs for long reads its file again.
+            Act::Read { path } if o.secrets.contains(&(row.pid, path.clone(), false)) => {
+                o.maybe.read(row.pid, row.t, path);
+            }
             // What the agent itself reads goes to its model, as the conversation shows. Our own app sends none.
             Act::Connect { to, proto, host } | Act::Send { to, proto, host }
                 if row.pid != root && !o.ours.contains_key(&row.pid) && is_site(to, proto) =>
@@ -3623,6 +3627,33 @@ mod tests {
             ]
         };
         assert_eq!(maybe(true, &given), one);
+        // A program that runs for long, and reads the file once more before it sends it.
+        let d = folder();
+        let env = d.path().join(".env");
+        std::fs::write(&env, "DB_PASSWORD=purple-monkey-dishwasher/9\n").unwrap();
+        std::fs::create_dir_all(d.path().join("r")).unwrap();
+        let read = Act::Read {
+            path: env.to_string_lossy().into_owned(),
+        };
+        let mut s = Sink::new(d.path().join("r"), Keep::default());
+        s.blind = true;
+        s.begin(5, "x", 1);
+        let minute = 60_000_000_000;
+        s.row(5, did(2, 5, start(6)));
+        s.row(5, did(3, 6, read.clone()));
+        s.row(5, did(10 * minute, 6, reaches("192.0.2.2:443")));
+        s.row(5, did(11 * minute, 6, read));
+        s.row(5, did(11 * minute + 1, 6, reaches(site)));
+        s.end(5, 0);
+        let rows = load(&s.done[0].0).unwrap().rows;
+        let to: Vec<_> = rows
+            .iter()
+            .filter_map(|r| match &r.act {
+                Act::MaySend { to, .. } => Some(to.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(to, [site]);
     }
 
     #[test]

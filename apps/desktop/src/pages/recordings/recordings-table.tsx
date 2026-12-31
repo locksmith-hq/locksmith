@@ -148,14 +148,12 @@ export interface RecordingsTableProps<R extends Listed> {
   when: (at: number) => ReactNode;
   /** Where it was recorded, where that is not always the same computer. */
   machine?: { label: string; name: (r: Conversation<R>) => string; user?: (r: Conversation<R>) => string };
-  /** Whether the list says how things are now. If not, nothing is said to run. */
-  sure?: boolean;
   /** What the rows are, in the plural, below a long table. */
   noun?: string;
 }
 
 export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
-  const { at, machine, href, sure = true, noun = "recordings" } = p;
+  const { at, machine, href, noun = "recordings" } = p;
   const rows = useMemo(() => [...p.rows].sort((a, b) => Date.parse(b.last_at) - Date.parse(a.last_at)), [p.rows]);
   const now = useNow(rows.some((r) => ["recording", "idle"].includes(stateOf(r))));
   const pages = Math.max(1, Math.ceil(rows.length / at.size));
@@ -250,7 +248,7 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
                 <TableCell>{p.when(Date.parse(r.last_at))}</TableCell>
                 <TableCell className={`tabular-nums ${room.duration}`}>{brief((r.worked + goesOn) / 1000)}</TableCell>
                 <TableCell>
-                  {(sure || ["complete", "changed", "stopped"].includes(state)) && <StateBadge r={r} narrow />}
+                  <StateBadge r={r} narrow />
                 </TableCell>
                 <TableCell>
                   <SecretAmounts r={r} />

@@ -278,6 +278,10 @@ fn xml(s: &str) -> String {
 const BELONGS: &str =
     "<key>AssociatedBundleIdentifiers</key><array><string>dev.locksmith.desktop</string></array>\n";
 
+/// Without it macOS holds a service back behind the apps. When a build needs every core, `eslogger` then falls minutes behind
+/// and keeps gigabytes of events in memory.
+const AS_AN_APP: &str = "<key>ProcessType</key><string>Interactive</string>\n";
+
 fn plist(program: &Path, options: &[String]) -> String {
     let args: String = [program.display().to_string(), "watch".into()]
         .into_iter()
@@ -287,7 +291,7 @@ fn plist(program: &Path, options: &[String]) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
          <plist version=\"1.0\"><dict>\n<key>Label</key><string>com.withlocksmith.agent-audit</string>\n<key>ProgramArguments</key><array>{args}</array>\n\
-         {BELONGS}<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n<key>StandardErrorPath</key><string>/Library/Logs/locksmith-agent-audit.log</string>\n</dict></plist>\n"
+         {BELONGS}{AS_AN_APP}<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n<key>StandardErrorPath</key><string>/Library/Logs/locksmith-agent-audit.log</string>\n</dict></plist>\n"
     )
 }
 
@@ -419,19 +423,21 @@ fn put_app(from: &Path, to: &Path, _: &Path) -> Result<(), Fail> {
     put(from, to)
 }
 
-/// The settings of a service on macOS that started the program where it was before, or did not say whose it is.
+/// The settings of a service on macOS that started the program where it was before, or that lacks what a new one has.
 fn moved(text: &str, to: &Path) -> String {
-    let text = text.replace(
+    let mut text = text.replace(
         &format!("<string>{FORMER}</string>"),
         &format!("<string>{}</string>", to.display()),
     );
-    if text.contains(BELONGS) {
-        return text;
+    for says in [BELONGS, AS_AN_APP] {
+        if !text.contains(says) {
+            text = text.replace(
+                "<key>RunAtLoad</key>",
+                &format!("{says}<key>RunAtLoad</key>"),
+            );
+        }
     }
-    text.replace(
-        "<key>RunAtLoad</key>",
-        &format!("{BELONGS}<key>RunAtLoad</key>"),
-    )
+    text
 }
 
 /// Lets an installed recorder reach the network, or no longer.
@@ -903,6 +909,7 @@ mod tests {
         assert!(app_of(&program(System::Linux)).is_none());
         let options = ["--agent".to_owned(), "x".to_owned()];
         let old = plist(Path::new(FORMER), &options).replace(BELONGS, "");
+        let old = old.replace(AS_AN_APP, "");
         assert!(!old.contains("Associated"));
         assert_eq!(moved(&old, &to), plist(&to, &options));
         let new = plist(&to, &options);

@@ -100,6 +100,10 @@ pub struct Log {
     helper: bool,
     /// Whether the agent works on what the person asked, as was last told.
     turn: Option<bool>,
+    /// The same by its answers alone. With the last one given, something that it started can still be at work.
+    answers: Option<bool>,
+    /// What the agent started and did not wait for, by its id. A command has the time it began, a helper none.
+    behind: HashMap<String, Option<u64>>,
     /// When the program started, if that was before `since`.
     up: Option<u64>,
     /// The same from its lines between those two, until it is told.
@@ -431,6 +435,43 @@ pub fn find(v: &Value, t: Option<u64>, depth: usize, out: &mut Vec<Found>) {
     }
 }
 
+/// A command that the agent does not wait for can be a server that never ends: after this long it is no work of the agent.
+const LONGEST_BEHIND: u64 = 30 * 60 * 1_000_000_000;
+
+/// In the words of Claude Code: what it goes on without, which is a command or a helper, or what of that is over.
+enum Behind {
+    Command(String),
+    Helper(String),
+    Over(String),
+}
+
+fn behind(v: &Value) -> Option<Behind> {
+    if v.get("isSidechain") == Some(&Value::Bool(true)) {
+        return None;
+    }
+    if let Some(answer) = v.get("toolUseResult") {
+        let id = |k: &str| answer.get(k).and_then(Value::as_str).map(str::to_owned);
+        if let Some(id) = id("backgroundTaskId") {
+            return Some(Behind::Command(id));
+        }
+        if id("status").as_deref() == Some("async_launched") {
+            return id("agentId").map(Behind::Helper);
+        }
+        // One that the agent stopped itself is told in no other way.
+        return id("task_id").map(Behind::Over);
+    }
+    if v["type"] != "queue-operation" || v["operation"] != "enqueue" {
+        return None;
+    }
+    let said = v.get("content")?.as_str()?;
+    let of = |tag: &str| {
+        let (_, rest) = said.split_once(&format!("<{tag}>"))?;
+        Some(rest.split_once('<')?.0.trim())
+    };
+    let over = said.starts_with("<task-notification>") && of("status")? != "running";
+    over.then(|| of("task-id").map(|id| Behind::Over(id.into())))?
+}
+
 /// Whether the agent works from this line on, or waits for the person, in the words of Codex and of Claude Code.
 fn turn(v: &Value) -> Option<bool> {
     if let Some(said) = v.get("payload") {
@@ -504,6 +545,8 @@ impl Log {
             copied: None,
             helper: false,
             turn: None,
+            answers: None,
+            behind: HashMap::new(),
             up: None,
             earlier: None,
             names: HashMap::new(),
@@ -778,6 +821,7 @@ impl Log {
             "\"task_complete\"",
             "\"turn_aborted\"",
             "\"stop_reason\"",
+            "<task-id>",
             "\"type\":\"user\"",
             "-title\"",
             "\"$set\"",
@@ -812,6 +856,7 @@ impl Log {
             let mut found = vec![];
             find(&v, None, 0, &mut found);
             out.extend(self.tell(found, now));
+            out.extend(self.goes_behind(&v));
             out.extend(self.turned(&v));
         }
         out.extend(self.caught_up());
@@ -845,6 +890,33 @@ impl Log {
         out
     }
 
+    /// The row for a line with which the last thing ends that the agent did not wait for.
+    fn goes_behind(&mut self, v: &Value) -> Option<(u64, Act)> {
+        let what = behind(v).filter(|_| !self.helper)?;
+        let t = v.get("timestamp").and_then(moment)?;
+        // What an earlier run of the agent started ended with it.
+        if t < self.up.unwrap_or(self.since) {
+            return None;
+        }
+        match what {
+            Behind::Command(id) => self.behind.insert(id, Some(t)),
+            Behind::Helper(id) => self.behind.insert(id, None),
+            Behind::Over(id) => self.behind.remove(&id),
+        };
+        // What is before the recording is told with the first line after it.
+        let open = self.answers.filter(|_| t >= self.since)?;
+        self.goes_to(t, open)
+    }
+
+    /// The row for when it is `now` too long ago that the agent started what is still at work.
+    pub fn waited(&mut self, now: u64) -> Option<(u64, Act)> {
+        let had = self.behind.len();
+        self.behind
+            .retain(|_, began| began.is_none_or(|t| now.saturating_sub(t) < LONGEST_BEHIND));
+        let open = self.answers.filter(|_| self.behind.len() < had)?;
+        self.goes_to(now, open)
+    }
+
     /// The last of what came before the recorder did.
     fn caught_up(&mut self) -> Option<(u64, Act)> {
         let open = self.earlier.take()?;
@@ -852,6 +924,8 @@ impl Log {
     }
 
     fn goes_to(&mut self, t: u64, open: bool) -> Option<(u64, Act)> {
+        self.answers = Some(open);
+        let open = open || !self.behind.is_empty();
         let new = self.turn.replace(open) != Some(open);
         new.then(|| self.now().map(|act| (t, act))).flatten()
     }
@@ -963,6 +1037,75 @@ mod tests {
             _ => None,
         };
         all.into_iter().filter_map(turn).collect()
+    }
+
+    #[test]
+    fn an_agent_works_while_something_that_it_did_not_wait_for_does() {
+        let at = |s: u64, rest: &str| {
+            format!(r#"{{"timestamp":"2026-12-28T09:22:{}Z",{rest}}}"#, 21 + s)
+        };
+        let done = |s| {
+            at(
+                s,
+                r#""type":"assistant","message":{"content":[],"stop_reason":"end_turn"}"#,
+            )
+        };
+        let tool = |s, result: &str| {
+            let said =
+                r#""type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"1"}]}"#;
+            at(s, &format!(r#"{said},"toolUseResult":{result}"#))
+        };
+        let news = |s, id: &str, status: &str| {
+            let said = format!(
+                "<task-notification>\\n<task-id>{id}</task-id>\\n<status>{status}</status>"
+            );
+            at(
+                s,
+                &format!(r#""type":"queue-operation","operation":"enqueue","content":"{said}""#),
+            )
+        };
+        let of = |lines: Vec<String>| turns(&lines.iter().map(String::as_str).collect::<Vec<_>>());
+        let ask = || at(0, r#""type":"user","message":{"content":"build it"}"#);
+        let build = || tool(1, r#"{"backgroundTaskId":"b1"}"#);
+        let helper = || tool(2, r#"{"status":"async_launched","agentId":"a1"}"#);
+        // Both must be over, and the first news of one can be that it runs.
+        let all = vec![
+            ask(),
+            build(),
+            helper(),
+            done(3),
+            news(4, "a1", "running"),
+            news(5, "b1", "failed"),
+            news(6, "a1", "completed"),
+        ];
+        assert_eq!(of(all), [(0, true), (6, false)]);
+        // One that was stopped by the agent, before its last answer.
+        let stopped = vec![ask(), build(), tool(2, r#"{"task_id":"b1"}"#), done(3)];
+        assert_eq!(of(stopped), [(0, true), (3, false)]);
+        // What was over before the last answer changes nothing, and what the user writes is no news.
+        let quoted = at(
+            4,
+            r#""type":"user","message":{"content":"see <task-id>b1</task-id>"}"#,
+        );
+        assert_eq!(
+            of(vec![ask(), build(), done(3), quoted]).last(),
+            Some(&(0, true))
+        );
+
+        // A server never ends, a helper does.
+        let mut log = Log::new("x", "s", T, Source::Log);
+        log.json(&([ask(), build(), done(3)].join("\n") + "\n"), T);
+        let minute = 60_000_000_000;
+        assert_eq!(log.waited(T + 29 * minute), None);
+        let over = log.waited(T + 31 * minute);
+        assert!(
+            matches!(over, Some((_, Act::Turn { open: false, .. }))),
+            "{over:?}"
+        );
+        assert_eq!(log.waited(T + 32 * minute), None);
+        let mut log = Log::new("x", "s", T, Source::Log);
+        log.json(&([ask(), helper(), done(3)].join("\n") + "\n"), T);
+        assert_eq!(log.waited(T + 90 * minute), None);
     }
 
     #[test]

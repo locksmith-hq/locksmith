@@ -13,6 +13,8 @@ pub mod beside;
 pub mod hook;
 #[cfg(unix)]
 mod index;
+#[cfg(unix)]
+mod late;
 #[cfg(any(test, target_os = "macos"))]
 mod leave;
 #[cfg(any(test, target_os = "macos"))]

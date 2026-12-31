@@ -1632,6 +1632,31 @@ test("a recorder from before it could say how late it is shows no note", async (
   expect(screen.queryByText(/^This computer is overloaded/)).not.toBeInTheDocument();
 });
 
+test("a Hebrew title and request read from right to left, and what is around them does not", async () => {
+  const title = "מיקום Argo תחת pi api";
+  const request = "תבדוק למה ה-build נכשל";
+  recordings = [{ ...complete, title }, changed];
+  bodies = {
+    rec_1: [
+      jsonl([
+        { t: 1, pid: 1, do: "recording", agent: "Codex", platform: "linux", version: "0" },
+        { t: 2, pid: 1, do: "args", args: ["codex", "exec", request] },
+        { t: 1_000_000, pid: 1, do: "start", child: 5 },
+        { t: 1_100_000, pid: 5, do: "args", args: ["make", "build"] },
+      ]),
+    ],
+  };
+  render(<Window />);
+  await cards();
+  expect(screen.getByRole("button", { name: title })).toHaveAttribute("dir", "rtl");
+  expect(within((await cards())[1]!).getAllByRole("button")[0]).toHaveAttribute("dir", "ltr");
+  await userEvent.click(screen.getByRole("button", { name: title }));
+  const heading = await screen.findByRole("heading", { name: title });
+  expect(within(heading).getByText(title)).toHaveAttribute("dir", "rtl");
+  expect(heading.closest("[dir]")).toBeNull();
+  expect((await screen.findByText(request)).closest("[dir]")).toHaveAttribute("dir", "rtl");
+});
+
 test("a recording that cannot be asked for says why", async () => {
   listFails = true;
   render(<Window at="recordings/rec_1" />);

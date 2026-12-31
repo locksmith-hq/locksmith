@@ -88,6 +88,7 @@ import {
   lookingIn,
   matching,
   projectOf,
+  readsFrom,
   sinceOf,
   type Looking,
 } from "./recordings-search";
@@ -346,7 +347,10 @@ function Line({ m, short }: OfMoment) {
   if (m.kind === "asked") {
     return (
       <TimelineItem icon={<Icon />} title="Request" when={clock(+time)} dateTime={time.toISOString()}>
-        <ClampedText lines={3}>{m.title}</ClampedText>
+        {/* As wide as its longest line, so that one from right to left begins near the others and not across the window. */}
+        <ClampedText lines={3} dir={readsFrom(m.title)} className="w-fit max-w-full">
+          {m.title}
+        </ClampedText>
       </TimelineItem>
     );
   }
@@ -364,7 +368,7 @@ function Line({ m, short }: OfMoment) {
               variant="ghost"
               className="h-auto shrink justify-start gap-1 p-0! text-left font-semibold whitespace-normal hover:bg-transparent"
             >
-              <Cut>{m.title}</Cut>
+              <Cut dir="auto">{m.title}</Cut>
               <ChevronRight
                 className={`size-3.5 flex-none text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`}
               />
@@ -381,7 +385,7 @@ function Line({ m, short }: OfMoment) {
         )}
         {(detail || facts.length > 0) && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5">
-            {detail && <Cut>{detail}</Cut>}
+            {detail && <Cut dir="auto">{detail}</Cut>}
             {facts}
           </div>
         )}
@@ -1203,7 +1207,9 @@ export function Item({ item, go }: { item: string; go: (page: string) => void })
           </BreadcrumbItem>
           <BreadcrumbSeparator />
           <BreadcrumbItem className="min-w-0">
-            <BreadcrumbPage className="line-clamp-1 font-sans wrap-anywhere">{name}</BreadcrumbPage>
+            <BreadcrumbPage dir={readsFrom(name)} className="line-clamp-1 text-left font-sans wrap-anywhere">
+              {name}
+            </BreadcrumbPage>
           </BreadcrumbItem>
         </BreadcrumbList>
       </Breadcrumb>
@@ -1214,7 +1220,7 @@ export function Item({ item, go }: { item: string; go: (page: string) => void })
               <AgentIcon agent={open.agent} size={38} />
               <div className="min-w-0 flex-1">
                 <h1 className="m-0 text-2xl leading-8 font-bold tracking-tight">
-                  <Cut>{name}</Cut>
+                  <Cut dir={readsFrom(name)}>{name}</Cut>
                 </h1>
                 <p className="m-0 truncate text-sm text-muted-foreground">
                   {projectOf(open) && `${home(open.folder)} on `}

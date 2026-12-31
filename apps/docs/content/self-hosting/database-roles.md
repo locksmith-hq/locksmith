@@ -2,6 +2,7 @@
 description: Which Postgres roles Locksmith uses, who holds each password, and what your own Postgres needs.
 nav: Database roles
 runs: [self-hosted]
+since: 0.2.0
 ---
 
 # Database roles

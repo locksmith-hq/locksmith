@@ -2,6 +2,7 @@
 description: Send a self-hosted install's logs, traces and metrics to OpenTelemetry, load the critical-flow dashboard into Grafana and alert on failures.
 nav: Observability
 runs: [self-hosted]
+since: 0.2.0
 ---
 
 # Observability

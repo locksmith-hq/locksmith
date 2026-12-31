@@ -5,6 +5,7 @@
 //! only while recording is on. This one is the user's, as the scan is.
 
 use super::history::How;
+use super::left::By;
 use rusqlite::{Connection, ErrorCode, OptionalExtension as _, Transaction, params};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -40,9 +41,12 @@ const LOOKED: &str = "
 CREATE TABLE looked (mark TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT, WITHOUT ROWID;
 ";
 /// Since version 3. Secrets in temporary files, by their hash, that stood in their file for sure when the user opened it or had
-/// them taken out. So one that is not found there any more was removed.
+/// them taken out. So one that is not found there any more was removed. `by`: how it was found.
+/// `gone`: the time of the file, in nanoseconds, when it was seen to be without the secret.
 const SOUGHT: &str = "
-CREATE TABLE sought (key TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+CREATE TABLE sought (
+    key TEXT PRIMARY KEY, at INTEGER NOT NULL, by TEXT NOT NULL CHECK (by IN ('name', 'source', 'kind')), gone INTEGER
+) STRICT, WITHOUT ROWID;
 ";
 /// The list of recordings has at most a few hundred, so older marks are of no use.
 const MARKS: usize = 500;
@@ -245,19 +249,29 @@ impl Store {
         t.commit()
     }
 
-    pub fn is_sought(&self, key: &str) -> bool {
-        self.ask(|db| {
-            db.prepare_cached("SELECT 1 FROM sought WHERE key = ?1")?
-                .exists([key])
-        })
+    /// By what it was found in its file, and the time of that file when it was seen to be gone.
+    pub fn sought(&self, key: &str) -> Option<(By, Option<i64>)> {
+        let row: Option<(String, Option<i64>)> = self.ask(|db| {
+            db.prepare_cached("SELECT by, gone FROM sought WHERE key = ?1")?
+                .query_row([key], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()
+        });
+        let (by, gone) = row?;
+        let by = By::ALL.into_iter().find(|b| b.word() == by)?;
+        Some((by, gone))
+    }
+
+    pub fn saw_gone(&self, key: &str, file: i64) -> Done<()> {
+        let how = "UPDATE sought SET gone = ?2 WHERE key = ?1";
+        self.db.execute(how, params![key, file]).map(drop)
     }
 
     /// `forget`: as in [`Store::dismiss`].
-    pub fn seek(&mut self, key: &str, now: u64, forget: u64) -> Done<()> {
+    pub fn seek(&mut self, key: &str, by: By, now: u64, forget: u64) -> Done<()> {
         let t = self.db.transaction()?;
         t.execute(
-            "INSERT OR REPLACE INTO sought VALUES (?1, ?2)",
-            params![key, now],
+            "INSERT OR REPLACE INTO sought VALUES (?1, ?2, ?3, NULL)",
+            params![key, now, by.word()],
         )?;
         t.execute("DELETE FROM sought WHERE at < ?1", [forget])?;
         t.commit()

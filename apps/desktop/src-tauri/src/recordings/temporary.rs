@@ -5,7 +5,7 @@
 
 use super::local::{self, SOCKET, lines_at};
 use crate::error::{Kind, Result, err};
-use crate::findings::left::{self, Secret as Sought};
+use crate::findings::left::{self, By, Secret as Sought};
 use crate::findings::store::Store;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -297,8 +297,7 @@ fn list_at(at: &Path, config: &Path) -> Result<Option<Vec<Value>>> {
             (Some(_), Some(_)) => "moved",
             // It can go without anybody seeing it, such as when the computer starts again.
             (None, _) if Path::new(l.path()).symlink_metadata().is_ok() => {
-                // Only the few that the user did something about are looked for.
-                if store.is_sought(&key) && left::is_out(Path::new(l.path()), &l.sought()) {
+                if is_removed(&store, &key, l) {
                     "removed"
                 } else {
                     "there"
@@ -330,6 +329,28 @@ fn list_at(at: &Path, config: &Path) -> Result<Option<Vec<Value>>> {
         serde_json::to_value(shown).map_err(|_| unknown())
     };
     all.iter().map(show).collect::<Result<_>>().map(Some)
+}
+
+/// Whether its file is there without it. Only the few that the user did something about are looked for.
+fn is_removed(store: &Store, key: &str, l: &Left) -> bool {
+    let Some((by, gone)) = store.sought(key) else {
+        return false;
+    };
+    let path = Path::new(l.path());
+    let time = path.symlink_metadata().and_then(|m| m.modified()).ok();
+    let time = time.and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+    let Some(time) = time.and_then(|t| i64::try_from(t.as_nanos()).ok()) else {
+        return false;
+    };
+    // The file it came from may not say any more what to look for.
+    if gone == Some(time) {
+        return true;
+    }
+    let out = left::is_out(path, &l.sought(), by);
+    if out {
+        let _ = store.saw_gone(key, time);
+    }
+    out
 }
 
 fn unknown() -> crate::error::Error {
@@ -496,9 +517,9 @@ pub fn to_open(config: &Path, key: &str) -> Result<PathBuf> {
 
 fn to_open_at(at: &Path, config: &Path, key: &str) -> Result<PathBuf> {
     let (left, path) = still_there_at(at, key)?;
-    if left::is_in(&path, &left.sought()) {
+    if let Some(by) = left::known_by(&path, &left.sought()) {
         // The file opens all the same.
-        let _ = seek(config, key);
+        let _ = seek(config, key, by);
     }
     Ok(path)
 }
@@ -510,13 +531,13 @@ pub fn remove(config: &Path, key: &str) -> Result<()> {
 
 fn remove_at(at: &Path, config: &Path, key: &str) -> Result<()> {
     let (left, path) = still_there_at(at, key)?;
-    left::take_out(&path, &left.sought())?;
-    seek(config, key).map_err(|_| not_saved())
+    let by = left::take_out(&path, &left.sought())?;
+    seek(config, key, by).map_err(|_| not_saved())
 }
 
-fn seek(config: &Path, key: &str) -> crate::findings::store::Done<()> {
+fn seek(config: &Path, key: &str, by: By) -> crate::findings::store::Done<()> {
     let now = now();
-    Store::open(config)?.seek(key, now, now.saturating_sub(FORGET))
+    Store::open(config)?.seek(key, by, now, now.saturating_sub(FORGET))
 }
 
 fn now() -> u64 {

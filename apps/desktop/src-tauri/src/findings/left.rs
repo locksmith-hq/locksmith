@@ -16,26 +16,64 @@ pub struct Secret<'a> {
     pub from: &'a str,
 }
 
+/// By what one is known in its file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    /// Its name stands before it.
+    Name,
+    /// The value that its name has in the file it came from.
+    Source,
+    /// The only key of its kind.
+    Kind,
+}
+
+impl By {
+    pub const ALL: [Self; 3] = [Self::Name, Self::Source, Self::Kind];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Source => "source",
+            Self::Kind => "kind",
+        }
+    }
+}
+
+type Cuts = Vec<Range<usize>>;
+
 enum Found {
     /// What to take out of the file. None when that could take more or less than the secret.
-    Yes(Option<Vec<Range<usize>>>),
+    Yes(By, Option<Cuts>),
     No,
     /// More than one may be meant, or the file cannot be read.
     Unsure,
 }
 
-/// Whether it is in the file for sure.
-pub fn is_in(path: &Path, secret: &Secret<'_>) -> bool {
-    matches!(find(path, secret).1, Found::Yes(_))
+/// By what it is known in the file, when it is there for sure.
+pub fn known_by(path: &Path, secret: &Secret<'_>) -> Option<By> {
+    match find(path, secret).1 {
+        Found::Yes(by, _) => Some(by),
+        _ => None,
+    }
 }
 
-/// Whether it is not in the file for sure, once [`is_in`] was true.
-pub fn is_out(path: &Path, secret: &Secret<'_>) -> bool {
-    matches!(find(path, secret).1, Found::No)
+/// Whether what was once known by this is not in the file any more. False also when that cannot be told.
+pub fn is_out(path: &Path, secret: &Secret<'_>, by: By) -> bool {
+    let Some(data) = scan::read(path) else {
+        return false;
+    };
+    let Ok(text) = std::str::from_utf8(&data) else {
+        return false;
+    };
+    match by {
+        By::Name => named(text, secret.name).is_empty(),
+        By::Source => source(secret).is_some_and(|value| !text.contains(&*value)),
+        By::Kind => of_kind(path, text, secret).is_empty(),
+    }
 }
 
-/// Takes it out of the file for good. All else in the file stays.
-pub fn take_out(path: &Path, secret: &Secret<'_>) -> Result<()> {
+/// Takes it out of the file for good, and says by what it was known. All else in the file stays.
+pub fn take_out(path: &Path, secret: &Secret<'_>) -> Result<By> {
     let by_hand = |why: &str| {
         err(
             Kind::BadRequest,
@@ -43,9 +81,9 @@ pub fn take_out(path: &Path, secret: &Secret<'_>) -> Result<()> {
         )
     };
     let (data, found) = find(path, secret);
-    let cuts = match found {
-        Found::Yes(Some(cuts)) => cuts,
-        Found::Yes(None) => {
+    let (by, cuts) = match found {
+        Found::Yes(by, Some(cuts)) => (by, cuts),
+        Found::Yes(_, None) => {
             return Err(by_hand("Taking this secret out could break the file."));
         }
         Found::No => return Err(by_hand("This secret was not found in the file.")),
@@ -60,7 +98,8 @@ pub fn take_out(path: &Path, secret: &Secret<'_>) -> Result<()> {
             Kind::Unavailable,
             "The file could not be changed. Open it to remove the secret yourself.",
         )
-    })
+    })?;
+    Ok(by)
 }
 
 fn find(path: &Path, secret: &Secret<'_>) -> (Zeroizing<Vec<u8>>, Found) {
@@ -75,55 +114,79 @@ fn find(path: &Path, secret: &Secret<'_>) -> (Zeroizing<Vec<u8>>, Found) {
 }
 
 fn find_in(path: &Path, text: &str, secret: &Secret<'_>) -> Found {
-    let mut unsure = false;
     // Its name says best which one it is.
     let named = named(text, secret.name);
-    match one_value(text, &named) {
-        Some(value) => return cuts(path, text, value),
-        None => unsure |= !named.is_empty(),
+    if !named.is_empty() {
+        return match one_value(text, &named) {
+            Some(value) => cuts(path, text, value, By::Name, &named),
+            None => Found::Unsure,
+        };
     }
     // It has no name here, or another. The file it came from still has the value, as long as nobody changed it there.
-    if !secret.name.is_empty()
-        && let Some(source) = scan::read(Path::new(secret.from))
-        && let Ok(source) = std::str::from_utf8(&source)
-        && let Some(value) = one_value(source, &self::named(source, secret.name))
-        && value.len() >= SHORT
-        && text.contains(value)
-    {
-        return cuts(path, text, value);
-    }
-    if !secret.kind.is_empty() {
-        let file = scan::File {
-            path: path.to_owned(),
-            root: path.parent().unwrap_or(path).into(),
+    if let Some(value) = source(secret) {
+        // Any other key in the file is not this one.
+        return if text.contains(&*value) {
+            cuts(path, text, &value, By::Source, &[])
+        } else {
+            Found::No
         };
-        let mut keys = scan::keys(&file, text.as_bytes());
-        keys.retain(|k| k.rule == secret.kind);
-        match &keys[..] {
-            [] => {}
-            [key] => return Found::Yes(key.cuts()),
-            _ => unsure = true,
-        }
     }
-    if unsure || secret.name.is_empty() && secret.kind.is_empty() {
-        Found::Unsure
-    } else {
-        Found::No
+    match &of_kind(path, text, secret)[..] {
+        [] if secret.name.is_empty() && secret.kind.is_empty() => Found::Unsure,
+        [] => Found::No,
+        // One with a name of its own is another secret.
+        [key] if secret.name.is_empty() || key.name().is_none() => Found::Yes(By::Kind, key.cuts()),
+        _ => Found::Unsure,
     }
 }
 
-/// Every place where `value` stands.
-fn cuts(path: &Path, text: &str, value: &str) -> Found {
+/// The value it has in the file it came from.
+fn source(secret: &Secret<'_>) -> Option<Zeroizing<String>> {
+    if secret.name.is_empty() {
+        return None;
+    }
+    let data = scan::read(Path::new(secret.from))?;
+    let text = std::str::from_utf8(&data).ok()?;
+    let value = one_value(text, &named(text, secret.name))?;
+    (value.len() >= SHORT).then(|| Zeroizing::new(value.to_owned()))
+}
+
+fn of_kind(path: &Path, text: &str, secret: &Secret<'_>) -> Vec<scan::Key> {
+    let file = scan::File {
+        path: path.to_owned(),
+        root: path.parent().unwrap_or(path).into(),
+    };
+    let mut keys = scan::keys(&file, text.as_bytes());
+    keys.retain(|k| k.rule == secret.kind);
+    keys
+}
+
+/// Every place where `value` stands. `named`: those with the secret's own name.
+fn cuts(path: &Path, text: &str, value: &str, by: By, named: &[Range<usize>]) -> Found {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let cut = |(at, _): (usize, &str)| {
-        let hit = at..at + value.len();
+    let mut all = named.to_vec();
+    if value.len() >= SHORT {
+        for (at, _) in text.match_indices(value) {
+            let hit = at..at + value.len();
+            if named.contains(&hit) {
+                continue;
+            }
+            // Another setting can have the same value, such as `postgres`, and is not to go with it.
+            let before = text[..at].trim_end_matches(['"', '\'', ' ', '\t']);
+            if by == By::Name && before.ends_with(['=', ':']) {
+                return Found::Unsure;
+            }
+            all.push(hit);
+        }
+    }
+    let cut = |hit: &Range<usize>| {
         // Within a longer word it is something else, or not all of the secret.
-        let place = place::place(&name, text, &hit).filter(|p| p.value == hit);
+        let place = place::place(&name, text, hit).filter(|p| p.value == *hit);
         place
             .map(|p| p.cut)
-            .or_else(|| place::only_key(&name, text, &hit))
+            .or_else(|| place::only_key(&name, text, hit))
     };
-    Found::Yes(text.match_indices(value).map(cut).collect())
+    Found::Yes(by, all.iter().map(cut).collect())
 }
 
 /// The value, when all of these are the same.
@@ -190,8 +253,8 @@ mod tests {
         let done = take_out(file, &secret);
         let now = std::fs::read_to_string(file).unwrap();
         match done {
-            Ok(()) => {
-                assert!(is_out(file, &secret), "{now}");
+            Ok(by) => {
+                assert!(is_out(file, &secret, by), "{now}");
                 Ok(now)
             }
             Err(e) => {
@@ -285,9 +348,47 @@ mod tests {
         };
         // A file that is gone or no text says nothing.
         std::fs::write(&file, b"DB_PASS=\0").unwrap();
-        assert!(!is_in(&file, &secret) && !is_out(&file, &secret));
+        assert!(known_by(&file, &secret).is_none());
+        assert!(By::ALL.iter().all(|by| !is_out(&file, &secret, *by)));
         std::fs::remove_file(&file).unwrap();
-        assert!(!is_in(&file, &secret) && !is_out(&file, &secret));
+        assert!(known_by(&file, &secret).is_none());
+        assert!(By::ALL.iter().all(|by| !is_out(&file, &secret, *by)));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn another_setting_or_key_never_goes_with_it() {
+        let d = folder("others");
+        let (file, none) = (d.join("copy.env"), Path::new(""));
+        let same = "DB_USER=postgres\nDB_PASS=postgres\n";
+        let why = out(&file, same, "DB_PASS", "", none).unwrap_err();
+        assert!(why.contains("not clear"));
+        let short = out(&file, "PORT=1234\nDB_PASS=1234\n", "DB_PASS", "", none);
+        assert_eq!(short, Ok("PORT=1234\n".into()));
+
+        let key = |end: &str| format!("sk_{}_{}{end}", "live", "a1B2c3D4e5F6".repeat(2));
+        let two = format!("STRIPE_KEY={}\nSTRIPE_KEY_2={}\n", key("A"), key("B"));
+        let rest = format!("STRIPE_KEY_2={}\n", key("B"));
+        let kind = "stripe-live-key";
+        assert_eq!(out(&file, &two, "STRIPE_KEY", kind, none), Ok(rest.clone()));
+        assert!(out(&file, &rest, "STRIPE_KEY", kind, none).is_err());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_secret_is_not_said_to_be_gone_because_its_source_is() {
+        let d = folder("source-gone");
+        let (source, file) = (d.join(".env"), d.join("tmp.x3"));
+        std::fs::write(&source, format!("DB_PASS={VALUE}\n")).unwrap();
+        std::fs::write(&file, format!("{VALUE}\n")).unwrap();
+        let secret = Secret {
+            name: "DB_PASS",
+            kind: "",
+            from: source.to_str().unwrap(),
+        };
+        assert_eq!(known_by(&file, &secret), Some(By::Source));
+        std::fs::write(&source, "PORT=1\n").unwrap();
+        assert!(!is_out(&file, &secret, By::Source));
         std::fs::remove_dir_all(d).unwrap();
     }
 

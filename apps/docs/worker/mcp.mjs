@@ -211,7 +211,9 @@ export function readPage(page, anchor, maxTokens) {
   const head =
     `# ${page.title}${anchor ? ` › ${parts[0].heading}` : ""}\n\n` +
     `Source: ${anchor ? `${page.url}#${anchor}` : page.url}\n` +
-    `Plans: ${page.plans.join(", ")}. Runs: ${page.runs.join(", ")}.${page.status ? ` Status: ${page.status}.` : ""}\n\n` +
+    `Plans: ${page.plans.join(", ")}. Runs: ${page.runs.join(", ")}.${page.status ? ` Status: ${page.status}.` : ""}${
+      page.coming_in ? ` Coming in ${page.coming_in}, not released yet.` : ""
+    }\n\n` +
     (anchor ? "" : `${page.description}\n\n`);
   let markdown = head;
   let used = approxTokens(head);

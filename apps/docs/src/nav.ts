@@ -36,6 +36,7 @@ export const SECTIONS: NavSection[] = [
           { route: "/get-started/connect-an-agent/" },
           { route: "/get-started/authorize-an-app/" },
           { route: "/get-started/cloud-and-self-hosted/" },
+          { route: "/get-started/plans/" },
           { route: "/get-started/locksmith-cloud/" },
         ],
       },
@@ -53,10 +54,20 @@ export const SECTIONS: NavSection[] = [
           { route: "/secrets/add-and-edit-secrets/" },
           { route: "/secrets/run-with-secrets/" },
           { route: "/secrets/share-links/" },
-          { route: "/secrets/kubernetes-sync/" },
-          { route: "/secrets/point-in-time-recovery/" },
           { route: "/secrets/access-requests/" },
+        ],
+      },
+      {
+        title: "Sync",
+        items: [{ route: "/secrets/sync-to-other-systems/" }, { route: "/secrets/kubernetes-sync/" }],
+      },
+      {
+        title: "Protect",
+        items: [
+          { route: "/secrets/secret-scanning/" },
+          { route: "/secrets/secret-rotation/" },
           { route: "/secrets/dynamic-secrets/" },
+          { route: "/secrets/point-in-time-recovery/" },
         ],
       },
     ],
@@ -82,9 +93,34 @@ export const SECTIONS: NavSection[] = [
       {
         title: "Control",
         items: [
+          { route: "/agent-gateway/limits-and-approvals/" },
           { route: "/agent-gateway/agent-policy/" },
           { route: "/agent-gateway/workload-identity/" },
           { route: "/agent-gateway/audit-log/" },
+        ],
+      },
+    ],
+  },
+  {
+    id: "users-and-access",
+    title: "Users and access",
+    blurb: "Users, roles and groups, who approves a change, notifications and security monitoring.",
+    groups: [
+      {
+        title: "Users",
+        items: [
+          { route: "/users-and-access/users-and-roles/" },
+          { route: "/users-and-access/groups/" },
+          { route: "/users-and-access/custom-roles/" },
+          { route: "/users-and-access/linked-workspaces/" },
+        ],
+      },
+      {
+        title: "Oversight",
+        items: [
+          { route: "/users-and-access/change-approvals/" },
+          { route: "/users-and-access/notifications/" },
+          { route: "/users-and-access/security-monitoring/" },
         ],
       },
     ],

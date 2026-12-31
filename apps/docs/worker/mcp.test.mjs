@@ -15,6 +15,7 @@ const page = (route, title, body, extra = {}) => ({
   plans: [],
   runs: [],
   status: null,
+  since: null,
   updated: null,
   body,
   ...extra,
@@ -253,4 +254,10 @@ test("clients are counted per IPv4 address and per IPv6 /64", () => {
   assert.equal(clientKey("2001:db8:0:5::9"), "2001:db8:0:5");
   assert.equal(clientKey("::1"), "0:0:0:0");
   assert.equal(clientKey(null), "unknown");
+});
+
+test("a page about a coming release says it is not out yet", () => {
+  const waits = { ...INDEX.pages[0], coming_in: "0.2.0" };
+  assert.match(readPage(waits, "", 1000).markdown, /Coming in 0\.2\.0, not released yet\./);
+  assert.doesNotMatch(readPage(INDEX.pages[0], "", 1000).markdown, /not released yet/);
 });

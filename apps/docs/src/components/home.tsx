@@ -1,4 +1,15 @@
-import { ArrowRight, Bot, Cloud, KeyRound, Network, ScrollText, Server, ShieldCheck, Terminal } from "lucide-react";
+import {
+  ArrowRight,
+  Bot,
+  Cloud,
+  KeyRound,
+  Network,
+  ScrollText,
+  Server,
+  ShieldCheck,
+  Terminal,
+  Users,
+} from "lucide-react";
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@locksmith-hq/ui/item";
 import { Mark } from "@locksmith-hq/ui/mark";
 
@@ -33,6 +44,7 @@ const ICONS = {
   "get-started": KeyRound,
   secrets: ScrollText,
   "agent-gateway": Network,
+  "users-and-access": Users,
   "self-hosting": Server,
   reference: Terminal,
   security: ShieldCheck,

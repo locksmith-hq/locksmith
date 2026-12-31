@@ -6,6 +6,18 @@ export const PLANS = /** @type {const} */ (["free", "team", "enterprise"]);
 /** Where a page's feature runs. */
 export const RUNS = /** @type {const} */ (["cloud", "self-hosted"]);
 
+/**
+ * Whether a page's feature is still to come: its `since` (front matter, `0.2.0`) is a later version than `latest`, the
+ * newest release. Once that release is out the page stops saying so by itself.
+ */
+export function isUpcoming(since, latest) {
+  if (!since) return false;
+  const parts = (v) => v.split("-")[0].split(".").map(Number);
+  const [a, b] = [parts(since), parts(latest)];
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return false;
+}
+
 /** Heading anchors as GitHub makes them, so links work on GitHub and on the site. */
 export function slug(text) {
   return String(text)

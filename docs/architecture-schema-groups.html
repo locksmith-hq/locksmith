@@ -71,7 +71,7 @@
 <body>
   <div class="frame">
     <h1>Groups and access: who may open a project, its production and each key</h1>
-    <p class="note">Read from <code>services/control-plane/migrations</code> (0035, 0043, 0045, 0055, 0197, 0198). Every table carries <code>org_id</code> under forced row-level security. A project role, a production pass or a per-key grant names exactly one user or one group, never both. An access grant with no <code>environment_id</code> (0055) covers every environment of its project, new ones included. A yes to an access request (0198) writes access grants, or agent grants, that carry its <code>request_id</code>; they always end.</p>
+    <p class="note">Read from <code>services/control-plane/migrations</code> (0035, 0043, 0045, 0055, 0197, 0198, 0201). Every table carries <code>org_id</code> under forced row-level security. A project role, a production pass or a per-key grant names exactly one user or one group, never both. An access grant with no <code>environment_id</code> (0055) covers every environment of its project, new ones included. A yes to an access request (0198) writes access grants, or agent grants, that carry its <code>request_id</code>; they always end. <code>asked_first</code> (0201) is the user's manager, when they were told before the others who may answer, and <code>ask_others_at</code> is when those are told.</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>
       <a href="architecture.html">Architecture</a>

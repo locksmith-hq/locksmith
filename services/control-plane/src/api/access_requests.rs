@@ -11,6 +11,10 @@
 //! - For an MCP server its stewards and the workspace's owners and admins answer, and a yes writes an access rule
 //!   ([`crate::mcp_access`], read last) in place of grants. An agent names a server and hears the same whether or not
 //!   the workspace has one like that; its user sees which it is.
+//! - Where the build knows who a user reports to ([`ProjectAccessSource::manager_of`]), their manager may answer too, for
+//!   what the manager may use themselves outside production ([`Me::gives_as_manager`]), and is asked first
+//!   ([`ask_first`]). With no manager, or one who may not give it, the others are asked at once; otherwise when the
+//!   manager has not answered for [`OTHERS_AFTER`] or leaves ([`ask_others_due`]).
 //!
 //! Who is told that a request waits comes from the database (`access_request_approvers`), which has to agree with
 //! [`Me::stand`].
@@ -61,6 +65,10 @@ const DENIED_FOR: &str = "1 hour";
 /// How long a request waits for an answer: an agent's a day, a user's a week.
 const AGENT_WAITS: &str = "24 hours";
 const USER_WAITS: &str = "7 days";
+/// How long a manager who was asked first has before the others are asked too.
+const OTHERS_AFTER: &str = "4 hours";
+/// The most waiting requests of a manager's reports that one list looks at.
+const MAX_OF_REPORTS: i64 = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -180,13 +188,20 @@ pub struct AccessRequest {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub closes_at: OffsetDateTime,
+    /// Public id of the user's manager, when they were asked before the others who may answer. Only while the request waits.
+    pub asked_first: Option<String>,
+    pub asked_first_name: Option<String>,
+    /// When the others are asked too; unset when they were already. Only while the request waits.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub others_asked_at: Option<OffsetDateTime>,
     /// Public id of the user who approved or denied it.
     pub decided_by: Option<String>,
     pub decided_by_name: Option<String>,
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
     pub decided_at: Option<OffsetDateTime>,
-    /// Why whoever approved it was allowed to: `own_agent`, `project_admin`, `steward` (of the MCP server) or `owner`.
+    /// Why whoever approved it was allowed to: `own_agent`, `manager` (of the user it is for), `project_admin`, `steward` (of the MCP server) or `owner`.
     pub basis: Option<String>,
     /// What they wrote with the answer.
     pub note: String,
@@ -216,6 +231,9 @@ pub struct AccessRequest {
     user_key: Option<Uuid>,
     #[serde(skip)]
     decided_by_key: Option<Uuid>,
+    /// The caller may answer it as the manager of the user it is for, and in no other way.
+    #[serde(skip)]
+    as_manager: bool,
 }
 
 impl AccessRequest {
@@ -251,6 +269,10 @@ macro_rules! cols {
            coalesce(e.production, false) AS production, r.server_id, coalesce(s.display_name, r.server_name) AS \
            server_name, s.catalog_key, s.icon, r.risk_max, r.can_change, r.minutes, r.reason, r.user_id, r.agent_id, r.agent_name, r.extends_id, \
            r.created_at, r.closes_at, r.decided_by, r.decided_at, r.basis, r.decision_note, r.ends_at, r.ended_at, \
+           CASE WHEN r.state = 'open' AND r.closes_at > now() THEN r.ask_others_at END AS ask_others_at, \
+           CASE WHEN r.state = 'open' AND r.closes_at > now() THEN f.public_id END AS asked_first_public_id, \
+           CASE WHEN r.state = 'open' AND r.closes_at > now() THEN coalesce(nullif(f.display_name, ''), f.email) END \
+             AS asked_first_name, \
            u.public_id AS user_public_id, coalesce(nullif(u.display_name, ''), u.email) AS user_name, \
            d.public_id AS decided_by_public_id, coalesce(nullif(d.display_name, ''), d.email) AS decided_by_name, \
            coalesce((SELECT jsonb_agg(jsonb_build_object('id', i.secret_id, 'name', i.secret_name) \
@@ -260,7 +282,8 @@ macro_rules! cols {
          LEFT JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id \
          LEFT JOIN environments e ON e.org_id = r.org_id AND e.id = r.environment_id \
          LEFT JOIN mcp_servers s ON s.org_id = r.org_id AND s.id = r.server_id \
-         LEFT JOIN users u ON u.id = r.user_id LEFT JOIN users d ON d.id = r.decided_by "
+         LEFT JOIN users u ON u.id = r.user_id LEFT JOIN users d ON d.id = r.decided_by \
+         LEFT JOIN users f ON f.id = r.asked_first "
     };
 }
 
@@ -303,6 +326,9 @@ fn from_row(r: &sql::PgRow) -> sql::Result<AccessRequest> {
         extends_id: r.try_get("extends_id")?,
         created_at: utc(r, "created_at")?,
         closes_at: utc(r, "closes_at")?,
+        asked_first: r.try_get("asked_first_public_id")?,
+        asked_first_name: r.try_get("asked_first_name")?,
+        others_asked_at: super::agents::optional_utc(r, "ask_others_at")?,
         decided_by: r.try_get("decided_by_public_id")?,
         decided_by_name: r.try_get("decided_by_name")?,
         decided_at: super::agents::optional_utc(r, "decided_at")?,
@@ -319,6 +345,7 @@ fn from_row(r: &sql::PgRow) -> sql::Result<AccessRequest> {
         can_end: false,
         user_key: r.try_get("user_id")?,
         decided_by_key: r.try_get("decided_by")?,
+        as_manager: false,
     })
 }
 
@@ -352,6 +379,8 @@ struct Me {
     production: BTreeMap<Uuid, bool>,
     /// The MCP servers whose steward group they are in.
     stewards: Vec<Uuid>,
+    /// The users who report to them.
+    reports: Vec<Uuid>,
     source: Arc<dyn ProjectAccessSource>,
 }
 
@@ -369,13 +398,37 @@ impl Me {
         .bind(caller.user)
         .fetch_all(&mut *c)
         .await?;
+        let reports = match caller.user {
+            Some(me) => source.reports_of(c, caller.org_id, me).await?,
+            None => Vec::new(),
+        };
         Ok(Self {
             caller,
             reach: access.reach(c).await?,
             production: BTreeMap::new(),
             stewards,
+            reports,
             source,
         })
+    }
+
+    /// Reads anew whether the user the request is for reports to them, before they answer it.
+    async fn check_report(&mut self, c: &mut PgConnection, request: Uuid) -> Result<(), ApiError> {
+        let user: Option<Option<Uuid>> =
+            sql::query_scalar("SELECT user_id FROM access_requests WHERE id = $1")
+                .bind(request)
+                .fetch_optional(&mut *c)
+                .await?;
+        let (Some(me), Some(Some(user))) = (self.caller.user, user) else {
+            return Ok(());
+        };
+        let source = self.source.clone();
+        let manager = source.manager_of(c, self.caller.org_id, user).await?;
+        self.reports.retain(|u| *u != user);
+        if manager == Some(me) {
+            self.reports.push(user);
+        }
+        Ok(())
     }
 
     /// Whether they set the access rules of every MCP server.
@@ -494,6 +547,96 @@ impl Me {
         }
     }
 
+    /// Whether the request waits for them as the manager of the user it is for: they may give what they may use
+    /// themselves by a role or a lasting grant, and never production, a restricted secret or tools that delete. Those
+    /// take whoever may give them to anyone ([`Self::may_give`]).
+    async fn gives_as_manager(
+        &self,
+        c: &mut PgConnection,
+        r: &AccessRequest,
+    ) -> Result<bool, ApiError> {
+        let (Some(me), Some(user)) = (self.caller.user, r.user_key) else {
+            return Ok(false);
+        };
+        if user == me
+            || r.state != AccessRequestState::Open
+            || r.needs_code
+            || !self.reports.contains(&user)
+        {
+            return Ok(false);
+        }
+        if let Some(asked) = &r.server {
+            let (Some(id), Some(who)) = (asked.id, r.asked_for()) else {
+                return Ok(false);
+            };
+            let server = mcp_servers::load_server(c, id, false).await?;
+            return mcp_servers::has_what_it_opens(
+                c,
+                &self.source,
+                self.caller.org_id,
+                &server,
+                me,
+                who,
+                asked.risk_max,
+            )
+            .await;
+        }
+        let Some((project, environment)) = r.place() else {
+            return Ok(false);
+        };
+        let facts = still_there(c, r).await?;
+        if facts.len() != r.items.len() || facts.iter().any(|f| f.restricted || f.production) {
+            return Ok(false);
+        }
+        if facts.is_empty() {
+            let restricted: bool = sql::query_scalar(
+                "SELECT restricted OR EXISTS (SELECT 1 FROM secrets s WHERE s.environment_id = e.id AND s.restricted) \
+                 FROM environments e WHERE e.id = $1",
+            )
+            .bind(environment)
+            .fetch_one(&mut *c)
+            .await?;
+            if restricted {
+                return Ok(false);
+            }
+        }
+        let access = Access::for_caller(self.source.clone(), self.caller);
+        let mut lasting = Self {
+            caller: self.caller,
+            reach: access.lasting_reach(c).await?,
+            production: BTreeMap::new(),
+            stewards: Vec::new(),
+            reports: Vec::new(),
+            source: self.source.clone(),
+        };
+        lasting
+            .has(c, project, environment, &facts, r.can_change)
+            .await
+    }
+
+    /// The requests that wait for them as a manager.
+    async fn waits_as_manager(&self, c: &mut PgConnection) -> Result<Vec<Uuid>, ApiError> {
+        if self.reports.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = sql::query(concat!(
+            cols!(),
+            "WHERE r.state = 'open' AND r.closes_at > now() AND r.user_id = ANY($1) ORDER BY r.id DESC LIMIT $2"
+        ))
+        .bind(&self.reports)
+        .bind(MAX_OF_REPORTS)
+        .fetch_all(&mut *c)
+        .await?;
+        let mut out = Vec::new();
+        for row in &rows {
+            let r = from_row(row)?;
+            if self.gives_as_manager(c, &r).await? {
+                out.push(r.id);
+            }
+        }
+        Ok(out)
+    }
+
     /// Whether they have what their agent asks for, so their own yes is enough. For an MCP server: whether they could
     /// open it to the agent by hand.
     async fn has_all_of(
@@ -565,7 +708,9 @@ impl Me {
     /// Fills in what the caller may do with the request.
     async fn stand(&mut self, c: &mut PgConnection, r: &mut AccessRequest) -> Result<(), ApiError> {
         let mine = self.caller.user.is_some() && self.caller.user == r.user_key;
-        let manager = !mine && self.may_give(r);
+        let gives_any = !mine && self.may_give(r);
+        r.as_manager = !gives_any && self.gives_as_manager(c, r).await?;
+        let answers = gives_any || r.as_manager;
         let own_agent = mine && r.agent_id.is_some();
         // Asked only of what waits for them: a decided request needs no look at their access.
         let has = own_agent && r.state.waits() && self.has_all_of(c, r).await?;
@@ -574,25 +719,26 @@ impl Me {
         let open = r.state == AccessRequestState::Open;
         let draft = r.state == AccessRequestState::Draft;
         let active = r.state == AccessRequestState::Active;
-        let to_own = manager && open && self.gives_to_own(c, r).await?;
-        r.can_approve = gives && (has || (manager && open && !to_own));
-        r.can_deny = (own_agent && draft) || (manager && open);
+        let to_own = answers && open && self.gives_to_own(c, r).await?;
+        r.can_approve = gives && (has || (answers && open && !to_own));
+        r.can_deny = (own_agent && draft) || (answers && open);
         r.can_send = gives && own_agent && draft && !has;
         r.can_withdraw = mine && r.state.waits();
         r.can_extend = mine && active;
         r.can_end = active
             && (mine
-                || manager
+                || gives_any
                 || (self.caller.user.is_some() && r.decided_by_key == self.caller.user)
                 || (r.agent_id.is_some() && self.caller.has(Permission::AgentsStop)));
         Ok(())
     }
 
-    /// Whether the caller sees the request: it is theirs, they answered it, they may give access in its project, or it
-    /// gave an agent access and they may stop agents. An agent's request that its user has not sent is between those two.
+    /// Whether the caller sees the request: it is theirs, they answered it, they may give access in its project, it waits
+    /// for them as a manager, or it gave an agent access and they may stop agents. An agent's request that its user has not sent is between those two.
     fn sees(&self, r: &AccessRequest) -> bool {
         let me = self.caller.user;
         (me.is_some() && (r.user_key == me || r.decided_by_key == me))
+            || r.as_manager
             || (r.state != AccessRequestState::Draft && self.may_give(r))
             || (matches!(
                 r.state,
@@ -672,11 +818,54 @@ async fn load(
         .await?
         .ok_or_else(ApiError::not_found)?;
     let mut r = from_row(&row)?;
+    me.stand(c, &mut r).await?;
     if !me.sees(&r) {
         return Err(ApiError::not_found());
     }
-    me.stand(c, &mut r).await?;
     Ok(r)
+}
+
+/// Asks the manager of the user an open request is for before the others, when they may give it. Whoever reads the
+/// `access_request.sent` event that follows tells them alone (`notify::fanout`).
+async fn ask_first(
+    c: &mut PgConnection,
+    source: &Arc<dyn ProjectAccessSource>,
+    org_id: Uuid,
+    request: Uuid,
+) -> Result<(), ApiError> {
+    let row = sql::query(concat!(cols!(), "WHERE r.id = $1"))
+        .bind(request)
+        .fetch_one(&mut *c)
+        .await?;
+    let r = from_row(&row)?;
+    let Some(user) = r.user_key else {
+        return Ok(());
+    };
+    let Some(manager) = source.manager_of(c, org_id, user).await? else {
+        return Ok(());
+    };
+    if manager == user {
+        return Ok(());
+    }
+    let Some(mut me) = Me::user(c, source.clone(), org_id, manager).await? else {
+        return Ok(());
+    };
+    if !me.reports.contains(&user) {
+        me.reports.push(user);
+    }
+    if me.may_give(&r) || me.gives_as_manager(c, &r).await? {
+        sql::query(
+            "UPDATE access_requests SET asked_first = $2, ask_others_at = CASE WHEN EXISTS ( \
+               SELECT 1 FROM access_request_approvers($1) a WHERE a.user_id <> $2) THEN now() + $3::interval END \
+             WHERE id = $1",
+        )
+        .bind(request)
+        .bind(manager)
+        .bind(OTHERS_AFTER)
+        .execute(&mut *c)
+        .await?;
+    }
+    Ok(())
 }
 
 /// A request to make.
@@ -760,10 +949,28 @@ async fn open(
     let extends = ask.extends;
     let it = match ask.what {
         What::Secrets { .. } => {
-            check_secrets(c, source, org_id, &mut who, ask.what, ask.minutes, extends).await?
+            check_secrets(
+                c,
+                source.clone(),
+                org_id,
+                &mut who,
+                ask.what,
+                ask.minutes,
+                extends,
+            )
+            .await?
         }
         What::Server { named, risk } => {
-            check_server(c, source, org_id, &who, (named, risk), ask.minutes, extends).await?
+            check_server(
+                c,
+                source.clone(),
+                org_id,
+                &who,
+                (named, risk),
+                ask.minutes,
+                extends,
+            )
+            .await?
         }
     };
 
@@ -881,6 +1088,7 @@ async fn open(
     let event = audit::access_request_opened(who.actor, org_id, &about);
     audit::append(c, org_id, &event).await?;
     if !draft {
+        ask_first(c, &source, org_id, id).await?;
         let event = audit::access_request_sent(who.actor, org_id, &about);
         audit::append(c, org_id, &event).await?;
     }
@@ -1124,14 +1332,70 @@ pub(crate) async fn expire_due(c: &mut PgConnection, org_id: Uuid) -> Result<(),
     .await
 }
 
-/// Takes back every waiting request that is for `user`: they are leaving the workspace.
+/// Takes back every waiting request that is for `user`, and passes on those that wait for them as a manager: they are
+/// leaving the workspace.
 pub(crate) async fn withdraw_all_of(
     c: &mut PgConnection,
     org_id: Uuid,
     user: Uuid,
     actor: Actor,
 ) -> Result<(), sql::Error> {
-    close(c, org_id, actor, "withdrawn", Some(user)).await
+    close(c, org_id, actor, "withdrawn", Some(user)).await?;
+    ask_others(c, org_id, Some(user)).await
+}
+
+/// Asks the others who may answer where the manager who was asked first has not answered in time. Run by the fan-out.
+pub(crate) async fn ask_others_due(c: &mut PgConnection, org_id: Uuid) -> Result<(), sql::Error> {
+    ask_others(c, org_id, None).await
+}
+
+/// Asks the others about the open requests that wait for `manager`, else about those whose time has come. The service
+/// writes the event: that is how the fan-out knows that the manager was told before.
+async fn ask_others(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    manager: Option<Uuid>,
+) -> Result<(), sql::Error> {
+    let rows = sql::query(
+        "UPDATE access_requests SET ask_others_at = NULL \
+         WHERE state = 'open' AND ask_others_at IS NOT NULL AND closes_at > now() \
+           AND CASE WHEN $1::uuid IS NULL THEN ask_others_at <= now() ELSE asked_first = $1 END \
+         RETURNING id, project_id, environment_id, server_id, user_id, agent_id",
+    )
+    .bind(manager)
+    .fetch_all(&mut *c)
+    .await?;
+    for r in &rows {
+        let actor = Actor::Service(ls_audit::service::CONTROL_PLANE);
+        let event = audit::access_request_sent(actor, org_id, &facts_in(r)?);
+        audit::append(&mut *c, org_id, &event).await?;
+    }
+    Ok(())
+}
+
+/// When the workspace's next request has to go to the others; `None` when none waits for a manager.
+pub(crate) async fn others_due(
+    c: &mut PgConnection,
+    org_id: Uuid,
+) -> Result<Option<OffsetDateTime>, sql::Error> {
+    sql::query_scalar(
+        "SELECT min(ask_others_at) FROM access_requests \
+         WHERE org_id = $1 AND state = 'open' AND ask_others_at IS NOT NULL AND closes_at > now()",
+    )
+    .bind(org_id)
+    .fetch_one(c)
+    .await
+}
+
+fn facts_in(r: &sql::PgRow) -> Result<AccessRequestFacts, sql::Error> {
+    Ok(AccessRequestFacts {
+        request_id: r.try_get("id")?,
+        project_id: r.try_get("project_id")?,
+        environment_id: r.try_get("environment_id")?,
+        server_id: r.try_get("server_id")?,
+        user: r.try_get("user_id")?,
+        agent: r.try_get("agent_id")?,
+    })
 }
 
 /// Closes waiting requests: those of `user`, else those past their time.
@@ -1152,15 +1416,8 @@ async fn close(
     .fetch_all(&mut *c)
     .await?;
     for r in &rows {
-        let about = AccessRequestFacts {
-            request_id: r.try_get("id")?,
-            project_id: r.try_get("project_id")?,
-            environment_id: r.try_get("environment_id")?,
-            server_id: r.try_get("server_id")?,
-            user: r.try_get("user_id")?,
-            agent: r.try_get("agent_id")?,
-        };
-        let event = audit::access_request_decided(actor, org_id, &about, Code::new(state), None);
+        let event =
+            audit::access_request_decided(actor, org_id, &facts_in(r)?, Code::new(state), None);
         audit::append(&mut *c, org_id, &event).await?;
     }
     Ok(())
@@ -1201,7 +1458,7 @@ pub struct NewAccessRequest {
     operation_id = "create_access_request",
     tag = "access requests",
     summary = "Ask for access to secrets, a whole environment or an MCP server, for a while",
-    description = "For the caller, and so for the agents that follow them. The project's admins (for an MCP server its stewards) and the workspace's owners and admins are told, and any of them may answer. A request for an MCP server that would open no more tools is refused (`409`). Asking again for what already waits answers the same request (`200`). `404` for a secret or environment the caller does not see, `409` when they have the access already or were denied it in the last hour, `429` with 20 requests waiting.",
+    description = "For the caller, and so for the agents that follow them. The project's admins (for an MCP server its stewards) and the workspace's owners and admins may answer. Where the workspace knows who the caller's manager is and they may use it themselves (never production, a restricted secret or `destructive`), the manager may too and is asked first, the others after four hours; otherwise everyone who may answer is asked at once. A request for an MCP server that would open no more tools is refused (`409`). Asking again for what already waits answers the same request (`200`). `404` for a secret or environment the caller does not see, `409` when they have the access already or were denied it in the last hour, `429` with 20 requests waiting.",
     request_body = NewAccessRequest,
     responses(
         (status = 201, description = "Asked", body = AccessRequest, headers(("Location" = String, description = "URL of the new resource"))),
@@ -1562,11 +1819,11 @@ pub struct AccessRequestListParams {
 }
 
 /// As [`Me::may_give`]: `$2` the projects where they may give access (null: all of them), `$7` whether they answer for
-/// every MCP server, `$8` the servers they are a steward of.
+/// every MCP server, `$8` the servers they are a steward of, `$9` what waits for them as a manager.
 macro_rules! may_give {
     () => {
-        "CASE WHEN r.server_name IS NULL THEN $2::uuid[] IS NULL OR r.project_id = ANY($2) \
-              ELSE $7 OR coalesce(r.server_id = ANY($8), false) END"
+        "(CASE WHEN r.server_name IS NULL THEN $2::uuid[] IS NULL OR r.project_id = ANY($2) \
+              ELSE $7 OR coalesce(r.server_id = ANY($8), false) END OR r.id = ANY($9))"
     };
 }
 
@@ -1576,7 +1833,7 @@ macro_rules! may_give {
     operation_id = "list_access_requests",
     tag = "access requests",
     summary = "List requests for access",
-    description = "Newest first: the caller's own, their agents', those they answered, and, for a project's admins, an MCP server's stewards and the workspace's owners and admins, those they may answer. An agent's request that its user has not sent on is shown to that user alone.",
+    description = "Newest first: the caller's own, their agents', those they answered, and, for a project's admins, an MCP server's stewards, the workspace's owners and admins and a user's manager, those they may answer. An agent's request that its user has not sent on is shown to that user alone.",
     params(AccessRequestListParams),
     responses(
         (status = 200, description = "A page of requests", body = Paged<AccessRequest>),
@@ -1602,6 +1859,7 @@ pub async fn list(
                     let mine = me.reach.scope.projects.keys().copied();
                     mine.filter(|p| me.manages(*p)).collect()
                 });
+                let from_reports = me.waits_as_manager(c).await?;
                 let rows = sql::query(concat!(
                     cols!(),
                     "WHERE ($3::uuid IS NULL OR r.id < $3) \
@@ -1628,6 +1886,7 @@ pub async fn list(
                 .bind(params.waiting)
                 .bind(me.runs_servers())
                 .bind(&me.stewards)
+                .bind(from_reports)
                 .fetch_all(&mut *c)
                 .await?;
                 let mut out = Vec::with_capacity(rows.len());
@@ -1724,6 +1983,7 @@ pub async fn send(
                 .bind(waits(r.agent_id))
                 .execute(&mut *c)
                 .await?;
+                ask_first(c, &source, org.org_id, request_id).await?;
                 let event = audit::access_request_sent(org.actor(), org.org_id, &r.facts());
                 audit::append(c, org.org_id, &event).await?;
                 load(c, &mut me, request_id, false).await
@@ -1761,7 +2021,7 @@ pub struct AccessAnswer {
     operation_id = "decide_access_request",
     tag = "access requests",
     summary = "Approve or deny a request for access",
-    description = "By a project's admin (for an MCP server one of its stewards) or a workspace owner or admin, and never by the user it is for; an agent's own user approves it when they have the access themselves. The access starts at once, is for exactly what was asked, and ends after `minutes`, or the time asked for. Approving access to production, or to an MCP server's `destructive` tools, takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). `409` when it was answered already.",
+    description = "By a project's admin (for an MCP server one of its stewards), a workspace owner or admin, or the manager of the user it is for where they may use it themselves outside production, and never by the user it is for; an agent's own user approves it when they have the access themselves. The access starts at once, is for exactly what was asked, and ends after `minutes`, or the time asked for. Approving access to production, or to an MCP server's `destructive` tools, takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). `409` when it was answered already.",
     params(("request_id" = Uuid, Path, description = "Request id")),
     request_body = AccessAnswer,
     responses(
@@ -1796,6 +2056,7 @@ pub async fn decide(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let mut me = Me::read(c, &access, source.clone()).await?;
+                me.check_report(c, request_id).await?;
                 let r = load(c, &mut me, request_id, true).await?;
                 if !r.state.waits() {
                     return Err(answered());
@@ -1912,6 +2173,8 @@ async fn give(
         Permission::ProjectsAll
     }) {
         Code::new("owner")
+    } else if r.as_manager {
+        Code::new("manager")
     } else if r.server.is_some() {
         Code::new("steward")
     } else {

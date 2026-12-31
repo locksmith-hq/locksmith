@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use axum::http::StatusCode;
 use common::mcp::*;
 use common::people::{Reply, World};
@@ -26,7 +28,10 @@ struct Desk {
 const TOOLS: [&str; 4] = ["fresh", "list_inbox", "purge", "send_email"];
 
 async fn desk(name: &str) -> Desk {
-    let w = world().await;
+    desk_in(world().await, name).await
+}
+
+async fn desk_in(w: World, name: &str) -> Desk {
     let org = workspace(&w, name).await.id;
     let sam = member(&w, org, "sam", "member").await;
     let dana = member(&w, org, "dana", "member").await;
@@ -548,4 +553,46 @@ async fn a_request_is_for_secrets_or_for_a_server() {
         .post("/internal/v1/gateway/access-requests", both)
         .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.text);
+}
+
+/// Nora is Dana's manager. She may give what her own agents have on the server by its lasting rules.
+#[tokio::test]
+async fn a_manager_gives_what_their_own_agents_have_and_never_deletes() {
+    let managed = Arc::new(ManagedAccess::default());
+    let s = desk_in(world_managed(managed.clone()).await, "mcp-ask-manager").await;
+    let [dana, nora] = [s.w.person("dana").await.id, s.w.person("nora").await.id];
+    managed.reports(dana, nora);
+
+    // Her agents have nothing there yet: the server's stewards and the owners are asked at once.
+    let r = s.ask("dana", "read", 60).await.expect(StatusCode::CREATED);
+    let request = id(&r.body);
+    assert_eq!(r.body["asked_first"], Value::Null);
+    assert_eq!(s.told("nora").await, [] as [String; 0]);
+    assert_eq!(s.told("sam").await.len(), 1);
+    s.get("nora", request).await.expect(StatusCode::NOT_FOUND);
+    s.act("dana", request, "withdraw", json!({}))
+        .await
+        .expect(StatusCode::OK);
+
+    let person = s.w.user_public(nora).await;
+    let up_to = json!({ "subject_kind": "user", "subject_id": person, "tools": "risk", "risk_max": "read", "effect": "allow" });
+    rule(&s.w, s.org, s.mail, up_to).await;
+    let r = s.ask("dana", "read", 90).await.expect(StatusCode::CREATED);
+    let request = id(&r.body);
+    assert!(r.body["asked_first"].is_string(), "{}", r.body);
+    assert_eq!(s.told("nora").await.len(), 1);
+    assert_eq!(s.told("sam").await.len(), 1, "not told of this one yet");
+    assert_eq!(s.waiting_for("nora").await, [request]);
+    let r = s.approve("nora", request).await.expect(StatusCode::OK);
+    assert_eq!(r.body["basis"], "manager");
+    assert_eq!(s.tools(s.laptop).await, names(&["list_inbox"]));
+
+    // Changes are more than she has, and deleting is never a manager's to give.
+    for risk in ["write", "destructive"] {
+        let r = s.ask("dana", risk, 60).await.expect(StatusCode::CREATED);
+        assert_eq!(r.body["asked_first"], Value::Null, "{risk}");
+        s.approve("nora", id(&r.body))
+            .await
+            .expect(StatusCode::NOT_FOUND);
+    }
 }

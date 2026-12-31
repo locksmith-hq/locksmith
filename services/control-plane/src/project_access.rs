@@ -269,6 +269,15 @@ impl Reach {
 /// The unexpired grants of one person, to them or to one of their groups. A grant to one of their agents is that agent's
 /// alone ([`given_to_agent`]).
 pub async fn grants_of(c: &mut PgConnection, user: Option<Uuid>) -> Result<Vec<Granted>, ApiError> {
+    grants(c, user, true).await
+}
+
+/// As [`grants_of`]; without `requested`, only those that no access request gave.
+async fn grants(
+    c: &mut PgConnection,
+    user: Option<Uuid>,
+    requested: bool,
+) -> Result<Vec<Granted>, ApiError> {
     let Some(user) = user else {
         return Ok(Vec::new());
     };
@@ -281,9 +290,11 @@ pub async fn grants_of(c: &mut PgConnection, user: Option<Uuid>) -> Result<Vec<G
            AND e.org_id = g.org_id AND e.project_id = g.project_id \
          WHERE (g.expires_at IS NULL OR g.expires_at > now()) \
          AND (g.environment_id IS NOT NULL OR e.id IS NOT NULL) AND g.agent_id IS NULL \
+         AND ($2 OR g.request_id IS NULL) \
          AND (g.user_id = $1 OR g.group_id IN (SELECT group_id FROM group_members WHERE user_id = $1))",
     )
     .bind(user)
+    .bind(requested)
     .fetch_all(c)
     .await?;
     Ok(rows
@@ -379,6 +390,28 @@ pub trait ProjectAccessSource: Send + Sync {
     ) -> AccessFuture<'a, ()> {
         Box::pin(async { Ok(()) })
     }
+
+    /// The member `user` reports to now, who is asked first when they ask for access. `None` when they have no manager
+    /// who can answer. The open build knows of none.
+    fn manager_of<'a>(
+        &'a self,
+        _c: &'a mut PgConnection,
+        _org_id: Uuid,
+        _user: Uuid,
+    ) -> AccessFuture<'a, Option<Uuid>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// The members who report to `user`, for lists. It may be a little behind [`Self::manager_of`], which is what an
+    /// answer to a request is checked with.
+    fn reports_of<'a>(
+        &'a self,
+        _c: &'a mut PgConnection,
+        _org_id: Uuid,
+        _user: Uuid,
+    ) -> AccessFuture<'a, Vec<Uuid>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 /// What an invite gives besides its workspace role, as the `invites.access` column keeps it (migration 0089): groups
@@ -471,8 +504,17 @@ impl Access {
 
     /// The caller's roles and grants.
     pub async fn reach(&self, c: &mut PgConnection) -> Result<Reach, ApiError> {
+        self.reach_with(c, true).await
+    }
+
+    /// The caller's reach without what they were given for a while on an access request.
+    pub(crate) async fn lasting_reach(&self, c: &mut PgConnection) -> Result<Reach, ApiError> {
+        self.reach_with(c, false).await
+    }
+
+    async fn reach_with(&self, c: &mut PgConnection, requested: bool) -> Result<Reach, ApiError> {
         let scope = self.scope(c).await?;
-        let mut grants = grants_of(c, self.caller.user).await?;
+        let mut grants = grants(c, self.caller.user, requested).await?;
         grants.retain(|g| scope.within(g.project_id));
         Ok(Reach { scope, grants })
     }

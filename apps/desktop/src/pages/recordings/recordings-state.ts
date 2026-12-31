@@ -95,6 +95,9 @@ export const STATUS: Record<State, { label: string; variant: "default" | "destru
   cut: { label: "Inactive", variant: "outline" },
 };
 
+/** Whether its status is one of these, named as the list names them. */
+export const isIn = (r: Parameters<typeof stateOf>[0], picked: string[]) => picked.includes(STATUS[stateOf(r)].label);
+
 export type Secret = "sent" | "read" | "maybe" | "denied" | "blocked";
 /** As a filter names them, the worst first. */
 export const SECRETS: Record<Secret, string> = {

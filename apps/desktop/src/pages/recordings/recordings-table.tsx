@@ -137,8 +137,9 @@ const ROOM = {
 };
 
 export interface RecordingsTableProps<R extends Listed> {
-  /** All that are loaded. The one that was active last comes first. */
+  /** All that are loaded. The one that was active last comes first, unless they are `ordered` already. */
   rows: Conversation<R>[];
+  ordered?: boolean;
   at: At;
   onAt: (at: At) => void;
   /** Opens one. With `href` its name is a link, and this only prepares that. */
@@ -154,7 +155,10 @@ export interface RecordingsTableProps<R extends Listed> {
 
 export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
   const { at, machine, href, noun = "recordings" } = p;
-  const rows = useMemo(() => [...p.rows].sort((a, b) => Date.parse(b.last_at) - Date.parse(a.last_at)), [p.rows]);
+  const rows = useMemo(
+    () => (p.ordered ? p.rows : [...p.rows].sort((a, b) => Date.parse(b.last_at) - Date.parse(a.last_at))),
+    [p.rows, p.ordered],
+  );
   const now = useNow(rows.some((r) => ["recording", "idle"].includes(stateOf(r))));
   const pages = Math.max(1, Math.ceil(rows.length / at.size));
   // A filter can leave fewer pages than the one that was open.
@@ -207,7 +211,7 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
             ].filter(Boolean);
             const look = "line-clamp-2 text-left font-medium whitespace-normal wrap-anywhere";
             return (
-              <TableRow key={r.key} className="cursor-pointer" onClick={(e) => press(e, r)}>
+              <TableRow key={r.key} data-row={r.key} className="cursor-pointer" onClick={(e) => press(e, r)}>
                 <TableCell>
                   <div className={`flex min-w-44 gap-2.5 ${under.length ? "items-start" : "items-center"}`}>
                     <AgentIcon agent={r.agent} />

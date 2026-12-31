@@ -442,6 +442,37 @@ async fn an_agent_that_read_secrets_is_told_with_its_computer_and_a_link_to_the_
 }
 
 #[tokio::test]
+async fn a_secret_that_an_agent_sent_out_is_told_with_its_file_site_and_agent() {
+    let s = setup().await;
+    let text = |v: &str| ls_audit::Text::parse(v).unwrap();
+    let event = Event {
+        kind: kind::SECURITY_ALERT,
+        actor: Actor::Service(ls_audit::service::SECURITY),
+        target: Some(Target::Org(s.bob.org)),
+        outcome: outcome::OK,
+        attrs: Attrs::new()
+            .code(attr::RULE, Code::new("secret_sent"))
+            .text(Code::new("computer"), text("dana-laptop"))
+            .text(Code::new("agent"), text("Claude Code"))
+            .text(Code::new("file"), text("/p/.env"))
+            .text(attr::HOST, text("paste.example.com"))
+            .text(Code::new("recording_id"), text("rcd_12ab")),
+    };
+    ledger(&s.w, s.bob.org, event).await;
+    let page = inbox(&s.w).await;
+    let alerts = of_kind(&page, "security.alert");
+    assert_eq!(alerts.len(), 1, "{page}");
+    let a = alerts[0];
+    assert_eq!(a["title"], "Claude Code sent a secret to paste.example.com");
+    assert_eq!(a["level"], "urgent");
+    let p = &a["payload"];
+    assert_eq!(p["object_name"], "dana-laptop");
+    assert_eq!(p["secret_name"], "/p/.env");
+    assert_eq!(p["host"], "paste.example.com");
+    assert_eq!(p["link"], "/access/recordings/rcd_12ab");
+}
+
+#[tokio::test]
 async fn a_failing_audit_stream_reaches_the_owner_with_its_host() {
     let s = setup().await;
     let failing = Event {

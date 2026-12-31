@@ -1714,50 +1714,35 @@
         "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
       },
       {
-        "when": "An agent read a file with secrets",
-        "subject": "Action needed: An agent read secrets on dana-laptop",
-        "action": "Open in Locksmith",
+        "when": "An agent sent a secret out",
+        "subject": "Action needed: deploy-bot sent a secret to paste.example.com",
+        "action": "Open the recording",
         "workspace": "Acme",
         "product": "Security",
         "icon": "shield",
         "tone": "urgent",
-        "title": "An agent read secrets on dana-laptop",
-        "body": "It opened a file that holds secrets, so treat them as known to the agent and to the service that runs its model. Open the recording to see which file and why. If the agent did not need it, replace those secrets.",
+        "title": "deploy-bot sent a secret to paste.example.com",
+        "body": "If the secret is not meant for that site, replace it now. The recording shows why the agent sent it.",
         "rows": [
           [
             "Workspace",
             "Acme"
           ],
           [
-            "Computer",
-            "dana-laptop"
-          ],
-          [
-            "When",
-            "Thu, 03 Dec 2026 10:30:00 EST"
-          ]
-        ],
-        "href": "https://console.acme.test/#/access/computers",
-        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
-      },
-      {
-        "when": "An agent was refused a file with secrets",
-        "subject": "Action needed: An agent tried to read secrets on dana-laptop",
-        "action": "Open in Locksmith",
-        "workspace": "Acme",
-        "product": "Security",
-        "icon": "shield",
-        "tone": "urgent",
-        "title": "An agent tried to read secrets on dana-laptop",
-        "body": "The computer refused it, so nothing was read. Open the recording to see which file it wanted and what it was doing.",
-        "rows": [
-          [
-            "Workspace",
-            "Acme"
+            "Agent",
+            "deploy-bot"
           ],
           [
             "Computer",
             "dana-laptop"
+          ],
+          [
+            "File",
+            "/home/dana/invoices/.env"
+          ],
+          [
+            "Sent to",
+            "paste.example.com"
           ],
           [
             "When",

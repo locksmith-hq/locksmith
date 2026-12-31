@@ -1395,6 +1395,16 @@ pub fn describe(p: &Payload) -> Described {
                 "Security",
             )
         }
+        Kind::SecurityAlert if p.reason.as_deref() == Some(fanout::SECRET_SENT) => {
+            let site = p.host.as_deref().unwrap_or("another site");
+            words(
+                format!("{} sent a secret to {site}", acting_agent("An agent")),
+                "If the secret is not meant for that site, replace it now. The recording shows why the agent sent it."
+                    .to_owned(),
+                Level::Urgent,
+                "Security",
+            )
+        }
         Kind::SecurityAlert if fanout::of_a_computer(p.reason.as_deref()) => {
             let on = p.object_name.as_deref().unwrap_or("a computer");
             let (title, body) = match p.reason.as_deref() {

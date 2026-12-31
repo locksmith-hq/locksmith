@@ -316,8 +316,11 @@ pub fn details(p: &Payload) -> Vec<(&'static str, &str)> {
         .object_name
         .as_deref()
         .map(|name| (email::object_label(p), name));
-    let secret = p.secret_name.as_deref().map(|name| ("Secret", name));
-    let host = p.host.as_deref().map(|host| ("Host", host));
+    let secret = p
+        .secret_name
+        .as_deref()
+        .map(|name| (email::secret_label(p), name));
+    let host = p.host.as_deref().map(|host| (email::host_label(p), host));
     [actor, object, secret, host]
         .into_iter()
         .flatten()
@@ -328,7 +331,7 @@ pub fn details(p: &Payload) -> Vec<(&'static str, &str)> {
 /// console address.
 pub fn action(p: &Payload, console_url: Option<&str>) -> Option<(&'static str, String)> {
     let href = email::console_link(console_url, &p.link)?;
-    Some((email::button(p.kind), href))
+    Some((email::button(p), href))
 }
 
 #[cfg(test)]
@@ -392,6 +395,7 @@ mod tests {
                 Some("sign_in_failures"),
                 Some("denied_burst"),
                 Some("secret_read"),
+                Some("secret_sent"),
                 Some("recorder_quiet"),
                 Some("call"),
                 Some("given"),

@@ -11,16 +11,25 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 const MOST: u64 = 64 << 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Doing {
+    /// It works on what the user asked.
+    Works,
+    /// It has answered. A command that it left running can still work.
+    Rests,
+    /// It stands still until the user allows or answers something, in the middle of a tool call.
+    Asks,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AtWork {
     pub pid: u32,
-    /// Whether it works on what the user asked. If not, it waits for them.
-    pub busy: bool,
+    pub doing: Doing,
     /// Since when, in milliseconds since 1970.
     pub since: u64,
 }
 
 /// One for each file, so some may be of a process that was killed ([`AtWork::runs`]). A state with another name than those
-/// two is left out.
+/// three is left out.
 pub fn claude_code(home: &Path) -> Vec<AtWork> {
     let Ok(all) = std::fs::read_dir(home.join(".claude/sessions")) else {
         return vec![];
@@ -38,13 +47,14 @@ fn read(path: &Path) -> Option<AtWork> {
     let file = std::fs::File::open(path).ok()?;
     file.take(MOST).read_to_string(&mut text).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let busy = match v["status"].as_str()? {
-        "busy" => true,
-        "idle" => false,
+    let doing = match v["status"].as_str()? {
+        "busy" => Doing::Works,
+        "idle" => Doing::Rests,
+        "waiting" => Doing::Asks,
         _ => return None,
     };
     let since = v["statusUpdatedAt"].as_u64().or(v["updatedAt"].as_u64())?;
-    Some(AtWork { pid, busy, since })
+    Some(AtWork { pid, doing, since })
 }
 
 impl AtWork {
@@ -82,13 +92,21 @@ mod tests {
         write("2.json", r#"{"pid":2,"status":"idle","updatedAt":7}"#);
         write("3.json", r#"{"pid":3,"status":"new word","updatedAt":7}"#);
         write("4.json", "{");
+        write("6.json", r#"{"pid":6,"status":"waiting","updatedAt":7}"#);
         write("x.json", r#"{"status":"busy","updatedAt":7}"#);
         write("5.key", r#"{"status":"busy","updatedAt":7}"#);
         let mut all = claude_code(&home);
         std::fs::remove_dir_all(&home).unwrap();
         all.sort_by_key(|a| a.pid);
-        let one = |pid, busy, since| AtWork { pid, busy, since };
-        assert_eq!(all, [one(1, true, 5), one(2, false, 7)]);
+        let one = |pid, doing, since| AtWork { pid, doing, since };
+        assert_eq!(
+            all,
+            [
+                one(1, Doing::Works, 5),
+                one(2, Doing::Rests, 7),
+                one(6, Doing::Asks, 7)
+            ]
+        );
     }
 
     #[test]
@@ -98,7 +116,7 @@ mod tests {
         let me = std::process::id();
         let one = |pid, since| AtWork {
             pid,
-            busy: true,
+            doing: Doing::Works,
             since,
         };
         assert!(one(me, since).runs());

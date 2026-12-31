@@ -206,7 +206,7 @@ name. Secrets are taken out of it like of everything else, and so are long rando
 
 | Agent | Where it keeps the name | When it has one |
 |---|---|---|
-| Claude Code | its session file, `ai-title` and `custom-title` | after the first message; one given with `/rename` wins |
+| Claude Code | its session file, `ai-title` and `custom-title`. Without one there, on macOS, the name in the Claude app: `title` in `~/Library/Application Support/Claude/claude-code-sessions` | after the first message; one given with `/rename` wins |
 | Codex | `session_index.jsonl` in its folder | after the first message, and with `/rename` |
 | Gemini CLI | its session file, `summary` | when Gemini is started the next time, for the session before |
 | OpenCode | its database, `session.title` | soon after the first message |

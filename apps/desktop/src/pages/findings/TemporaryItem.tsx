@@ -29,6 +29,7 @@ import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { messageOf } from "../../lib/bridge";
 import { home } from "../recordings/recordings-moments";
 import { plain } from "../recordings/recordings-model";
+import { readsFrom } from "../recordings/recordings-search";
 import { AgentIcon } from "../recordings/recordings-table";
 import { Crumbs } from "./Crumbs";
 import { Facts, File, Known, Mono } from "./Details";
@@ -100,6 +101,7 @@ export function TemporaryItem({ id, go }: { id: string; go: Go }) {
 const Link = ({ children, onClick }: { children: string; onClick: () => void }) => (
   <button
     type="button"
+    dir={readsFrom(children)}
     className="rounded-sm text-left underline decoration-border underline-offset-4 outline-none hover:decoration-current focus-visible:ring-3 focus-visible:ring-ring/50"
     onClick={onClick}
   >

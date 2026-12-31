@@ -13,6 +13,7 @@ import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
 import { messageOf } from "../../lib/bridge";
 import type { Read } from "../../lib/read";
+import { readsFrom } from "../recordings/recordings-search";
 import { AgentIcon, FIRST_PAGE } from "../recordings/recordings-table";
 import { dismiss, goneOf, lookOfSecret, pathOf, runOf, secretOf, type Saved } from "./saved";
 
@@ -177,6 +178,7 @@ export function Temporary({ read, go }: { read: Read<Saved[] | null>; go: (page:
                         <button
                           type="button"
                           className="block rounded-sm text-left font-medium outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+                          dir={readsFrom(run.title)}
                           onClick={() => go(`recordings/${s.recording}`)}
                         >
                           {run.title}

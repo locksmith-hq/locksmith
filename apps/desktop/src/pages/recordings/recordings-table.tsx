@@ -174,7 +174,7 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
   };
   return (
     <div className="@container">
-      <Table aria-label="Recordings">
+      <Table aria-label="Recordings" resizable="recordings">
         <TableHeader>
           <TableRow>
             <TableHead className="w-full">Recording</TableHead>

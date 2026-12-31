@@ -8,6 +8,7 @@ import { ClampedText } from "@locksmith-hq/ui/clamped-text";
 import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { RelayPath } from "@locksmith-hq/ui/relay-path";
 import { StepList, StepListItem } from "@locksmith-hq/ui/step-list";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Timeline } from "@locksmith-hq/ui/timeline";
 
 afterEach(() => {
@@ -133,5 +134,84 @@ describe("what is added on top of a Timeline with newestFirst", () => {
     rerender(plan("b", "a"));
     expect(entry("b").style.marginTop).toBe("");
     expect(ref.current?.tagName).toBe("OL");
+  });
+});
+
+describe("Table resizable", () => {
+  const Wide = ({ more = false }) => (
+    <Table resizable="test">
+      <TableHeader>
+        <TableRow>
+          <TableHead resizes={false}>Pick</TableHead>
+          <TableHead>Name</TableHead>
+          <TableHead>Path</TableHead>
+          {more && <TableHead>Size</TableHead>}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        <TableRow>
+          <TableCell>x</TableCell>
+        </TableRow>
+      </TableBody>
+    </Table>
+  );
+  // There is no layout here: a column is 200 wide until it is told a width, and the table is 440.
+  beforeEach(() => {
+    localStorage.clear();
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return { width: parseFloat(this.style.width) || (this.textContent === "Pick" ? 40 : 200) } as DOMRect;
+    });
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(440);
+    vi.spyOn(Element.prototype, "setPointerCapture").mockImplementation(() => {});
+  });
+  const widths = () => screen.getAllByRole("columnheader").map((th) => th.style.width);
+  const edge = () => screen.getAllByRole("separator")[0]!;
+
+  test("an edge that is dragged widens its column, the next one gives, and that is there the next time", () => {
+    const { unmount } = render(<Wide />);
+    expect(widths()).toEqual(["", "", ""]);
+    // The checkbox column has no edge, and neither edge is part of a column's name.
+    expect(screen.getAllByRole("separator")).toHaveLength(2);
+    expect(screen.getByRole("columnheader", { name: "Name" })).toBeTruthy();
+    fireEvent.pointerDown(edge(), { button: 0, clientX: 100 });
+    fireEvent.pointerMove(edge(), { clientX: 150 });
+    expect(widths()).toEqual(["40px", "250px", "150px"]);
+    fireEvent(edge(), new Event("lostpointercapture"));
+    fireEvent.pointerMove(edge(), { clientX: 190 });
+    expect(widths()).toEqual(["40px", "250px", "150px"]);
+    unmount();
+    render(<Wide />);
+    expect(widths()).toEqual(["40px", "250px", "150px"]);
+  });
+
+  test("the arrow keys do it too, and a double click brings back the table's own widths", () => {
+    const { rerender } = render(<Wide />);
+    fireEvent.keyDown(edge(), { key: "ArrowLeft" });
+    expect(widths()).toEqual(["40px", "184px", "216px"]);
+    expect(edge().getAttribute("aria-valuenow")).toBe("184");
+    fireEvent.keyDown(edge(), { key: "a" });
+    fireEvent.pointerDown(edge(), { button: 2, clientX: 100 });
+    fireEvent.pointerMove(edge(), { clientX: 150 });
+    expect(widths()).toEqual(["40px", "184px", "216px"]);
+    // A column that comes later fits in.
+    rerender(<Wide more />);
+    expect(
+      widths()
+        .slice(1)
+        .reduce((sum, w) => sum + parseFloat(w), 0),
+    ).toBeCloseTo(400);
+    fireEvent.doubleClick(edge());
+    expect(widths()).toEqual(["", "", "", ""]);
+    expect(localStorage.length).toBe(0);
+  });
+
+  test("what is stored badly is left out", () => {
+    localStorage.setItem("ls-columns:test", '{"Name":"wide"}');
+    const { unmount } = render(<Wide />);
+    expect(widths()).toEqual(["", "", ""]);
+    unmount();
+    localStorage.setItem("ls-columns:test", "{");
+    render(<Wide />);
+    expect(widths()).toEqual(["", "", ""]);
   });
 });

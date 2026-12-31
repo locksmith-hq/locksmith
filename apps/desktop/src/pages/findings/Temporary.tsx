@@ -8,6 +8,7 @@ import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { PagerBar } from "@locksmith-hq/ui/pager-bar";
+import { Pill } from "@locksmith-hq/ui/pill";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
@@ -15,7 +16,7 @@ import { messageOf } from "../../lib/bridge";
 import type { Read } from "../../lib/read";
 import { readsFrom } from "../recordings/recordings-search";
 import { AgentIcon, FIRST_PAGE } from "../recordings/recordings-table";
-import { dismiss, goneOf, lookOfSecret, pathOf, runOf, secretOf, type Saved } from "./saved";
+import { STATES, dismiss, lookOfSecret, moreOf, partsOf, pathOf, runOf, secretOf, type Saved } from "./saved";
 
 const SIZES = [25, 50, 100];
 
@@ -26,8 +27,8 @@ function Secret({ of: s }: { of: Saved }) {
       <Icon className={`size-4 shrink-0 ${color}`} aria-hidden="true" />
       <span className="min-w-0">
         <span className={`block font-medium wrap-anywhere ${s.name ? "font-mono text-xs" : ""}`}>{secretOf(s)}</span>
-        <span className="block text-xs text-muted-foreground wrap-anywhere">
-          {s.from ? `From ${pathOf(s.from)}` : s.kind ? "Recognized by its format" : "Its name was not recorded"}
+        <span className="block truncate text-xs text-muted-foreground" title={s.from && pathOf(s.from)}>
+          {s.from ? `From ${partsOf(s.from).name}` : s.kind ? "Recognized by its format" : "Its name was not recorded"}
         </span>
       </span>
     </>
@@ -117,10 +118,10 @@ export function Temporary({ read, go }: { read: Read<Saved[] | null>; go: (page:
         </EmptyState>
       )}
       {rows.length > 0 && (
-        <Table aria-label="Secrets in temporary files">
+        <Table aria-label="Secrets in temporary files" resizable="temporary">
           <TableHeader>
             <TableRow>
-              <TableHead className="w-px">
+              <TableHead className="w-px" resizes={false}>
                 <Checkbox
                   aria-label="Select all"
                   checked={selected.length > 0 && (selected.length === rows.length || "indeterminate")}
@@ -129,9 +130,10 @@ export function Temporary({ read, go }: { read: Read<Saved[] | null>; go: (page:
               </TableHead>
               <TableHead>Secret</TableHead>
               <TableHead>Recording</TableHead>
-              <TableHead>Temporary file</TableHead>
+              <TableHead className="w-full">Temporary file</TableHead>
+              <TableHead>Status</TableHead>
               <TableHead>Saved</TableHead>
-              <TableHead className="w-px">
+              <TableHead className="w-px" resizes={false}>
                 <span className="sr-only">Actions</span>
               </TableHead>
             </TableRow>
@@ -139,6 +141,7 @@ export function Temporary({ read, go }: { read: Read<Saved[] | null>; go: (page:
           <TableBody>
             {rows.slice((page - 1) * at.size, page * at.size).map((s) => {
               const run = runOf(s);
+              const file = partsOf(s.path);
               const name = `${secretOf(s)} in ${pathOf(s.path)}`;
               const on = picked.has(s.key);
               return (
@@ -161,7 +164,7 @@ export function Temporary({ read, go }: { read: Read<Saved[] | null>; go: (page:
                       }
                     />
                   </TableCell>
-                  <TableCell className="whitespace-normal">
+                  <TableCell className="min-w-56 whitespace-normal max-lg:min-w-28">
                     <button
                       type="button"
                       aria-label={name}
@@ -171,14 +174,15 @@ export function Temporary({ read, go }: { read: Read<Saved[] | null>; go: (page:
                       <Secret of={s} />
                     </button>
                   </TableCell>
-                  <TableCell className="whitespace-normal">
+                  <TableCell className="min-w-72 whitespace-normal max-lg:min-w-28">
                     <span className="flex items-center gap-2.5">
                       <AgentIcon agent={run.agent} />
                       <span className="min-w-0">
                         <button
                           type="button"
-                          className="block rounded-sm text-left font-medium outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+                          className="line-clamp-2 rounded-sm text-left font-medium wrap-anywhere outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
                           dir={readsFrom(run.title)}
+                          title={run.title}
                           onClick={() => go(`recordings/${s.recording}`)}
                         >
                           {run.title}
@@ -187,14 +191,20 @@ export function Temporary({ read, go }: { read: Read<Saved[] | null>; go: (page:
                       </span>
                     </span>
                   </TableCell>
-                  <TableCell className="whitespace-normal">
-                    <span className="block font-mono text-xs wrap-anywhere">{pathOf(s.path)}</span>
-                    <span
-                      className={`block text-xs ${s.state === "deleted" ? "text-muted-foreground" : "text-(--warning-text)"}`}
-                    >
-                      {goneOf(s)}
-                      {s.moved_to && ` to ${pathOf(s.moved_to)}`}
+                  <TableCell className="w-full max-w-0" title={pathOf(s.path)}>
+                    <span className="block truncate font-mono text-xs font-medium">{file.name}</span>
+                    {/* Cut at its beginning: its end tells one folder from another. */}
+                    <span className="block truncate text-left text-xs text-muted-foreground" dir="rtl">
+                      <bdi>{file.folder}</bdi>
                     </span>
+                  </TableCell>
+                  <TableCell>
+                    <Pill tone={s.state === "there" ? "warning" : undefined}>{STATES[s.state]}</Pill>
+                    {moreOf(s) && (
+                      <span className="mt-0.5 block max-w-40 truncate text-xs text-muted-foreground" title={moreOf(s)}>
+                        {moreOf(s)}
+                      </span>
+                    )}
                   </TableCell>
                   <TableCell>
                     <TimeStamp at={s.at} />

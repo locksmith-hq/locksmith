@@ -416,6 +416,17 @@
 [data-slot="table-head"] .ls-sort[data-dir] svg { opacity: 1; color: var(--brand-text); }
 [data-slot="table-head"] .ls-sort[data-dir="asc"] svg { transform: rotate(180deg); }
 
+/* Resizable columns: the edge of a column, wider to grab than it looks. */
+[data-slot="table-head"][data-resize] { position: relative; }
+[data-slot="table-resize"] { position: absolute; top: 0; right: -6px; bottom: 0; z-index: 1; width: 12px; cursor: col-resize; touch-action: none; outline: none; }
+[data-slot="table-resize"]::after { content: ""; position: absolute; top: 25%; bottom: 25%; left: 5px; width: 2px; border-radius: 1px; background: var(--input); opacity: 0; transition: opacity var(--duration-fast) var(--ease-out); }
+[data-slot="table-header"]:hover [data-slot="table-resize"]::after { opacity: 1; }
+[data-slot="table-resize"]:is(:hover, :focus-visible, [data-active])::after { top: 0; bottom: 0; opacity: 1; background: var(--brand); }
+[data-slot="table-head"][data-last] [data-slot="table-resize"] { display: none; }
+[data-slot="table"][data-resized] { table-layout: fixed; }
+[data-slot="table"][data-resized] :is([data-slot="table-head"][data-resize], [data-slot="table-cell"]) { text-overflow: ellipsis; }
+[data-slot="table"][data-resized] [data-slot="table-cell"] { overflow: hidden; }
+
 /* Action bar: a raised plate that appears with a selection. */
 .ls-action-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 44px; padding: 6px 6px 6px 14px; border: 1px solid var(--input); border-radius: var(--radius-xl); background: var(--card); box-shadow: var(--shadow-md); font-size: var(--font-size-sm); animation: ls-toast-in var(--duration-slow) var(--ease-out) both; }
 .ls-action-count { margin-right: 8px; color: var(--muted-foreground); }

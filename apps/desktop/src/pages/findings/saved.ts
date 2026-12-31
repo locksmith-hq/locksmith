@@ -64,8 +64,17 @@ export const runOf = (s: Saved) => {
   const project = plain(projectOf(s));
   return { agent, project, title: titleOf(s) || agent, by: project ? `${agent} in ${project}` : agent };
 };
-export function goneOf(s: Saved): string {
-  if (s.state === "there") return "Still there";
-  if (s.state === "moved") return "Moved";
-  return s.gone_at === null ? "Deleted" : `Deleted after ${brief((s.gone_at - s.at) / 1000)}`;
+export const STATES: Record<Saved["state"], string> = { there: "Still there", deleted: "Deleted", moved: "Moved" };
+/** How long the file was there, or where it is now; empty when that is not known. */
+export function moreOf(s: Saved): string {
+  if (s.state === "moved") return s.moved_to ? `to ${pathOf(s.moved_to)}` : "";
+  return s.state === "there" || s.gone_at === null ? "" : `after ${brief((s.gone_at - s.at) / 1000)}`;
+}
+/** Both in a line. */
+export const goneOf = (s: Saved) => [STATES[s.state], s.state === "deleted" ? moreOf(s) : ""].filter(Boolean).join(" ");
+/** The name of a file, and the folder it is in. */
+export function partsOf(path: string): { name: string; folder: string } {
+  const all = pathOf(path);
+  const at = Math.max(all.lastIndexOf("/"), all.lastIndexOf("\\")) + 1;
+  return { name: all.slice(at) || all, folder: all.slice(0, at).replace(/(?<=.)[\\/]$/, "") };
 }

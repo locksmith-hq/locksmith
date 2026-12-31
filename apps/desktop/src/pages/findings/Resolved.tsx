@@ -16,7 +16,7 @@ export function Resolved({ rows, go }: { rows: Row[]; go: (page: string) => void
       </EmptyState>
     );
   return (
-    <Table>
+    <Table resizable="findings-resolved">
       <TableHeader>
         <TableRow>
           <TableHead>File path</TableHead>

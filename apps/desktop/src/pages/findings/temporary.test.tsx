@@ -107,19 +107,23 @@ const names = () =>
 test("the tab lists each secret with its recording and what became of the file", async () => {
   await openTab();
   const row = (await screen.findByRole("button", { name: "STRIPE_KEY in /tmp/tmp.x1" })).closest("tr")!;
-  expect(row).toHaveTextContent("From ~/code/shop/.env");
+  const cell = (r: HTMLElement, column: string) =>
+    r.children[screen.getAllByRole("columnheader").findIndex((h) => h.textContent === column)];
+  expect(row).toHaveTextContent("From .env");
+  expect(within(row).getByText("From .env")).toHaveAttribute("title", "~/code/shop/.env");
   expect(row).toHaveTextContent("Claude Code in shop");
-  expect(row).toHaveTextContent("Deleted after 4s");
+  expect(cell(row, "Status")).toHaveTextContent("Deletedafter 4s");
+  expect(cell(row, "Temporary file")).toHaveTextContent("tmp.x1/tmp");
   expect(screen.getByRole("tab", { name: /^Temporary/ })).toHaveTextContent("3");
   const github = screen.getByRole("button", { name: "GitHub token in /tmp/gh.json" }).closest("tr")!;
   expect(github).toHaveTextContent("Recognized by its format");
-  expect(github).toHaveTextContent("Still there");
+  expect(cell(github, "Status")).toHaveTextContent("Still there");
   const old = screen.getByRole("button", { name: "Unknown secret in /tmp/old" }).closest("tr")!;
   expect(old).toHaveTextContent("Its name was not recorded");
 
   await userEvent.click(within(row).getByRole("button", { name: "Fix the shop" }));
   expect(go).toHaveBeenLastCalledWith("recordings/one");
-  await userEvent.click(within(row).getByText("Deleted after 4s"));
+  await userEvent.click(within(row).getByText("after 4s"));
   expect(go).toHaveBeenLastCalledWith("findings/temporary-k1");
   await userEvent.click(screen.getByRole("button", { name: "GitHub token in /tmp/gh.json" }));
   expect(go).toHaveBeenLastCalledWith("findings/temporary-k2");

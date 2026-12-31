@@ -191,10 +191,10 @@ function Open({ go }: { go: (page: string) => void }) {
               </Button>
             </ActionBar>
           </div>
-          <Table>
+          <Table resizable="findings">
             <TableHeader>
               <TableRow>
-                <TableHead className="w-px">
+                <TableHead className="w-px" resizes={false}>
                   <Checkbox
                     aria-label="Select all"
                     disabled={!removable.length}
@@ -207,7 +207,9 @@ function Open({ go }: { go: (page: string) => void }) {
                 <SortHead of="confidence" sort={sort} onSort={sortBy} className="max-lg:hidden" />
                 <SortHead of="severity" sort={sort} onSort={sortBy} />
                 <SortHead of="secrets" sort={sort} onSort={sortBy} />
-                <TableHead className="w-px">Actions</TableHead>
+                <TableHead className="w-px" resizes={false}>
+                  Actions
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

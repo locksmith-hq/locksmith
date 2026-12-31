@@ -190,7 +190,7 @@ export function SentOut({ moments, go }: { moments: Moment[]; go: (page: string)
       <h3 className="mt-6 mb-2 text-sm font-semibold" id="sent-out">
         Sent out
       </h3>
-      <Table aria-labelledby="sent-out">
+      <Table aria-labelledby="sent-out" resizable="findings-sent">
         <TableHeader>
           <TableRow>
             <TableHead>Destination</TableHead>

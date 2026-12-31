@@ -914,6 +914,25 @@ test("a recording of which much was missed is read anew from its end", async () 
   expect(readOn).toEqual([]);
 });
 
+test("one that could not be read anew is tried with the next news, though that says nothing of it", async () => {
+  features = [];
+  recordings = [{ ...running, id: "rec_p", lines: 2 }];
+  bodies = { rec_p: [step(1, "one")] };
+  await show();
+  await screen.findByRole("button", { name: "Ran one" });
+  bodies = {
+    get rec_p(): string[] {
+      throw new Error("the recorder is busy");
+    },
+  };
+  recordings = [{ ...running, id: "rec_p", lines: 9000 }];
+  await tell("live", ["recordings"]);
+  expect(await screen.findByText(/the recorder is busy/)).toBeInTheDocument();
+  bodies = { rec_p: [step(9, "nine")] };
+  await tell("live", ["recordings"]);
+  expect(await screen.findByRole("button", { name: "Ran nine" })).toBeInTheDocument();
+});
+
 test("the plan that is known is used at once, and a new one brings its own list", async () => {
   features = [];
   const first = render(<Page go={() => {}} />);

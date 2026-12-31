@@ -109,6 +109,25 @@ test("lines that come late take their place, however late", async () => {
   }
 });
 
+test("a file that got its name long ago can still be told of under the other one", () => {
+  const at = (t: number, row: object) => ({ t: t * S, pid: 1, ...row }) as Row;
+  const saved = (t: number, text: string) => at(t, { do: "content", of: "saved", name: "/w/a.tmp", bytes: 1, text });
+  const settledLong = [
+    at(1000, { do: "recording", agent: "Codex", platform: "linux" }),
+    at(1001, { do: "args", args: ["codex"] }),
+    at(1002, { do: "create", path: "/w/a.tmp" }),
+    at(1003, { do: "rename", from: "/w/a.tmp", path: "/w/a" }),
+    at(1100, { do: "read", path: "/w/b" }),
+  ];
+  let l = opened(settledLong);
+  storyOf(l);
+  // What comes second happened a moment before.
+  for (const row of [saved(1102, "X"), saved(1101, "W")]) {
+    l = withNewer(l, { body: body([row]), next: null, end: 0 });
+    expect(storyOf(l)).toEqual(fresh(l));
+  }
+});
+
 test("when another source knows more of the calls, all of them are taken from there", async () => {
   const rows = work(30, 31);
   const log = rows

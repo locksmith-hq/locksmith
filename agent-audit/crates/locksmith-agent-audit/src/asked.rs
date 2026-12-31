@@ -4,8 +4,8 @@
 //!
 //! An answer is `ok LEFT`, how many recordings are not in the index to their end yet, and then a line of JSON for each thing.
 //! `no` is said when there is no index, as in a recorder from before it.
-use crate::index::{handled_to, left, reader};
-use agent_audit_core::names::{FAILED, FILE, KINDS, SENT, SITE};
+use crate::index::{self, handled_to, left, reader};
+use agent_audit_core::names::{FAILED, KINDS, SENT, SITE};
 use agent_audit_core::store::in_use;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
@@ -43,6 +43,16 @@ struct Wanted {
     /// `true`: only the ones that have to do with secrets.
     secrets: Option<String>,
     conversation: Option<String>,
+}
+
+/// `changes`: what the `recordings` that match nothing in particular have that is new since an answer of this. The first
+/// line is `{"token":…,"all":…,"names":[…]}`: the `after` of the next question, whether the rows are all there are, and
+/// the files that are there. Rows of others are gone. Those that are open are always told again, because it is not written
+/// down when an agent is killed.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Since {
+    after: Option<String>,
 }
 
 /// `place`: where the last line ends that tells of this secret.
@@ -88,11 +98,17 @@ pub fn answer(folder: &Path, who: &str, what: &str, about: &str) -> Option<Optio
         }
         Some(out)
     };
+    if matches!(what, "changes" | "recordings") {
+        index::asked();
+    }
     Some(match what {
         "recordings" => serde_json::from_str::<Wanted>(about)
             .ok()
             .filter(Wanted::good)
             .and_then(|w| rows(&|db| recordings(db, folder, who, &w))),
+        "changes" => serde_json::from_str::<Since>(about)
+            .ok()
+            .and_then(|s| rows(&|db| changes(db, folder, who, s.after.as_deref()))),
         "place" => serde_json::from_str::<Place>(about)
             .ok()
             .and_then(|p| rows(&|db| place(db, who, &p))),
@@ -125,6 +141,18 @@ struct Part {
     title: Option<String>,
     parts: usize,
     working: Option<bool>,
+    talk: i64,
+    counts: Counts,
+}
+
+/// Of the whole conversation, over all its recordings.
+struct Counts {
+    files: u64,
+    files_read: u64,
+    sites: u64,
+    /// The one that knows most counts, and what went to a model only when there is nothing else (`sources` in the window).
+    /// None when nothing says which tools the agent calls.
+    commands: Option<u64>,
 }
 
 /// Every part of the account's recordings, the newest recording first. What an agent calls a conversation can be told in
@@ -134,8 +162,10 @@ SELECT p.id, r.name, r.agent, r.folder, r.lines, r.ended, p.id = r.now, p.conver
     (SELECT t.title FROM title t JOIN recording o ON o.id = t.recording
      WHERE t.session = p.conversation AND o.user = r.user ORDER BY t.t DESC LIMIT 1),
     (SELECT count(*) FROM part a WHERE a.recording = r.id),
-    iif(EXISTS (SELECT 1 FROM call c WHERE c.part = p.id AND c.waits), 1, p.turn)
-FROM recording r JOIN part p ON p.recording = r.id WHERE r.user = ?1";
+    iif(EXISTS (SELECT 1 FROM call c WHERE c.part = p.id AND c.waits), 1, p.turn),
+    k.id, k.files, k.files_read, k.sites,
+    iif(k.calls = 0, NULL, iif(max(k.by_hook, k.by_log) > 0, max(k.by_hook, k.by_log), k.by_model))
+FROM recording r JOIN part p ON p.recording = r.id JOIN talk k ON k.id = p.talk WHERE r.user = ?1";
 
 impl Part {
     fn of(r: &Row<'_>) -> rusqlite::Result<Self> {
@@ -155,6 +185,13 @@ impl Part {
             title: r.get(12)?,
             parts: r.get(13)?,
             working: r.get(14)?,
+            talk: r.get(15)?,
+            counts: Counts {
+                files: r.get(16)?,
+                files_read: r.get(17)?,
+                sites: r.get(18)?,
+                commands: r.get(19)?,
+            },
         })
     }
 
@@ -187,8 +224,7 @@ fn recordings(db: &Connection, folder: &Path, who: &str, wanted: &Wanted) -> Ans
     ))?;
     let mut parts = parts.query(params![who, before, given(&wanted.conversation)])?;
     let mut out = vec![];
-    // A long conversation is in many recordings, and each has a row that counts over all of them.
-    let mut whole: HashMap<String, Value> = HashMap::new();
+    let mut sites = Sites::default();
     let mut last = String::new();
     while let Some(r) = parts.next()? {
         let part = Part::of(r)?;
@@ -200,22 +236,65 @@ fn recordings(db: &Connection, folder: &Path, who: &str, wanted: &Wanted) -> Ans
             continue;
         };
         last.clone_from(&part.name);
-        let counts = if part.conversation.is_empty() {
-            counts(db, &json!([part.id]).to_string())?
-        } else if let Some(had) = whole.get(&part.conversation) {
-            had.clone()
-        } else {
-            let all: String = db
-                .prepare_cached(
-                    "SELECT json_group_array(p.id) FROM part p JOIN recording r ON r.id = p.recording
-                     WHERE p.conversation = ? AND r.user = ?",
-                )?
-                .query_row([&part.conversation, who], |r| r.get(0))?;
-            let new = counts(db, &all)?;
-            whole.insert(part.conversation.clone(), new.clone());
-            new
-        };
-        out.push(row(db, folder, who, &part, counts, matches)?);
+        let names = sites.of(db, part.talk)?;
+        out.push(row(db, folder, who, &part, names, matches)?);
+    }
+    Ok(out)
+}
+
+/// The sites of each conversation, the ones it reached most often first. It can be in many recordings, and each has a row.
+#[derive(Default)]
+struct Sites(HashMap<i64, Vec<String>>);
+
+impl Sites {
+    fn of(&mut self, db: &Connection, talk: i64) -> rusqlite::Result<Vec<String>> {
+        if let Some(had) = self.0.get(&talk) {
+            return Ok(had.clone());
+        }
+        let names = list(
+            db,
+            "SELECT s.name FROM part p JOIN seen s ON s.part = p.id WHERE p.talk = ? AND s.kind = ?
+             GROUP BY s.name ORDER BY sum(s.times) DESC, s.name LIMIT ?",
+            params![talk, SITE, MOST_SITES],
+            |r| r.get::<_, String>(0),
+        )?;
+        self.0.insert(talk, names.clone());
+        Ok(names)
+    }
+}
+
+fn changes(db: &Connection, folder: &Path, who: &str, after: Option<&str>) -> Answer {
+    let (made, now): (String, i64) = db.query_row("SELECT made, revision FROM state", [], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })?;
+    let since = after
+        .and_then(|a| a.split_once('-'))
+        .filter(|(m, _)| *m == made)
+        .and_then(|(_, n)| n.parse::<i64>().ok())
+        .filter(|n| *n <= now);
+    let names = list(
+        db,
+        "SELECT name FROM recording WHERE user = ? ORDER BY name DESC",
+        [who],
+        |r| r.get::<_, String>(0),
+    )?;
+    let mut out = vec![json!({
+        "token": format!("{made}-{now}"),
+        "all": since.is_none(),
+        "names": names,
+    })];
+    let parts = list(
+        db,
+        &format!(
+            "{PARTS} AND (p.changed > ?2 OR NOT r.ended AND p.id = r.now) ORDER BY r.name DESC, p.id"
+        ),
+        params![who, since.unwrap_or(-1)],
+        Part::of,
+    )?;
+    let mut sites = Sites::default();
+    for part in parts {
+        let names = sites.of(db, part.talk)?;
+        out.push(row(db, folder, who, &part, names, vec![])?);
     }
     Ok(out)
 }
@@ -226,7 +305,7 @@ fn row(
     folder: &Path,
     who: &str,
     part: &Part,
-    counts: Value,
+    site_names: Vec<String>,
     matches: Vec<Value>,
 ) -> rusqlite::Result<Value> {
     let of = |kind: &str| whats(db, part.id, kind, "");
@@ -271,6 +350,7 @@ fn row(
     )?;
     let mut out = json!({
         "id": part.id(),
+        "part": part.id,
         "name": part.name,
         "agent": part.agent,
         "folder": part.folder,
@@ -296,12 +376,14 @@ fn row(
         "cut_at": null,
         "began_at": stamp(part.began),
         "last_at": stamp(part.last),
+        "commands": part.counts.commands,
+        "files": part.counts.files,
+        "files_read": part.counts.files_read,
+        "sites": part.counts.sites,
+        "site_names": site_names,
     });
-    if let (Some(out), Value::Object(counts)) = (out.as_object_mut(), counts) {
-        out.extend(counts);
-        if !matches.is_empty() {
-            out.insert("matches".into(), matches.into());
-        }
+    if !matches.is_empty() {
+        out["matches"] = matches.into();
     }
     Ok(out)
 }
@@ -314,41 +396,6 @@ fn whats(db: &Connection, part: i64, kind: &str, by: &str) -> rusqlite::Result<V
         params![part, kind, by, MOST_SECRETS],
         |r| r.get(0),
     )
-}
-
-/// How many commands and files and which sites these parts have together. `parts`: their ids, as JSON.
-fn counts(db: &Connection, parts: &str) -> rusqlite::Result<Value> {
-    let files = |kind: &str| {
-        db.prepare_cached(
-            "SELECT count(DISTINCT name) FROM seen WHERE part IN (SELECT value FROM json_each(?)) AND kind = ?",
-        )?
-        .query_row([parts, kind], |r| r.get::<_, u64>(0))
-    };
-    let site_names = list(
-        db,
-        "SELECT name FROM seen WHERE part IN (SELECT value FROM json_each(?)) AND kind = ?
-         GROUP BY name ORDER BY sum(times) DESC, name LIMIT ?",
-        params![parts, SITE, MOST_SITES],
-        |r| r.get::<_, String>(0),
-    )?;
-    // The one that knows most counts, and what went to a model only when there is nothing else (`sources` in the window).
-    // None when nothing says which tools the agent calls.
-    let commands: Option<u64> = db
-        .prepare_cached(
-            "SELECT iif(count(*) = 0, NULL, iif(max(h, l) > 0, max(h, l), m)) FROM (
-                SELECT count(DISTINCT id) FILTER (WHERE command AND source NOT IN ('log', 'model')) AS h,
-                    count(DISTINCT id) FILTER (WHERE command AND source = 'log') AS l,
-                    count(DISTINCT id) FILTER (WHERE command AND source = 'model') AS m, count(*) AS n
-                FROM call WHERE part IN (SELECT value FROM json_each(?)) AND source <> 'answer') WHERE n > 0",
-        )?
-        .query_row([parts], |r| r.get(0))?;
-    Ok(json!({
-        "commands": commands,
-        "files": files(FILE)?,
-        "files_read": files("read")?,
-        "sites": files(SITE)?,
-        "site_names": site_names,
-    }))
 }
 
 impl Wanted {
@@ -664,7 +711,10 @@ mod tests {
     /// The recorder writes the time first and then what was done.
     fn line(row: &Value) -> String {
         let mut rest = row.as_object().unwrap().clone();
-        let (t, did) = (rest.remove("t").unwrap(), rest.remove("do").unwrap());
+        let (t, did) = (
+            rest.remove("t").unwrap_or(json!(T)),
+            rest.remove("do").unwrap(),
+        );
         let rest = Value::Object(rest).to_string();
         let rest = rest.trim_start_matches('{');
         let comma = if rest == "}" { "" } else { "," };
@@ -1469,5 +1519,158 @@ mod tests {
         assert_eq!(did[0], ["deleted null"]);
         assert_eq!(did[1], ["renamed /tmp/a", "renamed /p/kept"]);
         assert_eq!((did[2].len(), did[2][200].as_str()), (201, "deleted null"));
+    }
+
+    /// Each row's number of commands, files, files read and sites.
+    fn counted(rows: &[Value]) -> Vec<String> {
+        let of = |r: &Value| {
+            let n = ["commands", "files", "files_read", "sites"].map(|k| r[k].to_string());
+            format!("{} {}", r["id"].as_str().unwrap(), n.join(" "))
+        };
+        rows.iter().map(of).collect()
+    }
+
+    fn began(user: &str) -> Value {
+        json!({ "do": "recording", "agent": "Claude Code", "platform": "macos", "version": "0", "folder": "/p", "user": user })
+    }
+
+    #[test]
+    fn the_counts_are_ready_and_the_same_as_when_all_is_counted_anew() {
+        let f = Fake::new();
+        let session = |id: &str| json!({ "do": "session", "session": id });
+        let wrote = |name: &str| json!({ "do": "create", "path": format!("/p/{name}") });
+        let call = |id: &str, source: &str| json!({ "do": "call", "id": id, "tool": "Bash", "source": source });
+        let site = |host: &str| json!({ "do": "connect", "to": "1.2.3.4:443", "host": host });
+        // What came before the conversation was named is of it, also when an earlier recording has that conversation.
+        f.write(
+            A,
+            &[
+                began("dana"),
+                session("one"),
+                wrote("a"),
+                wrote("b"),
+                wrote("a"),
+                site("x.example"),
+                call("1", "log"),
+            ],
+        );
+        f.list(json!({}));
+        f.write(
+            B,
+            &[began("dana"), wrote("b"), wrote("c"), call("1", "log")],
+        );
+        assert_eq!(
+            counted(&f.list(json!({}))),
+            [format!("{B} 1 2 0 0"), format!("{A} 1 2 0 1")]
+        );
+        f.write(
+            B,
+            &[
+                session("one"),
+                site("x.example"),
+                site("y.example"),
+                call("1", ""),
+                call("2", ""),
+            ],
+        );
+        // Somebody else's agent says the same name.
+        f.write(
+            "2026-12-27T100009-codex-9",
+            &[began("noa"), session("one"), wrote("z")],
+        );
+        let all = f.list(json!({}));
+        assert_eq!(
+            counted(&all),
+            [format!("{B} 2 3 0 2"), format!("{A} 2 3 0 2")]
+        );
+        assert_eq!(all[0]["site_names"], json!(["x.example", "y.example"]));
+        // Another conversation in the same recording, and back.
+        f.write(
+            B,
+            &[
+                session("two"),
+                wrote("a"),
+                session("one"),
+                wrote("d"),
+                wrote("a"),
+            ],
+        );
+        let before = f.list(json!({}));
+        assert_eq!(
+            counted(&before),
+            [
+                format!("{B} 2 4 0 2"),
+                format!("{B} null 1 0 0"),
+                format!("{A} 2 4 0 2")
+            ]
+        );
+        let again = || {
+            let db = Connection::open(f.path().join("index.sqlite")).unwrap();
+            db.execute_batch(
+                "DROP TABLE state; DROP TABLE talk; DROP INDEX part_talk; DROP INDEX part_changed; DROP INDEX file_recording;
+                 ALTER TABLE part DROP COLUMN talk; ALTER TABLE part DROP COLUMN changed; PRAGMA user_version = 2",
+            )
+            .unwrap();
+            // An index of the version before is taken over, and counted once.
+            f.index.replace(Index::open(f.path()).unwrap());
+        };
+        again();
+        assert_eq!(f.list(json!({})), before);
+        // What only a deleted recording had is no longer counted.
+        std::fs::remove_file(f.path().join(format!("{A}{END}"))).unwrap();
+        let left = f.list(json!({}));
+        assert_eq!(
+            counted(&left),
+            [format!("{B} 2 4 0 2"), format!("{B} null 1 0 0")]
+        );
+        again();
+        assert_eq!(f.list(json!({})), left);
+    }
+
+    #[test]
+    fn who_asks_again_hears_only_what_changed() {
+        let f = Fake::new();
+        let over = json!({ "do": "summary", "events": 1, "first": "", "last": "" });
+        let session = |id: &str| json!({ "do": "session", "session": id });
+        f.write(A, &[began("dana"), session("one"), over.clone()]);
+        f.write(B, &[began("dana"), session("two"), over.clone()]);
+        f.write(
+            "2026-12-27T100009-codex-9",
+            &[began("noa"), session("one"), over],
+        );
+        let ask = |after: &Value| {
+            let mut said = f.ask("changes", json!({ "after": after }));
+            let head = said.remove(0);
+            (head, said)
+        };
+        let (head, rows) = ask(&Value::Null);
+        assert_eq!(head["all"], true);
+        assert_eq!(rows, f.list(json!({})));
+        let (same, none) = ask(&head["token"]);
+        assert_eq!((&same["all"], none.len()), (&json!(false), 0));
+        assert_eq!(same["token"], head["token"]);
+        // A name that another recording tells is of the first one too.
+        let c = "2026-12-27T100005-claude-code-5";
+        f.write(
+            c,
+            &[
+                began("dana"),
+                json!({ "do": "title", "session": "one", "title": "New" }),
+            ],
+        );
+        let (next, rows) = ask(&head["token"]);
+        assert_eq!(ids(&rows), [c, A]);
+        assert_eq!(rows[1]["title"], "New");
+        // One that is not over is always told: nobody writes down that an agent was killed.
+        assert_eq!(ids(&ask(&next["token"]).1), [c]);
+        std::fs::remove_file(f.path().join(format!("{A}{END}"))).unwrap();
+        let (gone, rows) = ask(&next["token"]);
+        assert_eq!(ids(&rows), [c]);
+        assert_eq!(
+            gone["names"],
+            json!([format!("{c}{END}"), format!("{B}{END}")])
+        );
+        // The answer of another index says nothing of this one.
+        assert_eq!(ask(&json!("other-1")).0["all"], true);
     }
 }

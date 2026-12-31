@@ -160,17 +160,35 @@ const recordingsList = async (
   const key = JSON.stringify([before?.id, looking, free, local, opened]);
   const same = asked.get(key);
   if (same) return same;
-  const answer = call<Recording[]>("plugin:recordings|recordings_list", {
+  const list = JSON.stringify([before?.id, looking, free, opened]);
+  const had = told.get(list);
+  const answer = call<News>("plugin:recordings|recordings_list", {
     before: before && { id: before.id, name: before.name },
     looking,
     opened,
     free,
     local,
+    had: had?.token,
+  }).then(({ token, order, rows }) => {
+    const now = new Map(order.map((k) => [k, rows[k] ?? had!.rows.get(k)!]));
+    told.delete(list);
+    told.set(list, { token, rows: now });
+    if (told.size > MOST_TOLD) told.delete(told.keys().next().value!);
+    return [...now.values()];
   });
   asked.set(key, answer);
   setTimeout(() => asked.delete(key));
   return answer;
 };
+/** An answer: every row's key, and the rows that are not as they were in the answer before (`mirror.rs`). */
+interface News {
+  token: string;
+  order: string[];
+  rows: Record<string, Recording>;
+}
+/** The last answer of each list, which the next one goes on from. */
+const told = new Map<string, { token: string; rows: Map<string, Recording> }>();
+const MOST_TOLD = 8;
 /** What was asked for in this moment. */
 const asked = new Map<string, Promise<Recording[]>>();
 const newestRecordings = (local = false) => recordingsList(undefined, undefined, local);
@@ -611,18 +629,30 @@ function Detail({
         try {
           const had = anew ? undefined : latest.current;
           if (had) had.asked = true;
-          // Its newest page does not wait for the list of its runs.
-          const newest = now.current.runs[0]!.id;
-          let first = had ? undefined : recordingPage(newest);
-          first?.catch(() => {}); // Whoever waits for it hears of it.
-          const runs = had?.runs ?? (await allRuns(now.current));
+          let runs = had?.runs;
+          let first: Promise<Lines> | undefined;
+          const newest = now.current.runs[0]!;
+          if (!runs) {
+            // Its newest page shows at once: it does not wait for the list of its runs.
+            const mine = now.current.runs;
+            const all = allRuns(now.current);
+            all.catch(() => {}); // Whoever waits for either hears of it.
+            first = recordingPage(newest.id);
+            // One that cannot be read may have another id since, which that list knows.
+            const early = await first.catch(() => undefined);
+            if (!on()) return;
+            if (early) show({ runs: mine, read: [withOlder(undefined, early)] });
+            runs = await all;
+            if (!on()) return;
+          }
+          const of = runs;
           const page = (id: string, before?: number) => {
-            const early = id === newest && before === undefined ? first : undefined;
+            const early = id === newest.id && before === undefined ? first : undefined;
             first = undefined;
             return early ?? recordingPage(id, before);
           };
-          await readOn(had?.read ?? [], runs, page, (read) => {
-            if (on()) show({ runs, read, asked: had?.asked });
+          await readOn(had?.read ?? [], of, page, (read) => {
+            if (on()) show({ runs: of, read, asked: had?.asked });
             return on();
           });
         } catch (e) {

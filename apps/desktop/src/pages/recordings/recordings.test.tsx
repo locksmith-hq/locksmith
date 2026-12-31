@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { mockApp, tell } from "../../app-mock";
 import { Item, OfAgent, Page, recorded, useCount } from ".";
 import { clock } from "../../lib/clock";
+import { told } from "./sample";
 import type { Others } from "./recordings-state";
 import { isMore, readNew, readOn as goOn, type Part } from "./recordings-conversations";
 import { withOlder } from "./recordings-model";
@@ -141,11 +142,11 @@ beforeEach(() => {
       if (before) asked.push(before);
       if (looking) {
         looked.push(looking);
-        return found ?? recordings.filter((r) => !looking.agent || looking.agent.split("\n").includes(r.agent));
+        return told(found ?? recordings.filter((r) => !looking.agent || looking.agent.split("\n").includes(r.agent)));
       }
       // Two hundred at a time, as the server.
       const from = before ? recordings.findIndex((r) => r.id === before) + 1 : 0;
-      return recordings.slice(from, from + 200);
+      return told(recordings.slice(from, from + 200));
     }
     if (command === "plugin:recordings|recorder_here") return here;
     if (command === "plugin:recordings|recorder_late") {

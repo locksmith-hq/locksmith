@@ -590,19 +590,32 @@ const asked = new WeakMap<string[], string[]>();
 const CUT = /… \(\d+ more bytes\)$/;
 /** A shell takes the quotes away before a program sees them. */
 function bare(s: string): string {
-  const had = bares.get(s);
+  const had = bares.of.get(s);
   if (had !== undefined) return had;
   const is = s
     .replaceAll(/["'\\]/g, "")
     .replaceAll(/\s+/g, " ")
     .trim();
-  if (bares.size >= MOST_BARE) bares.clear();
-  bares.set(s, is);
+  keep(bares, s, is, s.length + is.length);
   return is;
 }
-/** A recording that goes on asks this of the same commands each time. */
-const bares = new Map<string, string>();
-const MOST_BARE = 20_000;
+
+/** What was found out about a text. A recording that goes on asks the same of the same commands each time. */
+interface Kept<T> {
+  of: Map<string, T>;
+  /** About how much it holds, in characters: a command can be as long as a file. */
+  size: number;
+}
+const MOST_KEPT = 8_000_000;
+function keep<T>(kept: Kept<T>, text: string, what: T, size: number) {
+  if (kept.size + size > MOST_KEPT) {
+    kept.of.clear();
+    kept.size = 0;
+  }
+  kept.of.set(text, what);
+  kept.size += size;
+}
+const bares: Kept<string> = { of: new Map(), size: 0 };
 
 /** A command as a person writes it: `git status` for `C:\Program Files\Git\bin\git.exe status`, and `npm test` for the
  * program of Node that npm is (`as_written` of the recorder's story.rs). */
@@ -618,16 +631,15 @@ function written(text: string): string {
 
 /** Whether a command has these words, as whole words: "ls" is not in "tools.js". `curl.exe` is `curl`. */
 function says(text: string, words: string): boolean {
-  const key = `${words}\0${text}`;
-  let is = said.get(key);
+  const known = said.of.get(text);
+  let is = known?.get(words);
   if (is !== undefined) return is;
   is = has(text, words) || has(written(text), words.replace(/^(\S+)\.exe(?=\s|$)/i, "$1"));
-  if (said.size >= MOST_SAID) said.clear();
-  said.set(key, is);
+  // Both are held once, however many calls ask for however many commands. A pair is about this much.
+  keep(said, text, (said.of.get(text) ?? new Map<string, boolean>()).set(words, is), known ? 64 : 64 + text.length);
   return is;
 }
-const said = new Map<string, boolean>();
-const MOST_SAID = 50_000;
+const said: Kept<Map<string, boolean>> = { of: new Map(), size: 0 };
 function has(text: string, words: string): boolean {
   const [all, some] = [bare(text), bare(words.replace(CUT, ""))];
   if (!some) return false;
@@ -973,8 +985,13 @@ function again(k: Known): Known {
     named: { has: (name) => named.has(name) || k.named.has(name), add: (name) => named.add(name) },
     last: {
       get: (key) => {
-        const had = last.get(key) ?? k.last.get(key);
-        return had && (deeds.get(had) ?? had);
+        const had = last.get(key);
+        const was = had ? undefined : k.last.get(key);
+        if (!was) return had;
+        // One that `swapped` took out is in no command, and is copied all the same.
+        const copy = deeds.get(was) ?? deed(was);
+        last.set(key, copy);
+        return copy;
       },
       set: (key, d) => last.set(key, d),
     },

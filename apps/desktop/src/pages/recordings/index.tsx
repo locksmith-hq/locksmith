@@ -728,13 +728,14 @@ function Detail({
         } catch (e) {
           // What came before an error is shown, and the button goes on from there.
           if (on()) setFailed(messageOf(e));
+          behind.current = true;
         }
         if (!on()) return;
         busy.current = false;
         setLoading(false);
       });
     },
-    [tellFirst],
+    [tellFirst, behind],
   );
   useEffect(() => {
     let on = true;

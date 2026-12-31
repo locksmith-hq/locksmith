@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { chromium, webkit } from "@playwright/test";
 
-const root = new URL("./dist-bench/", import.meta.url);
+const root = new URL("../../apps/desktop/dist-bench/", import.meta.url);
 const types = { html: "text/html", js: "text/javascript", css: "text/css" };
 const server = createServer(async (q, a) => {
   const name = new URL(q.url, "http://x").pathname.slice(1) || "bench.html";

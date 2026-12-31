@@ -27,7 +27,7 @@ jobs:
       - run: npx turbo run build --filter=@locksmith/desktop^...
       - run: npx vite build --config bench.config.ts
         working-directory: apps/desktop
-      - run: node bench.mjs | tee /tmp/result.txt
-        working-directory: apps/desktop
+      - run: node live-window.mjs | tee /tmp/result.txt
+        working-directory: tests/playwright
       - if: ${{ always() }}
         run: grep RESULT /tmp/result.txt | while read -r l; do echo "::notice::$l"; done

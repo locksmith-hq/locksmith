@@ -3,7 +3,7 @@
 // The window may not ask the API for the recordings paths, so the `recordings` Rust part asks for it with the user's
 // sign-in and hands the JSON here (`src-tauri/src/recordings`).
 // Secret values never arrive: the recorder removes them before a line is written, and this page shows only what it kept.
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { unwrap, type components } from "@locksmith/sdk";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import {
@@ -641,10 +641,13 @@ function stillGood(had: Opened | undefined, listed: Talk, long = false): Opened 
 function Detail({
   recording: listed,
   looking,
+  behind,
   go,
 }: {
   recording: Talk;
   looking?: Looking;
+  /** Set when its news could not be read, so that the next news of any recording has it tried again. */
+  behind: RefObject<boolean>;
   go: (page: string) => void;
 }) {
   const page = useRef<HTMLDivElement>(null);
@@ -749,13 +752,14 @@ function Detail({
       // The user was elsewhere for long: what is shown stays until its newest page is there.
       // Not when older actions were asked for: a busy agent would send that back to the end again and again.
       if (!stillGood(latest.current, listed, latest.current.asked)) return load(undefined, true);
-      // One that cannot be read now is tried with the next news.
-      const next = await readNew(latest.current, listed.runs, newerPage).catch(() => undefined);
+      const next = await readNew(latest.current, listed.runs, newerPage).catch(() => {
+        behind.current = true;
+      });
       if (!next) return;
       await ready(next.read, next.runs);
       if (here.current) show({ ...latest.current, ...next });
     });
-  }, [listed, show, load]);
+  }, [listed, show, load, behind]);
   const recording = useMemo(() => conversationsOf(got?.runs ?? listed.runs)[0]!, [got, listed]);
   const { story, steps } = useMemo(() => toldOf(got?.read ?? [], got?.runs ?? []), [got]);
   const older = !!got && (got.partial || isMore(got.read, got.runs));
@@ -1282,13 +1286,15 @@ export function Item({ item, go }: { item: string; go: (page: string) => void })
   });
   const { data, error, fresh, current, more, loading, failed, loadMore } = useRecordings(ALL);
   const last = useRef(handed?.recording);
+  const behind = useRef(false);
   const open = useMemo(() => {
     const all = conversationsOf(data ?? []);
     const had = last.current;
     const now = all.find((r) => isOf(r, item)) ?? (had && (all.find((r) => sameFile(r, had)) ?? had));
     // News of another recording draws nothing here again.
-    return had && now?.key === had.key && sameRuns(now, had) ? had : now;
+    return had && !behind.current && now?.key === had.key && sameRuns(now, had) ? had : now;
   }, [data, item]);
+  if (last.current !== open) behind.current = false;
   last.current = open;
   // It may be on an older page of the list, so those are read until it is there.
   const look = !open && fresh && current && !loading && !failed;
@@ -1340,7 +1346,7 @@ export function Item({ item, go }: { item: string; go: (page: string) => void })
           {/* Only this computer's own recorder says that one is open. */}
           {open.open && !open.ended && <Overloaded />}
           {/* Another recording begins at its top. */}
-          <Detail key={open.key} recording={open} looking={handed?.looking} go={go} />
+          <Detail key={open.key} behind={behind} recording={open} looking={handed?.looking} go={go} />
         </>
       ) : failed ? (
         <EmptyState

@@ -89,6 +89,11 @@ test("whether an agent still works goes by its own events", () => {
   expect(stateOf({ ...here, working: true }, now + 5 * 60)).toBe("recording");
   expect(stateOf({ ...here, working: true }, now + 31 * 60)).toBe("idle");
   expect(stateOf({ ...here, working: false }, now)).toBe("idle");
+  // A busy Mac tells minutes later what it did, and nobody knows of the time since.
+  const late = { ...here, behind: 5 * 60_000 };
+  expect(stateOf(late, now + 5 * 60 + 20)).toBe("recording");
+  // Without any news, that minute ends too.
+  expect(stateOf(late, now + 6 * 60 + 1)).toBe("idle");
   expect(stateOf(clean, now)).toBe("complete");
 });
 
@@ -99,6 +104,15 @@ test("the list says what came of a recording", () => {
   expect(activityOf({ files: 0, sites: 0 })).toBe("No changes");
   expect(activityOf({ files: 1, sites: 0, commands: 1200 })).toBe("1,200 commands run, 1 file changed");
   expect(activityOf({ files: 0, sites: 0, commands: 1 }, true)).toBe("1 command");
+});
+
+test("an agent that is open, and that nobody wrote to, is folded", () => {
+  const last_at = new Date().toISOString();
+  const open = { ...clean, last_at, ended: false, open: true, working: false, calls: 0, files: 0, worked: 600_000 };
+  expect(isIdle(open)).toBe(true);
+  expect(isIdle({ ...open, conversation: { body: "a", count: 1 } })).toBe(false);
+  expect(isIdle({ ...open, working: true })).toBe(false);
+  expect(isIdle({ ...open, calls: 1 })).toBe(false);
 });
 
 test("what installed programs read is told apart, and one that read nothing is left out", () => {

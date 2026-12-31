@@ -68,6 +68,20 @@ test("an open agent runs while it works, and is idle while it waits for the user
   await waitFor(async () => expect(await row("Codex")).toHaveTextContent(/Idle$/));
 });
 
+test("one that is open, and that nobody wrote to, is not counted", async () => {
+  const one = { ended: false, changed_at: null, cut_at: null, open: true, last_at: new Date().toISOString() };
+  recorded = [
+    { ...one, agent: "Codex", working: true, used: true },
+    { ...one, agent: "Codex", working: false, used: true },
+    { ...one, agent: "Codex", working: false, used: false },
+  ];
+  agents = [agent("codex", "Codex", { since: now() - 300, open: 3 })];
+  render(<page.Page go={go} />);
+  await waitFor(async () => expect(await row("Codex")).toHaveTextContent(/2 open, 1 running/));
+  const it = agent("codex", "Codex", { since: 1, open: 3, working: 0, unused: 1 });
+  expect(countOf([it])).toEqual({ running: 0, idle: 2 });
+});
+
 test("an agent shows by itself, with where it works and whether it is protected", async () => {
   agents = null;
   render(<page.Page go={go} />);

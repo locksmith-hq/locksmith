@@ -366,9 +366,9 @@ test("very many files are told as numbers, and those of the system and of packag
   ]);
   expect(s.commands[0]!.routine).toBe(12);
   expect(s.commands[0]!.deeds.map((d) => `${d.verb} ${d.what}`)).toEqual([
-    `Wrote 1,200 files in ${path}`,
+    `Wrote 1,200 files, deleted 3 files and made 40 other changes in ${path}`,
     "Deleted 1 file in /home/d/.npm",
-    "Made 2 changes in /home/d/.cache",
+    "Made 2 other changes in /home/d/.cache",
     "Read 900 files in /home/d/p/src",
   ]);
 });

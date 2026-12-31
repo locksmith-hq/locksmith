@@ -567,6 +567,11 @@ impl Contents {
         }
     }
 
+    /// The text of this file was not put in the recording, so the same text is still to be told.
+    pub fn untold(&mut self, path: &str) {
+        self.seen.remove(path);
+    }
+
     /// A temporary file has another name now.
     pub fn renamed(&mut self, from: &str, path: &str) {
         self.gone(path);

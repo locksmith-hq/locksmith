@@ -62,7 +62,8 @@ A program that goes through very many files has the first 100 a minute that it c
 reads. The rest is a line for each folder with how many it wrote, deleted, changed and read, and no text. One install wrote a
 hundred thousand files, which pushed out all older recordings, and the rule holds for whatever program does that. A file whose
 name says that it holds secrets is always told by name. Reads of the system's own files and of installed packages (`routine` in
-`agent-audit-core/src/names.rs`) are only counted.
+`agent-audit-core/src/names.rs`) are only counted. A file in which a secret was found is always told by name, with its
+text, and so is where a temporary one with secrets went.
 
 When the server says that the plan has no recordings, nothing more is sent, and what is recorded until it has them again never
 is: the recorder then only asks, without a line of a recording.

@@ -301,9 +301,14 @@ function say(r: Row): Said | undefined {
     // What a program did with very many files: the first were told by name.
     case "many_files": {
       const [files, deleted, other] = [num(r.files), num(r.deleted), num(r.other)];
-      if (files) return file(`Wrote ${many(files, "file")} in`);
-      if (deleted) return file(`Deleted ${many(deleted, "file")} in`);
-      return other ? file(`Made ${many(other, "change")} in`) : undefined;
+      const all = [
+        ...(files ? [`wrote ${many(files, "file")}`] : []),
+        ...(deleted ? [`deleted ${many(deleted, "file")}`] : []),
+        ...(other ? [`made ${many(other, "other change")}`] : []),
+      ];
+      if (!all.length) return undefined;
+      const said = [all.slice(0, -1).join(", "), all.at(-1)].filter(Boolean).join(" and ");
+      return file(`${said.charAt(0).toUpperCase()}${said.slice(1)} in`);
     }
     case "delete":
       return file("Deleted");

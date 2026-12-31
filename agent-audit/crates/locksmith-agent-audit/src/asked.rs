@@ -1595,7 +1595,13 @@ mod tests {
                 wrote("a"),
             ],
         );
-        let before = f.list(json!({}));
+        // A part has another number in an index that is made anew.
+        let list = || {
+            let mut all = f.list(json!({}));
+            all.iter_mut().for_each(|r| r["part"] = Value::Null);
+            all
+        };
+        let before = list();
         assert_eq!(
             counted(&before),
             [
@@ -1606,25 +1612,21 @@ mod tests {
         );
         let again = || {
             let db = Connection::open(f.path().join("index.sqlite")).unwrap();
-            db.execute_batch(
-                "DROP TABLE state; DROP TABLE talk; DROP INDEX part_talk; DROP INDEX part_changed; DROP INDEX file_recording;
-                 ALTER TABLE part DROP COLUMN talk; ALTER TABLE part DROP COLUMN changed; PRAGMA user_version = 2",
-            )
-            .unwrap();
-            // An index of the version before is taken over, and counted once.
+            db.pragma_update(None, "user_version", 3).unwrap();
+            // An index of the version before is made anew.
             f.index.replace(Index::open(f.path()).unwrap());
         };
         again();
-        assert_eq!(f.list(json!({})), before);
+        assert_eq!(list(), before);
         // What only a deleted recording had is no longer counted.
         std::fs::remove_file(f.path().join(format!("{A}{END}"))).unwrap();
-        let left = f.list(json!({}));
+        let left = list();
         assert_eq!(
             counted(&left),
             [format!("{B} 2 4 0 2"), format!("{B} null 1 0 0")]
         );
         again();
-        assert_eq!(f.list(json!({})), left);
+        assert_eq!(list(), left);
     }
 
     #[test]

@@ -669,13 +669,16 @@ impl Sink {
             .get(&root)
             .is_some_and(|o| o.ours.contains_key(&row.pid));
         let quiet = ours && matches!(row.act, Act::Read { .. });
+        // First, because one in which secrets are found is told by name.
+        let mut held = self.held(root, row.pid, row.t, &row.act);
         let counted = self.counted(root, &row);
-        // Of one that is only counted there is no text. Whether a temporary one has secrets is looked at all the same.
-        let looks = !counted || row.act.path().is_some_and(is_temporary);
-        let held = looks
-            .then(|| self.held(root, row.pid, row.t, &row.act))
-            .flatten()
-            .filter(|_| !quiet && !counted);
+        if counted && held.take().is_some() {
+            // Its text is told when the file is told by name later.
+            if let (Some(o), Some(path)) = (self.open.get_mut(&root), row.act.path()) {
+                o.contents.untold(path);
+            }
+        }
+        let held = held.filter(|_| !quiet);
         let (t, pid, ppid, linked) = (row.t, row.pid, row.ppid, row.linked);
         // Before its file is forgotten, or the process that made it.
         let left = match &row.act {
@@ -788,6 +791,16 @@ impl Sink {
         };
         // A name that says what is in it is told, however many there are.
         if holds_secrets(path) || is_calls(path) {
+            return false;
+        }
+        // So is one in which secrets were found, and where a temporary one with a copy of them went.
+        let has = |p: &str| {
+            o.contents.found_in(p) == Some(true)
+                || is_temporary(p)
+                    && (o.left.contains_key(p)
+                        || !o.contents.left_in(p, o.copies.sources(p)).is_empty())
+        };
+        if has(path) || matches!(&row.act, Act::Rename { from, .. } if has(from)) {
             return false;
         }
         if !(read && routine(path)) {
@@ -3941,6 +3954,90 @@ mod tests {
         // Before the end of the program that did it.
         let end = rows.iter().position(|r| matches!(r.act, Act::End { .. }));
         assert!(matches!(rows[end.unwrap() - 1].act, Act::ManyFiles { .. }));
+    }
+
+    #[test]
+    fn a_file_with_a_secret_is_told_by_name_and_with_its_text_among_very_many() {
+        // Not in a temporary folder: there each file is looked into anyway.
+        let d = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let real = d.path().canonicalize().unwrap();
+        let file = |name: String, text: &str| {
+            let path = real.join(name);
+            std::fs::write(&path, text).unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let value = "hV7qLw2ZrT9xKd4NbYc8"; // gitleaks:allow (made up)
+        let settings = file("settings.py".into(), &format!("API_KEY = \"{value}\"\n"));
+        let plain = file("plain.py".into(), "x = 1\n");
+        let mut s = Sink::new(real.clone(), Keep::default());
+        s.begin(5, "x", 1);
+        let read = |path: &str| Act::Read { path: path.into() };
+        for i in 0..NAMED {
+            s.row(5, did(2, 6, read(&format!("{}/{i}", real.display()))));
+        }
+        s.row(5, did(3, 6, read(&plain)));
+        s.row(5, did(3, 6, read(&settings)));
+        // It is taken out of what comes later, and where the file went is told too.
+        let args = vec!["deploy".into(), value.into()];
+        s.row(5, did(4, 7, Act::Args { args }));
+        for i in 0..NAMED {
+            let path = format!("{}/{i}", real.display());
+            s.row(5, did(4, 6, Act::Delete { path }));
+        }
+        let delete = Act::Delete {
+            path: settings.clone(),
+        };
+        s.row(5, did(4, 6, delete.clone()));
+        // By name for another program, and only then with its text.
+        s.row(5, did(5, 8, read(&plain)));
+        s.end(5, 0);
+        let rows = load(&s.done[0].0).unwrap().rows;
+        let all = serde_json::to_string(&rows).unwrap();
+        assert!(!all.contains(value), "{all}");
+        assert_eq!(counted(&rows).len(), 1, "only the plain one");
+        assert!(rows.iter().any(|r| r.act == delete));
+        let texts = |path: &str| -> Vec<u32> {
+            let of = |r: &&Row| matches!(&r.act, Act::Content { name, .. } if name == path);
+            rows.iter().filter(of).map(|r| r.pid).collect()
+        };
+        assert_eq!((texts(&settings), texts(&plain)), (vec![6], vec![8]));
+    }
+
+    #[test]
+    fn where_a_temporary_file_with_secrets_went_is_told_by_name_among_very_many() {
+        let d = folder();
+        let env = d.path().join(".env");
+        std::fs::write(&env, "DB_PASSWORD=purple-monkey-dishwasher/9\n").unwrap();
+        let env = env.to_string_lossy().into_owned();
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        s.begin(5, "x", 1);
+        let (a, b, moved) = ("/tmp/x.never-there-1", "/tmp/x.never-there-2", "/tmp/y");
+        for path in [a, b] {
+            let program = Act::Program {
+                path: "/bin/cp".into(),
+            };
+            s.row(5, did(2, 6, program));
+            s.row(5, did(2, 6, Act::Read { path: env.clone() }));
+            s.row(5, did(2, 6, Act::Create { path: path.into() }));
+            s.row(5, did(2, 6, Act::End { code: 0, signal: 0 }));
+        }
+        let delete = |path: &str| Act::Delete { path: path.into() };
+        for i in 0..2 * NAMED {
+            s.row(5, did(3, 7, delete(&format!("/tmp/other/{i}"))));
+        }
+        let rename = Act::Rename {
+            from: a.into(),
+            path: moved.into(),
+        };
+        s.row(5, did(4, 7, rename.clone()));
+        s.row(5, did(5, 7, delete(moved)));
+        s.row(5, did(6, 7, delete(b)));
+        s.end(5, 0);
+        let rows = load(&s.done[0].0).unwrap().rows;
+        for act in [rename, delete(moved), delete(b)] {
+            assert_eq!(rows.iter().filter(|r| r.act == act).count(), 1, "{act:?}");
+        }
+        assert_eq!(counted(&rows)[0].2, [0, NAMED as u64, 0, 0]);
     }
 
     #[test]

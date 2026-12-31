@@ -2,6 +2,7 @@
 description: Which Postgres roles Locksmith uses, who holds each password, and what your own Postgres needs.
 nav: Database roles
 runs: [self-hosted]
+since: 0.2.0
 ---
 
 # Database roles
@@ -33,8 +34,7 @@ away.
 
 If a role still signs in with a development password the server cannot remove, the server **does not start**. The
 same happens when Postgres lets a Locksmith role in without checking any password (a `trust` rule in
-`pg_hba.conf`). It
-names the role and the statement to run as a superuser, for example:
+`pg_hba.conf`). It names the role and the statement to run as a superuser, for example:
 
 ```text
 cannot start: the database role audit_verifier still logs in with the development password that is public in
@@ -97,9 +97,9 @@ The roles limit what a stolen login can do. They don't replace keeping Postgres 
 publishes no Postgres port. On Kubernetes, turn on the chart's `networkPolicy.enabled` (it needs a network plugin
 that enforces policies), so that only the server and sign-in can reach the bundled Postgres.
 
-## Why
+## Design
 
-Before 0.2, the migrations made all three roles with development passwords written in Locksmith's source. Anyone
+Before 0.2.0, the migrations made all three roles with development passwords written in Locksmith's source. Anyone
 who could reach Postgres could sign in as `locksmith_owner`, which owns every table, or as `audit_verifier`, which
 reads every workspace's audit log. That includes another container on the compose network, or any pod in the cluster
 while the network policy is off. Secret values stay encrypted, but the owner role could still rewrite or delete

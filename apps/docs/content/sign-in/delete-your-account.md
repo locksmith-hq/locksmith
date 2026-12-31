@@ -1,6 +1,7 @@
 ---
 description: Delete your Locksmith account or a workspace, what stops at once, what the 30 days are for, and what is kept afterwards.
 nav: Delete an account or workspace
+since: 0.2.0
 ---
 
 # Delete an account or workspace
@@ -27,17 +28,18 @@ An account that your company manages, through single sign-on or SCIM provisionin
 ### Undo it
 
 Sign in within 30 days and choose **Keep my account**. The workspaces that were deleted with it come back too. To
-return to a workspace you left, ask for a new invite. Locksmith emails you when the account is deleted, and again a
-week before it is erased.
+return to a workspace you left, ask for a new invite. Locksmith emails you when the account is deleted, a week before
+it is erased, and once it is.
 
 ## Delete a workspace
 
-Only an owner can. Open **Administration > Settings > General**, choose **Delete**, type the workspace's name, and enter the code. It may still
-hold secrets: the dialog says how many, so [export](../reference/cli.md#export-a-workspace) what you need first.
+Only an owner can. Open **Administration > Settings > General**. Under **Delete this workspace**, choose **Delete** and
+the workspace's name, type the name, and enter the 2FA code. It may still hold secrets: the dialog says how many, so
+[export](../reference/cli.md#export-a-workspace) what you need first.
 
 Nobody can open the workspace from then on, and its agents stop. Every owner gets an email. For 30 days any owner can
-bring it back under **User settings > Deleted workspaces**: its secrets, users and agents return as they were. Invites
-that were open stay revoked.
+bring it back with **Restore** under **User settings > Deleted workspaces**: its secrets, users and agents return as
+they were. Invites that were open stay revoked.
 
 ## What is erased, and what is kept
 

@@ -15,6 +15,8 @@ docker compose logs locksmith
 
 ## Your logs
 
+The settings, page and command in this section come with 0.2.0. On 0.1.1, read the logs with `docker compose logs`.
+
 Logs stay on your install unless you send them somewhere. Every place they go gets the same redaction: no setting
 logs a secret value, and email and IP addresses are redacted too unless `LOCKSMITH_LOG_PERSONAL_DATA=1`.
 
@@ -67,8 +69,8 @@ docker compose logs -f keycloak
 
 - **The install sends email** (`SMTP_*` set, see [Settings](settings.md)): they click **Forgot your password?** on the
   sign-in page and enter their email. The link in the email works once, for an hour.
-- **No email:** an owner or admin opens **Users**, then the user, and clicks **Make a reset link**. They send the link
-  to the user themselves; it works once, for 24 hours. Admins cannot make one for an owner.
+- **No email:** an owner or admin opens **Administration > User Management**, then the user, and clicks **Make a reset
+  link**. They send the link to the user themselves; it works once, for 24 hours. Admins cannot make one for an owner.
 - **The only owner forgot theirs, and there is no email:** make the link on the server:
 
   ```sh

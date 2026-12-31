@@ -2,6 +2,7 @@
 description: Send a self-hosted install's logs, traces and metrics to OpenTelemetry, load the critical-flow dashboard into Grafana and alert on failures.
 nav: Observability
 runs: [self-hosted]
+since: 0.2.0
 ---
 
 # Observability
@@ -109,6 +110,6 @@ Take the files from the same release as your install.
 
 ## Logs for a support request
 
-The console's **Diagnostics** page shows each service's recent events, and `smith support-bundle` writes them, with
+The console's **Administration > Diagnostics** page shows each service's recent events, and `smith support-bundle` writes them, with
 the install's settings and every secret removed, to a file on your machine. See [Troubleshooting](troubleshooting.md)
 and the [`smith` CLI](../reference/cli.md).

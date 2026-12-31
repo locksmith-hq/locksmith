@@ -28,7 +28,14 @@ else
   [ ! -e "$app" ] || { echo "the real app is on this computer" >&2; exit 2; }
 fi
 cp "$recorder" "$work/again"
-trap 'sudo "$work/again" uninstall >/dev/null 2>&1 || true; [ -n "$mac" ] || sudo rm -f "$app"; sudo rm -rf "$work"' EXIT
+leave() {
+  sudo "$work/again" uninstall >"$work/last" 2>&1 || tail -n 3 "$work/last"
+  # The next test on this computer must not find the choice.
+  sudo rm -f "$kept/after-quit"
+  [ -n "$mac" ] || sudo rm -f "$app"
+  sudo rm -rf "$work"
+}
+trap leave EXIT
 
 json() { python3 -I -c "import json,sys; print(json.load(sys.stdin)$1)"; }
 state() { "$recorder" status --json | json '["state"]'; }
@@ -94,7 +101,8 @@ opens() {
 }
 # The recorder looks who started the app when everything until then is handled.
 quits() {
-  sleep 6; touch "$1.quit"
+  # A small Mac tells late what happened.
+  sleep $((${mac:+14} + 6)); touch "$1.quit"
   for _ in $(seq 100); do [ "$(wc -l <"$1")" -lt 2 ] || break; sleep 0.1; done
   sed -n 2p "$1"
 }
@@ -129,7 +137,7 @@ opens killed; sleep 6; kill -9 "$pid"
 opens fake "$work/other"
 [ "$(quits fake)" = no ] || fail "another program quit in the place of the app"
 rm -f agents agents.quit
-./codex "'$app' '$socket' '$work/agents' & sleep 9; touch '$work/agents.quit'; wait"
+./codex "'$app' '$socket' '$work/agents' & sleep 24; touch '$work/agents.quit'; wait"
 [ "$(sed -n 2p agents)" = no ] || fail "an agent opened the app and quit it: $(cat agents)"
 if [ -z "$mac" ]; then
   # As an agent can start it away from itself: with code of its own in it, or as another program that has the app's name.
@@ -148,7 +156,7 @@ until_is on 1 && runs || fail "an agent ended the recorder"
 echo "killing the app, another program and an app that an agent opened end nothing"
 
 opens second
-./codex "sleep 14; echo hi >until-the-end.txt; sleep 1" & agent=$!
+./codex "sleep 32; echo hi >until-the-end.txt; sleep 1" & agent=$!
 [ "$(quits second)" = ok ] || fail "the recorder did not hear the user quit"
 sleep 3
 until_is on 1 && runs || fail "it ended while an agent worked"
@@ -197,6 +205,9 @@ opens fifth; quits fifth >/dev/null; sleep 8
 until_is on 1 && runs || fail "a connected computer was not recorded after Quit"
 if sudo "$recorder" after-quit stop; then fail "it can be chosen on a connected computer"; fi
 sudo rm "$kept/server.conf"
+# Now the Quit from before counts.
+until_is paused 60 || fail "it did not end once no server got the recordings"
+ended || fail "its process is still there once no server got the recordings"
 echo "a computer that sends its recordings goes on"
 
 if [ -n "$mac" ]; then

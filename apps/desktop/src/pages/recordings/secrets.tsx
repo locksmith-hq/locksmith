@@ -27,7 +27,7 @@ import { useFindings, type Finding } from "../findings/store";
 import { Cut } from "./cut";
 import { Unfolds } from "./moving";
 import { names, plural } from "./recordings-moments";
-import { EARLIER, otherOf, type Deed } from "./recordings-model";
+import { EARLIER, otherOf, whereIs, type Deed, type Held } from "./recordings-model";
 import { SECRETS, nameOf, type Others, type Secret } from "./recordings-state";
 import { host, type Step } from "./recordings-steps";
 import { inLines } from "./shell";
@@ -80,6 +80,8 @@ export interface Happened {
   what: string;
   /** The files that what was sent came from. */
   from: string[];
+  /** Which secrets those were, when the recorder could tell. */
+  held?: Held[];
   /** A temporary file into which a secret was copied, and whether it is gone. No scan of the computer knows of it. */
   temporary?: "there" | "deleted";
   /** The newest first; none while that part of the recording is not loaded. */
@@ -137,6 +139,8 @@ export function happenedIn(all: Partial<Record<Secret, string[]>>, steps: Step[]
       if (d.secretsOf && !unnamed) {
         const h = of("sent", host(d.what));
         h.from = [...new Set([...h.from, ...d.secretsOf])];
+        const more = (d.held ?? []).filter((x) => !h.held?.some((y) => x.name === y.name && whereIs(x) === whereIs(y)));
+        if (more.length) h.held = [...(h.held ?? []), ...more];
         add(h, d);
       }
     }
@@ -406,10 +410,16 @@ function Sent({ sent, home, older }: { sent: Happened[] } & Shared) {
           key={h.what}
           icon={Send}
           color={TONE.sent}
-          name={h.from.length ? names(h.from.map(home)) : "A secret"}
-          at={`to ${h.what}`}
+          name={h.held ? names(h.held.map((x) => x.name)) : h.from.length ? names(h.from.map(home)) : "A secret"}
+          at={h.held && h.from.length ? `from ${names(h.from.map(home))} to ${h.what}` : `to ${h.what}`}
           did={[h]}
-          from={h.from.length > 3 ? h.from.map(home) : []}
+          from={
+            h.held
+              ? h.held.map((x) => [x.name, whereIs({ ...x, from: x.from && home(x.from) })].filter(Boolean).join(", "))
+              : h.from.length > 3
+                ? h.from.map(home)
+                : []
+          }
           home={home}
           older={older}
         />

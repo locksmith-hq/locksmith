@@ -16,6 +16,7 @@ import {
   withoutOldest,
   type Row,
   type Story,
+  whereIs,
 } from "./recordings-model";
 import { stateOf } from "./recordings-state";
 import { effectsOf, filesChanged, find, folderOf, itself, stepsOf, waits } from "./recordings-steps";
@@ -420,6 +421,29 @@ test("a secret that was sent is kept with its file, beside other things sent to 
   const s = tell([agent(), sent("one"), sent("two", ["/home/d/.env"])]);
   expect(s.commands[0]!.deeds).toMatchObject([{ text: "one" }, { text: "two", secretsOf: ["/home/d/.env"] }]);
   expect(count(s)).toEqual({ places: 1, secrets: 1, secretsRead: 0, secretsRefused: 0, secretsBlocked: 0 });
+});
+
+test("which secrets a file or what was sent had is told with their lines, also of a temporary file that is gone", () => {
+  const secrets = [{ name: "DB_PASSWORD", kind: "", from: "/p/.env", line: 3 }, { kind: "github-pat" }, {}];
+  const sent = (all: object[]) =>
+    row(1, "content", { of: "sent", name: "a.example", bytes: 9, holds: ["/p/.env"], secrets: all });
+  const s = tell([
+    agent(),
+    row(1, "content", { of: "saved", name: "/tmp/a", bytes: 9, text: "x" }),
+    row(1, "left_secrets", { path: "/tmp/a", secrets: secrets.slice(0, 1) }),
+    row(1, "left_secrets", { path: "/tmp/b", secrets: secrets.slice(1, 2) }),
+    row(1, "delete", { path: "/tmp/b" }),
+    sent(secrets.slice(0, 1)),
+    sent(secrets),
+  ]);
+  const env = { name: "DB_PASSWORD", from: "/p/.env", line: 3 };
+  expect(s.commands[0]!.deeds).toMatchObject([
+    { verb: "Wrote", what: "/tmp/a", text: "x", held: [env] },
+    { verb: "Wrote", what: "/tmp/b", held: [{ name: "github-pat" }] },
+    { verb: "Deleted", what: "/tmp/b" },
+    { verb: "Sent to", held: [env, { name: "github-pat" }, { name: "a secret" }] },
+  ]);
+  expect([env, { name: "x", line: 2 }, { name: "x" }].map(whereIs)).toEqual(["line 3 of /p/.env", "line 2", ""]);
 });
 
 test("an older recording does not call it a secret that Chrome asked Google for the time", () => {

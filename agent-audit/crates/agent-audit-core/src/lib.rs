@@ -17,6 +17,7 @@ pub mod follow;
 pub mod go;
 pub mod hooks;
 pub mod http2;
+pub mod keep;
 pub mod linux;
 pub mod logs;
 pub mod macos;

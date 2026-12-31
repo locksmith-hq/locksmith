@@ -80,7 +80,7 @@ import {
   type Part,
   type Read,
 } from "./recordings-conversations";
-import { placesOf, withOlder, type Deed, type Lines } from "./recordings-model";
+import { placesOf, whereIs, withOlder, type Deed, type Lines } from "./recordings-model";
 import {
   ACTIONS as DONE,
   WHEN,
@@ -516,7 +516,9 @@ function Actions({ deeds, programs }: { deeds: Deed[]; programs: string[] }) {
       more: [
         d.bytes !== undefined && plural(d.bytes, "byte"),
         d.times > 1 && `${d.times} times`,
-        d.secretsOf && `with a secret from ${d.secretsOf.join(" and ")}`,
+        d.held
+          ? `with ${d.held.map((h) => [h.name, whereIs(h)].filter(Boolean).join(" from ")).join(", ")}`
+          : d.secretsOf && `with a secret from ${d.secretsOf.join(" and ")}`,
         d.secret && d.secret !== "blocked" && "holds secrets",
       ]
         .filter(Boolean)

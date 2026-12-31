@@ -54,6 +54,9 @@ pub struct Left {
     /// The file it was copied from.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub from: String,
+    /// Where it is in the file it came from, or else in this one, from 1. Not said of a file that is only known by its copy.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub line: u32,
 }
 
 /// What happened. Program output and the text of a prompt are never here, only the name an agent gives a conversation. What files and connections held is only in
@@ -189,6 +192,9 @@ pub enum Act {
         /// The files whose secrets were in what was sent.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         holds: Vec<String>,
+        /// The secrets that were in it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        secrets: Vec<Left>,
         /// The file was changed again before the recorder could look at it, or so close to it that this may be its text
         /// after that.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

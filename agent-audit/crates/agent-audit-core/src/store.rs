@@ -91,6 +91,9 @@ fn fit(act: &mut Act, most: usize) {
     if let Act::Call { asks: many, .. } | Act::Content { holds: many, .. } = act {
         many.truncate(most / 16);
     }
+    if let Act::Content { secrets, .. } = act {
+        secrets.truncate(most / 64);
+    }
     let mut left = most;
     each_text(act, &mut |s| {
         if s.len() > left {

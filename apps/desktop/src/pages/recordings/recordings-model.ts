@@ -13,6 +13,15 @@ export interface Row {
 
 type Kind = "file" | "read" | "network" | "process";
 
+/** A secret that was in a file or in what was sent: which one, never its value. */
+export interface Held {
+  /** What the file calls it, or else what kind of key it is. */
+  name: string;
+  /** The file it came from, when that is another one. */
+  from?: string;
+  line?: number;
+}
+
 /** One thing a command did, in words. */
 export interface Deed {
   /** In seconds. */
@@ -25,6 +34,8 @@ export interface Deed {
   bytes?: number;
   /** The files whose secrets were in it: a secret left the computer. */
   secretsOf?: string[];
+  /** The secrets that were in it. */
+  held?: Held[];
   /** The file holds secrets, and the command read it, was refused, or was stopped by Locksmith. */
   secret?: "read" | "refused" | "blocked";
   /** The file was a temporary one, into which a secret was copied. */
@@ -255,6 +266,16 @@ export const plain = (s: string) =>
 const str = (v: unknown) => (typeof v === "string" ? plain(v) : "");
 const num = (v: unknown) => (typeof v === "number" ? v : 0);
 const list = (v: unknown) => (Array.isArray(v) ? v.map(str) : []);
+const heldIn = (v: unknown): Held[] =>
+  (Array.isArray(v) ? (v as Row[]) : []).map((s) => ({
+    name: str(s.name) || str(s.kind) || "a secret",
+    ...(str(s.from) && { from: str(s.from) }),
+    ...(num(s.line) > 0 && { line: num(s.line) }),
+  }));
+/** "line 3 of /p/.env", or as much of it as is known. */
+export const whereIs = ({ from, line }: Held) => [line && `line ${line}`, from].filter(Boolean).join(" of ");
+/** Each once. */
+const each = (all: Held[]) => [...new Map(all.map((h) => [JSON.stringify([h.name, h.from, h.line]), h])).values()];
 const place = (r: Row) => (r.host ? `${str(r.host)} (${str(r.to)})` : str(r.to));
 
 /** Programs of the same computer talking to each other, its own name server included, and connections to nowhere. */
@@ -281,7 +302,7 @@ const onlyTheTime = (r: Row) =>
 type Said = Omit<Deed, "t" | "times">;
 
 /** It is about secrets, so a reader must see it whatever else is left out. */
-const telling = (d: Deed) => !!d.secretsOf || !!d.secret;
+const telling = (d: Deed) => !!d.secretsOf || !!d.secret || !!d.held;
 
 /** What a line says, for the lines that are about a file, the network or another program. */
 const many = (n: number, of: string) => `${n.toLocaleString("en")} ${of}${n === 1 ? "" : "s"}`;
@@ -798,6 +819,7 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
       return;
     }
     if (d.secretsOf) same.secretsOf = [...new Set([...(same.secretsOf ?? []), ...d.secretsOf])];
+    if (d.held) same.held = d.kind === "network" ? each([...(same.held ?? []), ...d.held]) : d.held;
     if (d.text !== undefined) same.text = d.text;
     if (d.bytes !== undefined) same.bytes = d.bytes;
     else if (same.verb === d.verb && d.text === undefined) same.times++;
@@ -923,6 +945,7 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
       case "content": {
         const [kind, verb] = HELD[str(r.of)] ?? [];
         const holds = list(r.holds);
+        const held = heldIn(r.secrets);
         if (!kind || !verb || (kind === "read" && routine(str(r.name)))) break;
         add(of(r), r.t, {
           kind,
@@ -931,7 +954,15 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
           bytes: num(r.bytes),
           ...(str(r.text) && { text: str(r.text) }),
           ...(holds.length > 0 && !here(str(r.name)) && !onlyTheTime(r) && { secretsOf: holds }),
+          ...(held.length > 0 && { held }),
         });
+        break;
+      }
+      case "left_secrets": {
+        const [c, what, held] = [of(r), str(r.path), heldIn(r.secrets)];
+        const wrote = newest(c.deeds, (d) => d.kind === "file" && d.what === what && d.verb !== "Deleted");
+        if (wrote) wrote.held = held;
+        else add(c, r.t, { kind: "file", verb: "Wrote", what, held });
         break;
       }
       case "secret_read": {

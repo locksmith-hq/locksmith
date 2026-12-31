@@ -3,7 +3,8 @@ use crate::hook::now;
 use crate::place::Place;
 use crate::{Fail, pack, platform, safe, send};
 use agent_audit_core::agents::Agents;
-use agent_audit_core::content::{Contents, LOOK, holds_secrets, routine};
+use agent_audit_core::content::{Contents, LOOK, routine};
+use agent_audit_core::keep::{self, Known, Lane, Of};
 use agent_audit_core::logs::{self, Log, Shape};
 use agent_audit_core::model::Calls;
 use agent_audit_core::names::{packages, routine_folder};
@@ -778,63 +779,77 @@ impl Sink {
         }
     }
 
-    /// Whether this is only counted, by folder: what a program does with more files than [`NAMED`] in a minute, and each file
-    /// of the system or of an installed package that is read. So it does not matter what an install, a build or a tool
-    /// nobody heard of is called. What was told by name goes on by name.
+    /// Whether this is only counted, by folder: [`keep::lane`] says so, with what is known here of the file.
     fn counted(&mut self, root: u32, row: &Row) -> bool {
         let Some(o) = self.open.get_mut(&root) else {
             return false;
         };
-        let read = matches!(row.act, Act::Read { .. });
-        let Some(path) = row.act.path().filter(|_| read || row.act.changes_a_file()) else {
+        let of = keep::of(&row.act);
+        let Some(path) = row.act.path().filter(|_| of != Of::Event) else {
             return false;
         };
-        // A name that says what is in it is told, however many there are.
-        if holds_secrets(path) || is_calls(path) {
-            return false;
-        }
-        // So is one in which secrets were found, and where a temporary one with a copy of them went.
-        let has = |p: &str| {
+        let from = match &row.act {
+            Act::Rename { from, .. } => Some(from.as_str()),
+            _ => None,
+        };
+        // Secrets were found in it, or it is where a temporary one with a copy of them went.
+        let secret = |p: &str| {
             o.contents.found_in(p) == Some(true)
                 || is_temporary(p)
                     && (o.left.contains_key(p)
                         || !o.contents.left_in(p, o.copies.sources(p)).is_empty())
         };
-        if has(path) || matches!(&row.act, Act::Rename { from, .. } if has(from)) {
-            return false;
+        let secret = secret(path) || from.is_some_and(secret);
+        let names = o.named.entry(row.pid).or_default();
+        if row.t.saturating_sub(names.since) > TOLD_TOGETHER {
+            *names = ByName {
+                since: row.t,
+                ..ByName::default()
+            };
         }
-        if !(read && routine(path)) {
-            let of = o.named.entry(row.pid).or_default();
-            if row.t.saturating_sub(of.since) > TOLD_TOGETHER {
-                *of = ByName {
-                    since: row.t,
-                    ..ByName::default()
-                };
-            }
-            let of = if read { &mut of.read } else { &mut of.changed };
-            // One that was written under another name first is still that file.
-            let known = of.contains(path)
-                || matches!(&row.act, Act::Rename { from, .. } if of.contains(from) || holds_secrets(from));
-            if known || of.len() < NAMED {
-                of.insert(path.to_owned());
+        let names = match of {
+            Of::Read => &mut names.read,
+            _ => &mut names.changed,
+        };
+        let had = |p: &str| names.project.contains(p) || names.others.contains(p);
+        // One that was written under another name first is still that file.
+        let named = had(path) || from.is_some_and(had);
+        let names = match keep::is_of_project(path, &o.folder) {
+            true => &mut names.project,
+            false => &mut names.others,
+        };
+        let known = Known {
+            secret,
+            named,
+            told: names.len(),
+        };
+        match keep::lane(&row.act, known) {
+            Lane::Always => {
+                // What a file with secrets is called now is told from here on too.
+                if from.is_some() {
+                    names.insert(path.to_owned());
+                }
                 return false;
             }
+            // The recorder reads the tool calls from there.
+            _ if is_calls(path) => return false,
+            Lane::Named => {
+                names.insert(path.to_owned());
+                return false;
+            }
+            Lane::Counted => {}
         }
         let folder = counted_in(path, &o.folder);
-        let of = o.many.entry((row.pid, folder)).or_default();
-        if of.is_empty() {
-            of.since = row.t;
+        let many = o.many.entry((row.pid, folder)).or_default();
+        if many.is_empty() {
+            many.since = row.t;
         }
-        (of.last, of.ppid, of.linked) = (row.t, row.ppid, row.linked);
-        *match row.act {
-            Act::Read { .. } => &mut of.read,
-            Act::Delete { .. } | Act::Rmdir { .. } => &mut of.deleted,
-            Act::Create { .. }
-            | Act::OpenWrite { .. }
-            | Act::Link { .. }
-            | Act::Symlink { .. }
-            | Act::Mknod { .. } => &mut of.files,
-            _ => &mut of.other,
+        (many.last, many.ppid, many.linked) = (row.t, row.ppid, row.linked);
+        *match of {
+            Of::Read => &mut many.read,
+            Of::Deleted => &mut many.deleted,
+            Of::Made => &mut many.files,
+            Of::Changed | Of::Event => &mut many.other,
         } += 1;
         true
     }
@@ -1260,14 +1275,14 @@ impl Sink {
         }
         let mut secrets = o.contents.left_in(path, o.copies.sources(path));
         if let Some(told) = had.as_ref().or(o.left.get(path)) {
-            secrets.retain(|s| !told.contains(s));
+            secrets.retain(|s| !told.contains(&unplaced(s)));
         }
         if secrets.is_empty() || o.left.len() >= REMEMBERED {
             return vec![];
         }
         if !over {
             let told = o.left.entry(path.to_owned()).or_default();
-            told.extend(secrets.iter().cloned());
+            told.extend(secrets.iter().map(unplaced));
         }
         let program = o.programs.get(&row.pid);
         let act = Act::LeftSecrets {
@@ -2371,17 +2386,29 @@ fn agent_in(path: &Path) -> String {
         .to_owned()
 }
 
-/// How many files that a program changes in a minute are told by name, and as many that it reads. An agent and its tools
-/// stay far below it.
-const NAMED: usize = 100;
+/// The same secret is not told again when only its line is another one.
+fn unplaced(of: &Left) -> Left {
+    Left {
+        line: 0,
+        ..of.clone()
+    }
+}
+
 /// How long is counted before it is told, in nanoseconds: a program can run for days.
 const TOLD_TOGETHER: u64 = 60_000_000_000;
 
 #[derive(Default)]
 struct ByName {
     since: u64,
-    changed: HashSet<String>,
-    read: HashSet<String>,
+    changed: Names,
+    read: Names,
+}
+
+/// Those of the project apart from all others, so that what an agent unpacks for itself does not take their place.
+#[derive(Default)]
+struct Names {
+    project: HashSet<String>,
+    others: HashSet<String>,
 }
 
 /// What a program did with the files of a folder that are only counted ([`Act::ManyFiles`]).
@@ -2426,6 +2453,7 @@ impl Many {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_audit_core::keep::NAMED;
     use agent_audit_core::store::{Check, load};
     use serde_json::json;
 
@@ -3450,6 +3478,7 @@ mod tests {
             name: "DB_PASSWORD".into(),
             kind: String::new(),
             from: env.clone(),
+            line: 1,
         }];
         let there = there.as_str();
         assert_eq!(
@@ -3935,7 +3964,6 @@ mod tests {
                 .into_iter()
                 .collect::<std::collections::BTreeSet<_>>(),
             [
-                (6, "/h/Library/pnpm", [1, 0, 0, 0]),
                 (6, "/home/dana/a/b", [0, 0, 0, 900]),
                 (6, "/p/out", [950, 1, 950, 0]),
                 (6, "/usr", [0, 0, 0, 1_000]),
@@ -3944,6 +3972,7 @@ mod tests {
         );
         let named = |path: &str| rows.iter().filter(|r| r.act.path() == Some(path)).count();
         assert_eq!((named("/p/out/x/1"), named("/p/out/x/999")), (2, 0));
+        assert_eq!(named("/h/Library/pnpm/store/1"), 1);
         for path in [
             "/p/node_modules/x/server.key",
             "/p/node_modules/x/index.js",
@@ -3954,6 +3983,34 @@ mod tests {
         // Before the end of the program that did it.
         let end = rows.iter().position(|r| matches!(r.act, Act::End { .. }));
         assert!(matches!(rows[end.unwrap() - 1].act, Act::ManyFiles { .. }));
+    }
+
+    /// An agent unpacks what it came with, and right after that writes the file that it was asked for.
+    #[test]
+    fn a_file_of_the_project_is_told_by_name_after_very_many_elsewhere() {
+        let d = folder();
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        let mut t = 1_798_185_600_000_000_000;
+        s.begin(5, "Codex", t);
+        s.open.get_mut(&5).unwrap().folder = "/home/d/p".into();
+        let mut write = |s: &mut Sink, path: String| {
+            t += 1;
+            s.row(5, did(t, 5, Act::OpenWrite { path }));
+        };
+        for i in 0..2 * NAMED {
+            write(&mut s, format!("/home/d/.agent/plugins/{i}.md"));
+            write(&mut s, format!("/home/d/p/node_modules/a/{i}.js"));
+        }
+        write(&mut s, "/home/d/p/src/discount.js".into());
+        s.end(5, 0);
+        s.flush().unwrap();
+        let rows = load(&s.done[0].0).unwrap().rows;
+        let named = |of: &str| {
+            let is = |r: &&Row| matches!(&r.act, Act::OpenWrite { path } if path.contains(of));
+            rows.iter().filter(is).count()
+        };
+        assert_eq!(named("/src/discount.js"), 1);
+        assert_eq!(named("/plugins/") + named("/node_modules/"), NAMED);
     }
 
     #[test]

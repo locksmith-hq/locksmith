@@ -168,11 +168,19 @@ pub(crate) fn each_text(act: &mut Act, fix: &mut dyn FnMut(&mut String)) {
         Act::Listen { to, .. } | Act::Bind { to, .. } => fix(to),
         Act::Lookup { name } => fix(name),
         Act::Content {
-            name, text, holds, ..
+            name,
+            text,
+            holds,
+            secrets,
+            ..
         } => {
             fix(name);
-            fix(text);
             holds.iter_mut().for_each(&mut *fix);
+            for s in secrets {
+                fix(&mut s.name);
+                fix(&mut s.from);
+            }
+            fix(text);
         }
         Act::Call {
             agent,
@@ -355,6 +363,7 @@ mod tests {
                     name: s(),
                     kind: String::new(),
                     from: s(),
+                    line: 0,
                 }],
             },
             Act::Create { path: s() },

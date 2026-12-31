@@ -1034,6 +1034,19 @@ test("the list tells the amounts of secrets, over all runs of a conversation", a
   expect(screen.getByRole("table", { name: "Recordings" })).toBeInTheDocument();
 });
 
+test("the card of an amount shortens a long file, never a site", async () => {
+  const site = "my-bucket-production.s3.eu-west-1.amazonaws.com";
+  recordings = [
+    { ...complete, secret_sent_to: [site], secret_reads: [`/p/${"long-folder/".repeat(9)}src/${"n".repeat(40)}.env`] },
+  ];
+  render(<Window />);
+  const [row] = await cards();
+  await userEvent.click(within(row!).getByRole("button", { name: "Secrets sent to 1 site" }));
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(`Secrets sent to 1 site${site}`);
+  await userEvent.click(within(row!).getByRole("button", { name: "1 secret read by the agent" }));
+  await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent(/agentn+…n+\.env…\/long-folder\/src$/));
+});
+
 test("what Locksmith blocked shows in the list and the timeline, and is nothing to look at", async () => {
   recordings = [{ ...complete, id: "rec_b", secret_blocks: ["/home/dana/invoices/.env"] }];
   const s = 1e9;

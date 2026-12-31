@@ -79,7 +79,8 @@ export function Amount({ kind, count, title, lines }: AmountProps) {
 }
 
 const Line = ({ line, tone }: { line: AmountLine; tone: string }) => {
-  const name = typeof line.name === "string" ? shortName(line.name) : line.name;
+  // Only of a file. A site is what its line is for, so it wraps and stays whole.
+  const name = typeof line.name === "string" && line.folder ? shortName(line.name) : line.name;
   const beside = line.folder && typeof name === "string" ? endOf(line.folder, roomBeside(name)) : line.aside;
   return (
     <span className="block text-[13px] leading-5">

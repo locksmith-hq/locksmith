@@ -1,6 +1,7 @@
 ---
 description: Let an AI app manage projects, environments and secrets in Locksmith through the hub MCP, with only the access you authorize.
 nav: Authorize an app
+since: 0.2.0
 ---
 
 # Authorize an app

@@ -1,6 +1,7 @@
 ---
 description: Make an API key for your own scripts and tools, choose what it may do, replace it, and revoke one you find.
 nav: API keys
+since: 0.2.0
 ---
 
 # API keys

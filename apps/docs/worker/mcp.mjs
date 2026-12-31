@@ -28,6 +28,7 @@ const PAGE_FACTS = {
   section: { type: "string" },
   plans: { type: "array", items: PLAN },
   runs: { type: "array", items: RUNS },
+  coming_in: { type: "string", description: "The release the feature waits for; absent when it is out." },
 };
 
 const TOOLS = [
@@ -165,7 +166,11 @@ const facts = (page) => ({
   section: page.section,
   plans: page.plans,
   runs: page.runs,
+  ...(page.coming_in ? { coming_in: page.coming_in } : {}),
 });
+
+/** For a page about something that is not in a release yet: the release it waits for, as words after its facts. */
+const comingIn = (page) => (page.coming_in ? ` Coming in ${page.coming_in}, not released yet.` : "");
 
 /** The page and section a URL or path names, or null. Accepts the page URL, its .md copy, a path, with #anchor. */
 export function locatePage(index, ref) {
@@ -211,9 +216,7 @@ export function readPage(page, anchor, maxTokens) {
   const head =
     `# ${page.title}${anchor ? ` › ${parts[0].heading}` : ""}\n\n` +
     `Source: ${anchor ? `${page.url}#${anchor}` : page.url}\n` +
-    `Plans: ${page.plans.join(", ")}. Runs: ${page.runs.join(", ")}.${page.status ? ` Status: ${page.status}.` : ""}${
-      page.coming_in ? ` Coming in ${page.coming_in}, not released yet.` : ""
-    }\n\n` +
+    `Plans: ${page.plans.join(", ")}. Runs: ${page.runs.join(", ")}.${page.status ? ` Status: ${page.status}.` : ""}${comingIn(page)}\n\n` +
     (anchor ? "" : `${page.description}\n\n`);
   let markdown = head;
   let used = approxTokens(head);
@@ -270,7 +273,7 @@ function callTool(ctx, name, args = {}) {
     for (const p of pages) {
       if (p.section !== current) lines.push("", `## ${(current = p.section)}`, "");
       lines.push(
-        `- [${p.title}](${p.url}): ${p.description} (plans: ${p.plans.join(", ")}; runs: ${p.runs.join(", ")})`,
+        `- [${p.title}](${p.url}): ${p.description} (plans: ${p.plans.join(", ")}; runs: ${p.runs.join(", ")})${comingIn(p)}`,
       );
     }
     if (!pages.length) lines.push("", `No section named "${section}".`);
@@ -299,7 +302,7 @@ function callTool(ctx, name, args = {}) {
       ? results
           .map(
             (r, i) =>
-              `${i + 1}. ${r.title} › ${r.heading}\n   ${r.url}\n   Plans: ${r.plans.join(", ")}. Runs: ${r.runs.join(", ")}.\n` +
+              `${i + 1}. ${r.title} › ${r.heading}\n   ${r.url}\n   Plans: ${r.plans.join(", ")}. Runs: ${r.runs.join(", ")}.${comingIn(r)}\n` +
               (r.kind === "code" ? `   \`\`\`${r.language ?? ""}\n${r.snippet}\n   \`\`\`` : `   ${r.snippet}`),
           )
           .join("\n\n")

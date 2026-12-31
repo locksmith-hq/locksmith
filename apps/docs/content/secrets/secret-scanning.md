@@ -40,7 +40,7 @@ action with `job-logs: "true"`. The action's README has the job to copy.
 
 ## Work with findings
 
-**Security > Findings** lists what scans found. Owners and admins are alerted when a scan finds a new high confidence
+**Security > Findings** lists what scans found. Owners are alerted when a scan finds a new high confidence
 key.
 
 | Confidence | What it means |

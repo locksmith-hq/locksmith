@@ -1,6 +1,7 @@
 ---
 description: Keep a Kubernetes Secret equal to a Locksmith environment, with an operator that runs in your cluster.
 nav: Sync to Kubernetes
+since: 0.2.0
 ---
 
 # Sync to Kubernetes

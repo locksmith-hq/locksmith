@@ -16,13 +16,13 @@ year). History is recorded on every plan, Free included, so an upgrade reaches b
 
 ## Restore one secret's version
 
-On any plan, a secret's version history has **Restore this version**. The older value comes back as a new version on
-top, so reads, syncs and exports keep using the latest version, and no version is changed or removed.
+On any plan, open a secret and choose **Restore** beside an older version. The older value comes back as a new version
+on top, so reads, syncs and exports keep using the latest version, and no version is changed or removed.
 
 ## Restore a project to an earlier time
 
-Open the project's **History** tab. It lists what was added, changed, deleted and restored inside the window. Choose
-**Restore project** and pick a time, or use **Restore to just before this** on a row.
+Open the project's **Secrets > History** tab. It lists what was added, changed, deleted and restored inside the
+window. Choose **Restore project** and pick a time, or use **Restore to just before this** on a row.
 
 Before anything changes, the window previews what a restore would do, grouped by secrets, environments, bindings,
 syncs and access. Untick any line you want to leave as it is now. You can also narrow the restore to one environment.
@@ -31,6 +31,8 @@ syncs and access. Untick any line you want to leave as it is now. You can also n
   not ticked. A removed user, a removed agent or access that has ended stays that way.
 - **Never restored:** agents, sessions, tokens, share links, sign-in and connection credentials, members and the audit
   log itself.
+- **Secrets whose changes need approval** are not touched. In an environment with
+  [change approval](../users-and-access/change-approvals.md) on, their lines cannot be ticked.
 - **Syncs are not run.** A restored sync takes effect at its next run, or when you run it.
 
 A restore asks for a fresh [two-factor authentication](../sign-in/two-factor-authentication.md) code when you have
@@ -47,9 +49,9 @@ agents and share links are not copied. The new project counts against your plan'
 
 ## Bring back a deleted project
 
-Owners and admins find **Deleted projects** at the top of the **Projects** page. It lists projects deleted inside the window,
-with who deleted them. **Restore** brings a project back with the same ids, its environments, secrets, values and
-bindings, from the latest moment it held the most secrets.
+Owners and admins find **Deleted projects** at the top of the **Projects** page. It lists projects deleted inside the
+window, with who deleted them. **Restore** brings a project back with the same ids, its environments, secrets, values
+and bindings, from the latest moment it held the most secrets.
 
 ## How values come back
 
@@ -58,7 +60,7 @@ the same secret. A value rolled back on a secret that still exists, or copied in
 again as a new version by the gateway, the only part of Locksmith that can open values.
 
 > [!SELF-HOSTED]
-> Restoring a value, Restore this version included, needs the API to reach the gateway: set
+> Restoring a value, one secret's version included, needs the API to reach the gateway: set
 > `LOCKSMITH_GATEWAY_INTERNAL_URL` (or `LOCKSMITH_GATEWAY_URL`) and `LOCKSMITH_GATEWAY_SERVICE_TOKEN` (see the
 > [Settings](../self-hosting/settings.md)); without them a restore answers that the server is not connected to a
 > gateway. The compose bundle and the Helm chart set both. Project restores are part of the

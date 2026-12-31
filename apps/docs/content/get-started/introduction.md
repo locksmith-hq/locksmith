@@ -10,7 +10,7 @@ context, its logs or its transcripts. Locksmith removes that risk: the agent ask
 signs, relays or injects the credential for it. The key never enters the agent's process.
 
 Locksmith is also a secrets manager for one developer, a team or an organization: projects and environments,
-versioned secrets, users and roles, and an activity trail.
+versioned secrets, users and roles, and an audit log.
 
 > [!NOTE]
 > Locksmith is in beta. The open-source core is in the [repository](https://github.com/locksmith-hq/locksmith)
@@ -20,12 +20,14 @@ versioned secrets, users and roles, and an activity trail.
 ## What it does
 
 - **Secrets.** Keep secrets per project and environment, with versions. Values are sealed in your browser or on your
-  machine before they are sent, so the server stores only ciphertext. See [Add and edit secrets](../secrets/add-and-edit-secrets.md).
-- **Agent gateway.** Agents call HTTP APIs, Git, Postgres and AWS through Locksmith by relay, delegation or
-  short-lived scoped credentials. Every use is checked against what the agent was granted. See
-  [How the gateway works](../agent-gateway/how-it-works.md).
-- **Control.** See what every agent did, revoke one session or block every agent of a user, from the console or the
-  `smith` CLI. See [Sessions](../agent-gateway/sessions.md).
+  machine before they are sent, so the server stores only ciphertext. See [Add and edit
+  secrets](../secrets/add-and-edit-secrets.md).
+- **Agent gateway.** Agents call HTTP APIs, MCP servers, Git, Postgres and AWS through Locksmith, and from 0.2.0 Google
+  Cloud and SSH servers too, by relay, delegation or short-lived scoped credentials. Every use is checked against what
+  the agent was granted. See [How the gateway works](../agent-gateway/how-it-works.md).
+- **Control.** See what every agent did, answer its requests, revoke one session or block every agent of a user, from
+  the console or the `smith` CLI. See [Sessions](../agent-gateway/sessions.md) and [Limits and
+  approvals](../agent-gateway/limits-and-approvals.md).
 - **Audit.** Every use lands in a tamper-evident, hash-chained audit log that you can verify. See
   [Audit log](../agent-gateway/audit-log.md).
 
@@ -52,6 +54,6 @@ versioned secrets, users and roles, and an activity trail.
 
 | | How | Read |
 |---|---|---|
-| On your own server | One Docker Compose bundle: console, API, gateway and sign-in. | [Self-hosting](../self-hosting/index.md) |
+| On your own server | One Docker Compose bundle, or a Helm chart: console, API, gateway and sign-in. | [Self-hosting](../self-hosting/index.md) |
 | On your machine only | `smith` and `locksmithd` with a local vault, no server. | [Install the CLI](install-the-cli.md) |
 | Locksmith Cloud | The hosted service. Not open yet. | [Cloud and self-hosted](cloud-and-self-hosted.md) |

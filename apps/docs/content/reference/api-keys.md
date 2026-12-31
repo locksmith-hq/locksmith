@@ -9,16 +9,18 @@ since: 0.2.0
 An API key lets a script or a tool call the [HTTP API](http-api.md) as you. You choose what it may do, where and until
 when. It never does more than you may do yourself, and it stops when you leave the workspace.
 
-A key is for managing Locksmith: projects, secret names, new secret versions, the audit log. It never returns a
-secret's value: only a [service account](#read-secrets-with-a-key)'s key can be used to read one. An agent that needs to *use* a secret goes through the
-[gateway](../agent-gateway/how-it-works.md), and a CI job signs in with
-[workload identity](../agent-gateway/workload-identity.md).
+A key is for managing Locksmith: projects, secret names, new secret versions, the audit log. It never returns a secret's
+value: only a [service account](#read-secrets-with-a-key)'s key can be used to read one. An agent that needs to *use* a
+secret goes through the [gateway](../agent-gateway/how-it-works.md), and a CI job signs in with [workload
+identity](../agent-gateway/workload-identity.md).
 
 ## Make a key
 
 1. In the console, open **User settings** and find **API keys**.
-2. Select **New API key** and give it a name, an end and, when you know them, the addresses it is used from.
-3. Choose the projects and what the key may do in each area, then enter your two-factor authentication (2FA) code.
+2. Select **New API key** and give it a name, an expiration date and, when you know them, the addresses it is used from
+   (**IP allow-list**).
+3. Choose the projects and what the key may do in each area, select **Create key**, then enter your two-factor
+   authentication (2FA) code.
 4. Copy the key. It is shown once: Locksmith keeps only a hash of it.
 
 Keep the key in a secret store, and give it to your script as `LOCKSMITH_API_KEY`. Check that it works:
@@ -66,7 +68,8 @@ The access is set on the account: all its keys have it, and so does a job that s
 account can do nothing. You choose the levels in the table above, for all projects or for chosen ones. Changing the
 access counts from the next request.
 
-- An account changes secrets in production and restricted environments only when you allow it.
+- An account changes secrets in production and restricted environments only with **Change production and restricted
+  secrets** ticked.
 - Where a change needs approval, the account's change waits until a user approves it. The answer is `403` with the type
   `approval-required` and a `change_id`.
 - **Manage agents and give access** is off until you turn it on. The account can then make and remove agent identities
@@ -107,7 +110,7 @@ used, or which trust it signed in through.
 Every key has an expiration date of its own. It is 90 days away unless you pick another day, and never more than a year.
 Your workspace may set a shorter limit. You can have 10 working keys in a workspace.
 
-Owners and admins set the longest expiry under **Administration > API keys**. When they make it shorter, they choose
+Owners and admins set the **Longest expiry** under **Administration > API keys**. When they make it shorter, they choose
 what happens to keys that outlast it: the keys keep their dates, or they are shortened to the new limit. A shortened key
 works for at least 7 more days, and its user gets an email. A longer limit never extends a key.
 

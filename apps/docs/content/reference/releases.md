@@ -7,12 +7,15 @@ nav: Releases
 
 Releases are published on [GitHub](https://github.com/locksmith-hq/locksmith/releases). Each one has:
 
-- the `smith` binaries for macOS (Apple silicon and Intel) and Linux (x86-64 and Arm);
-- from 0.1.1, the `locksmith-audit` binaries for the same platforms, to [check a copy of the audit log](../agent-gateway/audit-log.md#check-the-servers-copy);
+- the `smith` binaries, and from 0.2.0 `locksmithd` and `locksmith-mcp`, for macOS (Apple silicon and Intel) and Linux
+  (x86-64 and Arm);
+- from 0.1.1, the `locksmith-audit` binaries for the same platforms, to [check a copy of the audit
+  log](../agent-gateway/audit-log.md#check-the-servers-copy);
 - the server images, `ghcr.io/locksmith-hq/locksmith` and `ghcr.io/locksmith-hq/locksmith-keycloak`;
 - a `compose.yaml` pinned to those images, and an `env.example`;
+- from 0.1.0, the [Helm chart](../self-hosting/kubernetes.md), at `oci://ghcr.io/locksmith-hq/charts/locksmith`;
 - `manifest.json` with the SHA-256 of every file, signed with minisign and cosign, an SBOM and build provenance;
-- `SHA256SUMS.txt`, the same checksums in the usual format.
+- from 0.2.0, `SHA256SUMS.txt`, the same checksums in the usual format.
 
 The release notes, also in the repository's `CHANGELOG.md`, list what changed. When they apply they start with
 breaking changes and the steps to upgrade, a "Database migrations" section that says whether each new migration can
@@ -42,7 +45,7 @@ No image gets a tag before a scan for known vulnerabilities passes: a critical o
 
 ## Verify a release
 
-Replace `VERSION` with the release, such as `0.1.2`.
+Replace `VERSION` with the release, such as `0.2.0`.
 
 ```sh
 sha256sum -c SHA256SUMS.txt --ignore-missing          # the files you downloaded
@@ -52,7 +55,8 @@ cosign verify ghcr.io/locksmith-hq/locksmith:VERSION \
   --certificate-identity-regexp '^https://github.com/locksmith-hq/locksmith/\.github/workflows/release\.yml@'
 ```
 
-Image provenance and the image SBOM are attested from the release after 0.1.1 on.
+`SHA256SUMS.txt`, image provenance and the image SBOM are there from 0.2.0. For an older release, check `manifest.json` as
+[Install the CLI](../get-started/install-the-cli.md#verify-the-download) shows.
 
 ## Supported versions
 
@@ -66,5 +70,5 @@ Only the latest published beta release is supported: the newest `v0.x.y` on the 
 
 ## Upgrading
 
-- `smith`: `smith self update`.
+- `smith`: `smith self update`. From 0.1.1, run the [install script](../get-started/install-the-cli.md) again instead.
 - A self-hosted install: [Upgrade](../self-hosting/upgrade.md).

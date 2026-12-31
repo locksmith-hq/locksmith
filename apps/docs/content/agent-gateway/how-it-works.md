@@ -10,8 +10,8 @@ never receives a value. It asks the gateway to act in one of three ways.
 
 | Way | What the agent holds | What the gateway does | Used for |
 |---|---|---|---|
-| Relay | An opaque `lsk_` token, or an MCP tool | Makes the call, attaches the key, redacts the response | HTTP APIs, MCP servers, Git, Postgres |
-| Delegation | A signed request it cannot reuse | Signs the request with the key (for example AWS SigV4) | AWS |
+| Relay | An opaque `lsk_` token, or an MCP tool | Makes the call, attaches the key, redacts the response | HTTP APIs, MCP servers, Git, PostgreSQL, Google Cloud, AWS |
+| Delegation | A signed request it cannot reuse | Signs the request with the key (for example AWS SigV4) | AWS, [SSH logins](ssh.md) |
 | Short-lived credentials | A credential that expires in minutes | Issues it from the long-lived key (for example AWS STS) | Tools that need their own credential |
 
 ## What is checked on every call
@@ -22,7 +22,8 @@ never receives a value. It asks the gateway to act in one of three ways.
 3. **Where it may go.** The call must go to the host the secret is bound to. A key for `api.stripe.com` is never sent
    anywhere else, and private addresses are refused unless you allow them.
 4. **What comes back.** The response is scanned for the key and its common encodings, which are redacted.
-5. **What happened.** Every call is written to the [audit log](audit-log.md).
+5. **What needs a yes.** A call that the agent's [limits](limits-and-approvals.md) hold waits until a user approves it.
+6. **What happened.** Every call is written to the [audit log](audit-log.md).
 
 ## Where the gateway runs
 
@@ -39,13 +40,13 @@ lists the keys it may use and asks the gateway to make requests with them. The g
 own MCP servers and hold their credentials, so the agent's MCP file holds none: see [MCP servers](mcp-servers.md) for
 connecting one and deciding who may call its tools, and `smith mcp bridge` in the [CLI reference](../reference/cli.md).
 
-It also serves Locksmith's own skills, for clients that read MCP skills:
+From 0.2.0, it also serves Locksmith's own skills, for clients that read MCP skills:
 
 | Skill | What it teaches the agent |
 |---|---|
 | `locksmith-relay` | Use a secret through the relay: list the keys it may use, send the request, and what each refusal means. |
 | `locksmith-access` | Ask for access to a secret or a tool ([access requests](../secrets/access-requests.md)), without asking anyone to paste a secret. |
-| `locksmith-held-calls` | Handle a call held for a person's approval or refused by an access rule. |
+| `locksmith-held-calls` | Handle a call held for a user's approval or refused by an access rule. |
 
 They are the same on every install and hold no workspace data. A company's own skills come from its servers, through
 [Smith MCP](mcp-servers.md#skills-from-a-server).

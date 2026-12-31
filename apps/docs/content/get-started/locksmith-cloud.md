@@ -15,11 +15,12 @@ nothing for you to install or keep up. It is still being built and is not open y
 
 - **On your machine.** The `smith` CLI with a local vault, for one developer and their agents. See
   [Install the CLI](install-the-cli.md).
-- **On your own servers.** The same product as the cloud, in Docker, run by you. See
+- **On your own servers.** The same product as the cloud, in Docker or on Kubernetes, run by you. See
   [Install with Docker Compose](../self-hosting/quick-start.md).
 
 Both are free and open source. What you set up there carries the same ideas as the cloud: projects, environments,
-grants and the audit log. See [Cloud and self-hosted](cloud-and-self-hosted.md) for how the three compare.
+grants and the audit log. See [Cloud and self-hosted](cloud-and-self-hosted.md) for how the three compare,
+and [Plans](plans.md) for what each plan has.
 
 ## What the waiting list does with your email
 

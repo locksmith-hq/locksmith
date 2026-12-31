@@ -19,7 +19,8 @@ Locksmith runs in three places. The product is the same open-source core in each
 
 - Secret values are sealed before they leave your browser or machine. The server stores only ciphertext.
 - On a server, only the gateway opens a value, and only for whoever was given access to it.
-- Unlock, export, read and write never depend on a plan, a bill or a licence check.
+- Unlock, export and read never depend on a plan, a bill or a licence check. Writing doesn't either on your own server;
+  in Locksmith Cloud, [a renewal that is not paid](plans.md#when-a-renewal-is-not-paid) stops it until you pay.
 
 ## Plans
 

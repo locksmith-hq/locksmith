@@ -584,7 +584,7 @@ export const QUESTIONS = {
     },
     {
       q: "Can a billing problem lock me out of Locksmith?",
-      a: "No. Unlocking, reading, writing and exporting your secrets never depends on a subscription.",
+      a: "No. Unlocking, reading and exporting your secrets never depends on a bill. In Locksmith Cloud, an unpaid renewal stops changes, such as saving a secret, until you pay. On your own server, no bill can stop them.",
     },
     {
       q: "What is the price?",

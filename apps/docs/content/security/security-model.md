@@ -38,7 +38,9 @@ as **prevention**, **containment** or **detection**.
 
 ## What never depends on a plan
 
-Unlock, export, read and write are not features. No plan, bill, failed update or licence check can block them.
+Unlock, export, read and write are not features. No plan, failed update or licence check can block them, and no bill can
+block unlock, export or read. In Locksmith Cloud,
+[a renewal that is not paid](../get-started/plans.md#when-a-renewal-is-not-paid) stops writing until you pay.
 
 ## Tested against agents
 

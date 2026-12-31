@@ -15,8 +15,10 @@ nav: Licensing
 
 [`LICENSING.md`](https://github.com/locksmith-hq/locksmith/blob/main/LICENSING.md) in the repository has the full list.
 
-Everything in the repository works without a licence key. Unlocking, reading, writing and exporting your secrets
-never depends on a subscription, a bill or a licence check.
+Everything in the repository works without a licence key. On your own server, unlocking, reading, writing and exporting
+your secrets never depends on a subscription, a bill or a licence check. In Locksmith Cloud,
+[a renewal that is not paid](../get-started/plans.md#when-a-renewal-is-not-paid) stops writing until you pay;
+unlocking, reading and exporting stay open.
 
 Paid features are not in the open repository. They are built separately and plug in at defined places in the open
 code, which works with nothing plugged in. On your own server they come in the

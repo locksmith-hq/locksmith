@@ -849,6 +849,9 @@ export function Console() {
   const [brandHover, setBrandHover] = useState(false);
   // Phone: the sidebar is a sheet behind the menu button; opening a page closes it.
   const [menu, setMenu] = useState(false);
+  // The open window of an item a paid build added to the user menu.
+  const [userWindow, setUserWindow] = useState<string>();
+  const UserWindow = paid.userMenu?.find((i) => i.id === userWindow)?.Window;
   const [folded, setFolded] = useState(() => {
     try {
       return localStorage.getItem("locksmith.console.folded") === "1";
@@ -1453,6 +1456,23 @@ export function Console() {
                 </span>
                 User settings
               </a>
+              {paid.userMenu?.map((item) => (
+                <Button
+                  key={item.id}
+                  variant="ghost"
+                  type="button"
+                  onClick={() => {
+                    shut();
+                    setMenu(false);
+                    setUserWindow(item.id);
+                  }}
+                >
+                  <span className="av grid size-10 place-items-center rounded-[11px] bg-muted text-[15px] font-bold text-muted-foreground [&_svg]:size-[18px]">
+                    <Icon name={item.icon} />
+                  </span>
+                  {item.label}
+                </Button>
+              ))}
               <AppearanceToggle labels value={appearance} onValueChange={setAppearance} />
               <Button variant="ghost" type="button" onClick={signOut}>
                 <span className="av grid size-10 place-items-center rounded-[11px] bg-muted text-[15px] font-bold text-muted-foreground [&_svg]:size-[18px]">
@@ -1879,6 +1899,7 @@ export function Console() {
           </SidebarProvider>
         </SheetContent>
       </Sheet>
+      {UserWindow && <UserWindow onClose={() => setUserWindow(undefined)} />}
       {isAdmin ? (
         <OnboardingDock workspace={ws.name} db={db} onHeight={setOnbHeight} />
       ) : (

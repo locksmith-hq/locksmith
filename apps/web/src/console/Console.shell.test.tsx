@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import * as seed from "./data";
-import { paid } from "./paid";
+import { paid, registerPaid } from "./paid";
 import { goTo, openConsole, page, pickAction } from "./test-console";
 
 test.each([
@@ -50,6 +50,27 @@ test.each([
   } finally {
     delete paid.pages[key];
     delete paid.menu;
+  }
+});
+
+test("the user menu has only its own items until a paid build adds one, which opens its window", async () => {
+  const { user } = await openConsole("#/home");
+  const menu = () => screen.getByTitle(/your account$/);
+  await user.click(menu());
+  expect(screen.getByRole("link", { name: "User settings" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Made" })).toBeNull();
+  await user.keyboard("{Escape}");
+
+  const Window = ({ onClose }: { onClose: () => void }) => <button onClick={onClose}>Close the made window</button>;
+  registerPaid({ userMenu: [{ id: "made", label: "Made", icon: "doc", Window }] });
+  try {
+    await user.click(menu());
+    await user.click(screen.getByRole("button", { name: "Made" }));
+    expect(screen.queryByRole("link", { name: "User settings" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Close the made window" }));
+    expect(screen.queryByRole("button", { name: "Close the made window" })).toBeNull();
+  } finally {
+    delete paid.userMenu;
   }
 });
 

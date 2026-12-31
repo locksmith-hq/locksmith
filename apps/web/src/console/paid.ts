@@ -26,6 +26,14 @@ export interface MenuPage {
   tabs: [tab: string, label: string][];
 }
 
+/** An item a paid build adds to the signed-in user's menu. It opens a window. */
+export interface UserMenuItem {
+  id: string;
+  label: string;
+  icon: IconName;
+  Window: ComponentType<{ onClose: () => void }>;
+}
+
 export interface Paid {
   /** Pages by the same key the open pages use ("secrets/rotation"), plus "members/groups", "members/group" (one
    * group's page, given its `id`), "members/roles" (the Roles tab, given the workspace's `users`; it shows on every
@@ -43,6 +51,8 @@ export interface Paid {
   needs?: Record<string, string>;
   /** Pages this build adds to a product's menu. */
   menu?: MenuPage[];
+  /** Items this build adds to the user menu, under User settings. */
+  userMenu?: UserMenuItem[];
   /**
    * Plan features (`FEATURES` in ./plans.tsx) whose page draws its own locked notice, because it still has something to
    * do after a workspace leaves the plan, such as deciding what already waits.
@@ -148,6 +158,7 @@ export function registerPaid(more: Partial<Paid>) {
   Object.assign(paid.pages, more.pages);
   if (more.needs) paid.needs = { ...paid.needs, ...more.needs };
   if (more.menu) paid.menu = [...(paid.menu ?? []), ...more.menu];
+  if (more.userMenu) paid.userMenu = [...(paid.userMenu ?? []), ...more.userMenu];
   if (more.billing) paid.billing = more.billing;
   if (more.plans) paid.plans = more.plans;
   if (more.projectAccess) paid.projectAccess = more.projectAccess;

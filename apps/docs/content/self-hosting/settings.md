@@ -9,6 +9,11 @@ runs: [self-hosted]
 Locksmith reads its settings from environment variables. With the compose bundle you set only `POSTGRES_PASSWORD`;
 everything else has a default that works on `localhost`.
 
+> [!NOTE]
+> This page lists the settings of 0.2.0. Release 0.1.1 has fewer: see
+> [its own list](https://github.com/locksmith-hq/locksmith/blob/v0.1.1/apps/docs/content/self-hosting/settings.md).
+
+
 - Put compose settings in `.env` next to `compose.yaml`.
 - Put any other setting in `compose.override.yaml`, under the service that reads it, then run `docker compose up -d`:
 
@@ -73,7 +78,7 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 | `LOCKSMITH_OIDC_TOKEN_URL` | unset | The issuer's token endpoint, as the server reaches it. Required with `LOCKSMITH_OIDC_CLIENT_ID`. |
 | `LOCKSMITH_OIDC_REVOKE_URL` | unset | The issuer's token revocation endpoint, to end the refresh token when someone signs out. Optional. |
 | `LOCKSMITH_OIDC_RESOURCE` | unset | The `resource` cookie sign-in asks the issuer for, when the issuer needs one to put the API in the audience. |
-| `LOCKSMITH_REDIS_URL` *secret* | *image*: `redis://127.0.0.1:6379`, the install's Valkey | The Redis or Valkey store for short-lived data: today console sessions, sign-in state and 2FA codes. The compose bundle and the Helm chart run Valkey next to the server, on its own loopback, and keep its data on a volume, so a restart or an upgrade signs no one out. Set it only to use a store of your own: `rediss://user:password@host:port` (plain `redis://` only on this machine). Each use keeps its keys under its own prefix. |
+| `LOCKSMITH_REDIS_URL` *secret* | *image*: `redis://127.0.0.1:6379`, the install's Valkey | The Redis or Valkey store for the server's short-lived data: console sessions, sign-in state and 2FA codes, where cookie sign-in is on (`LOCKSMITH_OIDC_CLIENT_ID`). The gateway's store is `LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_URL`. The compose bundle and the Helm chart run Valkey next to the server, on its own loopback, and keep its data on a volume, so a restart or an upgrade loses none of it. Set it only to use a store of your own: `rediss://user:password@host:port` (plain `redis://` only on this machine). Each use keeps its keys under its own prefix. |
 | `LOCKSMITH_REDIS_KEY` *secret* | file `redis-key` | Standard base64 of at least 32 random bytes (`openssl rand -base64 32`) that name and seal every entry in that store (each use derives its own keys from it), one per environment. Made on first start, in `/data/keys`; the store sees only ciphertext. |
 | `LOCKSMITH_REDIS_CA_PEM` | unset: the system's trusted CAs | PEM certificates to trust for that store, when its provider signs with its own CA. |
 | `LOCKSMITH_REDIS_CLUSTER` | `false`: one server | `true` when that store speaks only the cluster protocol (ElastiCache Serverless, a Redis or Valkey cluster with cluster mode on). Leave it unset for a single server such as Valkey, Redis or Upstash. In cluster mode the URL names database 0 or none. |

@@ -38,6 +38,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             working_here,
             temporary_here,
             temporary_file,
+            temporary_open,
             temporary_dismiss,
             recordings_looked,
             recordings_look,
@@ -216,6 +217,16 @@ async fn temporary_here<R: Runtime>(app: AppHandle<R>) -> Result<Option<Vec<Valu
 #[tauri::command]
 async fn temporary_file(key: String) -> Result<Value> {
     crate::blocking(move || temporary::about(&key)).await
+}
+
+/// Opens the file of one of them, by its `key`, in the user's text editor.
+#[tauri::command]
+async fn temporary_open(key: String) -> Result<()> {
+    crate::blocking(move || {
+        crate::findings::edit(&temporary::still_there(&key)?)
+            .map_err(|_| err(Kind::Unavailable, "The file could not be opened."))
+    })
+    .await
 }
 
 /// Hides these from the list, or shows them again with `on` false. The recordings stay as they are.

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { activityOf, isAmong, isExposed, isIdle, secretsOf, stateOf } from "./recordings-state";
+import { activityOf, isAmong, isExposed, isIdle, secretsOf, stateOf, endOf, shortName } from "./recordings-state";
 
 const clean = {
   ended: true,
@@ -49,6 +49,18 @@ test("a file is named with its folder when that is what tells it", () => {
   const line = (path: string) => secretsOf({ ...clean, secret_reads: [path] })[0]!.lines[0];
   expect(line("C:\\Users\\d\\.ssh\\id_rsa")).toEqual({ name: ".ssh/id_rsa", folder: "C:\\Users\\d" });
   expect(line("/.env")).toEqual({ name: ".env", folder: "" });
+});
+
+test("a long path keeps its last folders, and a long name its beginning and its end", () => {
+  const folder = "/private/var/folders/7g/T/tmp.iAJf0/packages/seal/src";
+  expect(endOf(folder, 60)).toBe(folder);
+  expect(endOf(folder, 20)).toBe("…/packages/seal/src");
+  expect(endOf(folder, 19)).toBe("…/packages/seal/src");
+  expect(endOf(folder, 18)).toBe("…/seal/src");
+  expect(endOf("C:\\Users\\d\\shop\\api", 11)).toBe("…\\shop\\api");
+  expect(endOf("/tmp/one-folder-with-a-long-name", 10)).toBe("…long-name");
+  expect(shortName(".env")).toBe(".env");
+  expect(shortName("production-payment-credentials.env.local", 20)).toBe("production-…nv.local");
 });
 
 test("a recording that cannot be trusted never looks clean", () => {

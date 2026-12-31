@@ -56,7 +56,7 @@ export function Tip({ label, className = "", children, header, lines, more }: Ti
           sideOffset={6}
           collisionPadding={12}
           // A small card like the menus, not the plate that says one word, so it needs no arrow either.
-          className="block max-w-sm min-w-52 overflow-hidden rounded-xl border border-(--input) bg-popover p-0 text-popover-foreground shadow-lg [&>span>svg.bg-foreground]:hidden!"
+          className="block max-w-md min-w-52 overflow-hidden rounded-xl border border-(--input) bg-popover p-0 text-popover-foreground shadow-lg [&>span>svg.bg-foreground]:hidden!"
         >
           {header}
           {lines.length > 0 && (

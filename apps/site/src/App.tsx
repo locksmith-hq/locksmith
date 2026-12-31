@@ -1,16 +1,15 @@
 import { useState } from "react";
 import { Closing, Join } from "./sections/Closing";
-import { Frame } from "./sections/Frame";
 import { Hero } from "./sections/Hero";
 import { Leak } from "./sections/Leak";
 import { Mcp } from "./sections/Mcp";
 import { Nav } from "./sections/Nav";
 import { Open } from "./sections/Open";
-import { Platform } from "./sections/Platform";
 import { Quantum } from "./sections/Quantum";
 import { Questions } from "./sections/Questions";
 import { Readers } from "./sections/Readers";
 import { Secrets } from "./sections/Secrets";
+import { Walkthrough } from "./sections/Walkthrough";
 import { Ways } from "./sections/Ways";
 import { Why } from "./sections/Why";
 import type { Joined } from "./Waitlist";
@@ -30,10 +29,9 @@ export function App() {
         <Hero joined={joined} onJoined={setJoined} />
         <Why />
         <Leak />
-        <Frame />
+        <Walkthrough />
         <Ways />
         <Mcp />
-        <Platform />
         <Secrets />
         <Readers />
         <Quantum />

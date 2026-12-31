@@ -37,9 +37,15 @@ migration fails, the server does not become healthy and its log repeats why (`do
 
 ### From 0.1.x
 
-Download the new `compose.yaml` too, not only the new version number: releases after 0.1.1 add Valkey, which keeps
+Download the new `compose.yaml` too, not only the new version number: 0.2.0 adds Valkey, which keeps
 agents' short-lived credentials across restarts. With the old file everything else works, but an agent that asks for a
 short-lived credential gets `short_lived_unavailable`, until you replace the file and run `docker compose up -d`.
+A setup of your own, without the compose file or the Helm chart, must run Valkey on the server's loopback or set
+`LOCKSMITH_REDIS_URL` and `LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_URL` (see [Settings](settings.md)). With the
+[Enterprise image](enterprise.md#use-the-enterprise-image), change the image name in the new file too.
+
+0.2.0 also makes two new keys in the `data` volume. Export the keys again after the upgrade if you keep a
+[keys backup](backup.md#keys-backup).
 
 The first start takes away the database logins that earlier releases left with development passwords from
 Locksmith's source (`locksmith_owner`, `audit_verifier`). The compose bundle and the Helm chart do this by themselves.
@@ -69,8 +75,8 @@ The server also writes one log line when it first sees a newer release.
 
 To turn it off, set `LOCKSMITH_UPDATE_CHECK=0` on the `locksmith` service (in `compose.override.yaml`), or
 `updateCheck: false` with Helm. Behind an egress proxy, set `HTTPS_PROXY` (and `NO_PROXY` if needed) on the `locksmith`
-service: the update check is the one request of the server that uses it. An install that cannot reach GitHub needs
-nothing: the check fails quietly (logged at `debug`) and shows nothing. Watch the [releases page](https://github.com/locksmith-hq/locksmith/releases) instead.
+service: the update check uses it. An install that cannot reach GitHub keeps working: the console shows one line that it
+could not check for updates. Watch the [releases page](https://github.com/locksmith-hq/locksmith/releases) instead.
 
 ## Pin the images by digest
 

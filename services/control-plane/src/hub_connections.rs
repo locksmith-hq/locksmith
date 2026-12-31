@@ -185,14 +185,16 @@ pub fn levels_from(value: &serde_json::Value) -> BTreeMap<Area, Level> {
         .unwrap_or_default()
 }
 
-/// The connection `id` in the bound org, active or not (`None` when there is no such row).
+/// The connection `id` in the bound org, active or not (`None` when there is no such row). It is not active while the
+/// account of who authorized it is suspended.
 pub async fn load(
     c: &mut PgConnection,
     id: Uuid,
 ) -> Result<Option<(HubConnection, bool)>, ApiError> {
     let row = sql::query(
         "SELECT id, org_id, user_id, client_id, client_name, levels::text AS levels, expires_at, \
-                (revoked_at IS NULL AND expires_at > now()) AS active \
+                (revoked_at IS NULL AND expires_at > now() AND NOT EXISTS (SELECT 1 FROM users u \
+                   WHERE u.id = hub_connections.user_id AND u.suspended_at IS NOT NULL)) AS active \
          FROM hub_connections WHERE id = $1",
     )
     .bind(id)

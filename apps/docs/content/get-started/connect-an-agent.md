@@ -21,8 +21,10 @@ smith init --dry-run # only print what it would change
 smith doctor         # shows each agent's protection
 ```
 
-`smith init` also writes `.locksmith.toml` (which project and environment this repository uses), moves a `.env`
-file to the workspace you are signed in to and lists its keys for `smith run --server`, adds `.env` to `.gitignore` and installs a pre-commit scanner.
+`smith init` also writes `.locksmith.toml` (which project and environment this repository uses), adds `.env` to
+`.gitignore` and installs a pre-commit scanner. From 0.2.0, it also moves a `.env` file to the workspace you are signed in
+to with `smith login --user`, and lists its keys for `smith run --server`. Without a sign-in, the file stays where it is.
+0.1.1 imports the file into the local vault.
 
 ## Claude Code plugin
 
@@ -49,10 +51,13 @@ For Locksmith Cloud:
 Then run `/mcp`, choose `locksmith` and pick Authenticate. In the Claude app, add the `locksmith-hq/locksmith`
 marketplace under Customize > Plugins and install `locksmith-gateway`.
 
-The agent stays signed in for the workspace's sign-in length, counted from when you clicked Allow: 90 days, unless an owner or admin picks 30, 60, 180 or 365 days. A week before it ends, you're told in the inbox and by email, and you sign the agent in again the same way. Agent identities don't have a sign-in length.
+From 0.2.0, the agent stays signed in for the workspace's sign-in length, counted from when you clicked Allow: 90 days,
+unless an owner or admin picks 30, 60, 180 or 365 days under **Agent Gateway > Policies**. A week before it ends, you're
+told in the inbox and by email, and you sign the agent in again the same way. Agent identities don't have a sign-in
+length.
 
 Any other MCP client that supports OAuth for MCP connects the same way to `<gateway>/mcp`. In the console, open
-**Agent Gateway** > **Agents** and choose **Connect an AI tool**: pick your tool, then click its link or paste its lines, and
+**Agent Gateway > Agents** and choose **Connect an AI tool**: pick your tool, then click its link or paste its lines, and
 allow it in the browser. The page says when it is allowed.
 
 > [!SELF-HOSTED]
@@ -61,16 +66,15 @@ allow it in the browser. The page says when it is allowed.
 
 ## Agent code and frameworks
 
-Code that runs without a user, such as a service built on an agent framework or a scheduled job, signs in as an agent
-of its own. It uses OAuth client credentials, which the official MCP libraries support, so there is nothing of
+From 0.2.0, code that runs without a user, such as a service built on an agent framework or a scheduled job, signs in as
+an agent of its own. It uses OAuth client credentials, which the official MCP libraries support, so there is nothing of
 Locksmith's to install:
 
-1. An owner or admin creates the agent under **Agent Gateway** > **Agents** and gives it access to the secrets it
-   needs.
+1. An owner or admin chooses **New agent** under **Agent Gateway > Agents** and gives it access to the secrets it needs.
 2. The console shows two settings to copy together, `LOCKSMITH_AGENT_ID` and `LOCKSMITH_ENROLLMENT_SECRET` (its access
    key, shown once). Put them where the code runs, from your secret store.
 3. Pick your framework on the same page and paste its lines. They read the two settings from the environment, so they
-   hold no secret. The same lines are always under **Administration** > **Connect AI tools** > **Agent MCP**.
+   hold no secret. The same lines are always under **Administration > Connect AI tools > Agent MCP**.
 
 For a framework that is not listed, any OAuth client works:
 
@@ -83,8 +87,8 @@ For a framework that is not listed, any OAuth client works:
 | Issuer | the `issuer` in `<console>/v1/oauth/.well-known/oauth-authorization-server` |
 
 The access token lasts 15 minutes. The library asks for a new one by itself. Removing or blocking the agent, or
-resetting its access key, ends its access in 15 minutes at most. Always set the issuer in your code: the library then sends the access key
-nowhere else.
+resetting its access key, ends its access in 15 minutes at most. Always set the issuer in your code: the library then
+sends the access key nowhere else.
 
 A workload that already has an identity token of its own, such as a CI job or a Kubernetes pod, needs no access key: see
 [Workload identity](../agent-gateway/workload-identity.md).
@@ -112,5 +116,7 @@ what is blocked and the known gaps.
 
 ## Next
 
-- Decide what an agent may do without asking you: [Agent policy](../agent-gateway/agent-policy.md).
+- Limit what an agent can do through a gateway, and approve what it asks for:
+  [Limits and approvals](../agent-gateway/limits-and-approvals.md).
+- Decide what an agent on your machine may do without your passphrase: [Agent policy](../agent-gateway/agent-policy.md).
 - Start a bounded session for an agent: [Sessions](../agent-gateway/sessions.md).

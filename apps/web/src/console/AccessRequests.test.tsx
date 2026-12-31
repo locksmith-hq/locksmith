@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { AccessRequest } from "@locksmith/control-plane-client";
 import { AccessRequests, matching, whatLine } from "./AccessRequests";
@@ -71,7 +71,8 @@ test("an approver gives the access for less time than was asked, and the row say
   const window = screen.getByRole("dialog", { name: "Give Dana Cohen access?" });
   expect(within(window).getByText("Check the failed orders of last night")).toBeVisible();
   expect(within(window).getByText("DATABASE_URL")).toBeVisible();
-  await choose("Give it for", "1 hour");
+  fireEvent.click(within(window).getByRole("radio", { name: "1 hour" }));
+  expect(within(window).getByText(/^Ends by itself/)).toBeVisible();
   fireEvent.change(screen.getByLabelText("Note"), { target: { value: " ok, one hour " } });
   api.answerAccessRequest.mockResolvedValue({ ...asked, state: "active", can_approve: false, can_deny: false });
   press("Approve", screen.getByRole("dialog"));
@@ -88,8 +89,8 @@ test("an approver gives the access for less time than was asked, and the row say
 test("an approver sees how many of a server's tools a yes opens", async () => {
   show([github]);
   const row = await screen.findByRole("listitem");
-  expect(row).toHaveTextContent("Queries and mutations on GitHub");
-  expect(within(row).getByText("MCP server")).toBeVisible();
+  expect(within(row).getByText("GitHub")).toBeVisible();
+  expect(within(row).getByText("Queries and mutations")).toBeVisible();
   press("Approve", row);
   const window = screen.getByRole("dialog", { name: "Give release-notes access?" });
   expect(window).toHaveTextContent("Opens 2 tools; 2 stay closed");
@@ -180,8 +181,8 @@ test("a failed send says why and leaves the request", async () => {
 
 test("access that runs is extended by a new request, or ended now", async () => {
   show([mine]);
-  fireEvent.click(await screen.findByRole("button", { name: /Has access/ }));
-  expect(screen.getByText(/Dana Cohen, as an admin of the project/)).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: /Set up the new checkout/ }));
+  expect(screen.getByText("As an admin of the project")).toBeVisible();
   press("Ask for more time");
   fireEvent.change(screen.getByLabelText("Why"), { target: { value: "not done yet" } });
   await choose("For how long, from the approval", "3 days");
@@ -191,7 +192,7 @@ test("access that runs is extended by a new request, or ended now", async () => 
   expect(api.askForMoreTime).toHaveBeenCalledWith(mine.id, { minutes: 4320, reason: "not done yet" });
   expect(screen.getAllByRole("listitem")).toHaveLength(2);
 
-  fireEvent.click(screen.getByRole("button", { name: /Has access/ }));
+  fireEvent.click(within(screen.getByRole("region", { name: "Has access now" })).getByRole("button"));
   press("End access now");
   api.endRequestedAccess.mockRejectedValueOnce(new Error("Try again."));
   press("End access", screen.getByRole("alertdialog"));
@@ -296,4 +297,69 @@ test("asking from a secret's row starts with that secret, and a whole environmen
   await waitFor(() => expect(api.askForAccess).toHaveBeenCalled());
   expect(api.askForAccess.mock.calls[0]![0]).not.toHaveProperty("secret_ids");
   expect(location.hash).toBe("#/approvals");
+});
+
+test("requests are grouped by whose turn it is, and the panel tells what happened", async () => {
+  const denied: AccessRequest = {
+    ...dana,
+    id: "acr_no",
+    state: "denied",
+    can_approve: false,
+    can_deny: false,
+    user_name: "Lior Katz",
+    decided_by_name: "Dana Cohen",
+    decided_at: "2026-12-30T08:00:00Z",
+    basis: "project_admin",
+    note: "Use the copy",
+  };
+  const others: AccessRequest = { ...dana, id: "acr_other", can_approve: false, can_deny: false, user_name: "Noam" };
+  // Newest first from the API, whoever has to act.
+  show([denied, others, mine, github, dana]);
+  await choose("State", "All");
+  const groups = await screen.findAllByRole("region");
+  expect(groups.map((g) => [g.getAttribute("aria-label"), within(g).getAllByRole("listitem").length])).toEqual([
+    ["Waits for you", 2],
+    ["Waits for someone else", 1],
+    ["Has access now", 1],
+    ["Over", 1],
+  ]);
+  fireEvent.click(within(groups[3]!).getByRole("button", { name: /Lior Katz/ }));
+  const panel = await screen.findByRole("dialog");
+  for (const said of ["Lior Katz asked", "Dana Cohen denied it", "As an admin of the project", "“Use the copy”"])
+    expect(within(panel).getByText(said)).toBeVisible();
+});
+
+test("a long request can be given for any shorter length, from a list", async () => {
+  show([{ ...dana, minutes: 43_200, longest_minutes: 43_200 }]);
+  press("Approve", await screen.findByRole("listitem"));
+  await choose("Give it for", "4 hours");
+  expect(screen.getByRole("combobox", { name: "Give it for" })).toHaveTextContent("4 hours");
+});
+
+test("the answer's window says whose agent asks, by who the viewer is and not by a name", async () => {
+  const theirs: AccessRequest = { ...github, user_name: "You", can_withdraw: false };
+  show([theirs]);
+  press("Approve", await screen.findByRole("listitem"));
+  expect(screen.getByRole("dialog", { name: "Give release-notes access?" })).toHaveTextContent("Agent of You.");
+  cleanup();
+  show([{ ...theirs, user_name: "Dana Cohen", can_withdraw: true }]);
+  expect(await screen.findByText(/^Your agent · asked/)).toBeVisible();
+});
+
+test("a request the viewer may only deny waits for someone else, who can say yes", async () => {
+  show([{ ...github, state: "open", can_approve: false, can_deny: true }]);
+  const group = await screen.findByRole("region", { name: "Waits for someone else" });
+  expect(within(group).getByText(/Waits for a steward/)).toBeVisible();
+});
+
+test("long access shows its date, and only the last day counts down", async () => {
+  const ends = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+  show([
+    { ...mine, id: "acr_long", ends_at: ends(30) },
+    { ...mine, id: "acr_short", ends_at: ends(0.2) },
+  ]);
+  const [long, short] = await screen.findAllByRole("listitem");
+  expect(within(long!).getByText("Has access")).toBeVisible();
+  expect(within(short!).queryByText("Has access")).toBeNull();
+  for (const row of [long!, short!]) expect(within(row).getByText(/^Until /)).toBeVisible();
 });

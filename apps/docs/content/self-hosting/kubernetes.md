@@ -8,8 +8,8 @@ runs: [self-hosted]
 
 Each release publishes a Helm chart next to its images, at `oci://ghcr.io/locksmith-hq/charts/locksmith`. The chart's
 version is the release's version, and it runs the images of that release. It runs the same services as the compose
-bundle: the server, its gateway and Valkey in one pod sharing the `data` volume, sign-in (Keycloak), and Postgres unless
-you bring your own.
+bundle: the server, its gateway and (from 0.2.0) Valkey in one pod sharing the `data` volume, sign-in (Keycloak), and
+Postgres unless you bring your own.
 
 ## Install
 
@@ -40,19 +40,24 @@ See every value and its meaning with:
 helm show values oci://ghcr.io/locksmith-hq/charts/locksmith --version 0.1.1
 ```
 
-The ones most installs change:
+The ones most installs change. Those marked 0.2.0 are not in the 0.1.1 chart:
 
 | Value | Meaning |
 |---|---|
-| `urls.console`, `urls.auth`, `urls.gateway` | The addresses people and agents use. Use `https://` addresses on anything but `localhost`. |
+| `urls.console`, `urls.auth`, `urls.gateway` | The addresses users and agents use. Use `https://` addresses on anything but `localhost`. |
 | `ingress.*` | One host each for the console, sign-in and the gateway, and their TLS Secret. |
-| `postgresql.bundled`, `postgresql.external.*` | `false` and a host to use your own Postgres (18 or later; `sslMode: require` for TLS). Its user needs the rights in [Database roles](database-roles.md#your-own-postgres). |
+| `postgresql.bundled`, `postgresql.external.*` | `false` and a host to use your own Postgres (18 or later). `sslMode: require` turns on TLS (0.2.0). Its user needs the rights in [Database roles](database-roles.md#your-own-postgres). |
 | `smtp.*` | Email for invites and two-factor authentication (2FA) codes. |
-| `gateway.internalHosts` | Internal services agents may use (see [Internal services](internal-services.md)). |
+| `gateway.internalHosts`, `gateway.caConfigMap` | Internal services agents may use, and your own certificate authorities (see [Internal services](internal-services.md)). |
+| `logs.*`, `otlp.*` | Log level, format and files, and an OpenTelemetry collector (0.2.0, see [Observability](observability.md)). |
+| `networkPolicy.*` | A NetworkPolicy that limits what may connect to the pods (0.2.0). |
+| `image.repository` | `ghcr.io/locksmith-hq/locksmith-ee` for the [Enterprise image](enterprise.md). |
 | `updateCheck` | `false` turns off the update check (see [Upgrade](upgrade.md)). |
 | `api.extraEnv`, `gateway.extraEnv` | Any other [setting](settings.md), as Kubernetes environment variables. |
 
 Put your values in a file and pass `-f values.yaml` to every `helm install` and `helm upgrade`.
+
+To copy an environment's secrets into a Kubernetes Secret, see [Kubernetes sync](../secrets/kubernetes-sync.md).
 
 ## Upgrade
 
@@ -68,9 +73,10 @@ upgraded database: restore your backup instead.
 
 ### Change a password
 
-`helm upgrade` replaces the server and sign-in when a Secret they read has a new value: the database password, or the
-ones named in `smtp`, `otlp` and `extraEnv`. After you change a Secret you made yourself, run `helm upgrade` again with
-the same values, or the pods keep the old value.
+From 0.2.0, `helm upgrade` replaces the server and sign-in when a Secret they read has a new value: the database
+password, or the ones named in `smtp`, `otlp` and `extraEnv`. After you change a Secret you made yourself, run
+`helm upgrade` again with the same values, or the pods keep the old value. With the 0.1.1 chart, also restart them:
+`kubectl rollout restart deploy/locksmith deploy/locksmith-keycloak --namespace locksmith`.
 
 The database keeps the password it was installed with, so change it there first. For the bundled Postgres:
 

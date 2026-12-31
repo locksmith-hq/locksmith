@@ -2,20 +2,22 @@
 description: Create encryption and signing keys that agents use through the gateway and never hold.
 nav: Keys (KMS)
 plans: [free, team, enterprise]
-runs: [self-hosted]
 ---
 
 # Keys (KMS)
 
 Locksmith keeps encryption, MAC and signing keys that agents and apps use without ever holding them. The server makes
-each key and keeps it only wrapped by the install's key in the `data` volume; the gateway unwraps it for one operation
-and drops it. Every key is quantum-safe by default. Nothing needs to be set up on a self-hosted install beyond the
-gateway it already runs.
+each key and keeps it only wrapped by another key; the gateway unwraps it for one operation and drops it. Every key is
+quantum-safe by default.
+
+> [!SELF-HOSTED]
+> Nothing needs to be set up beyond the gateway the install already runs. The key that wraps the others is in the `data`
+> volume.
 
 ## Create a key
 
-Open **KMS** in the product menu and choose **Create a key**. Pick the project, the **Key type** and, if you like, a
-**Rotation** schedule.
+Open **KMS > Keys** and choose **Create key**. Give it a name and pick the **Project**, the **Key type** and a
+**Rotation** (every 30, 90, 180 or 365 days, or **Manual only**).
 
 | Key type | Operations |
 |---|---|
@@ -28,16 +30,21 @@ Open **KMS** in the product menu and choose **Create a key**. Pick the project, 
 | `ecdsa-p256` | `sign`, `verify`: ECDSA with SHA-256, for verifiers that take only ECDSA (`ES256`) |
 | `rsa-3072` | `sign`, `verify`: PKCS #1 v1.5 with SHA-256, for verifiers that take only RSA (`RS256`) |
 
-Prefer a post-quantum key type when you control both sides: a large quantum computer would break the last three.
+The last two are from 0.2.0. Prefer a post-quantum key type when you control both sides: a large quantum computer would
+break the last three.
 
 Workspace owners and admins and the project's admins create, rotate, turn off and delete keys and give them to agents.
 Everyone who sees the project sees its keys and can check a signature.
 
+From 0.2.0, workspace owners and admins set the rotation and the deletion wait that new keys start with under
+**KMS > Settings** (90 and 30 days unless you change them).
+
 ## Give an agent a key
 
-Open the key, then under **Agents that may use it** choose **Add an agent**. Pick the agent, the operations it may run
-(for example `encrypt` only) and, if you like, an end date. An agent without a grant, or asking for an operation its
-grant leaves out, is refused, and the refusal is in the key's **Activity**.
+Open the key's **Access** tab. Under **Agents that may use it**, tick the operations each agent may run (for example
+encrypt only). **KMS > Clients** has the same setting per agent. To give an end date, use the API (`expires_at` on a
+grant). An agent without a grant, or asking for an operation its grant leaves out, is refused, and the refusal is in the
+key's **Activity**.
 
 ## Use a key from an agent
 
@@ -92,17 +99,18 @@ A ciphertext, signature or MAC names the key version that made it, so a key rota
 
 ## Rotate, retire and delete
 
-- **Rotate** gives the key a new version now; a **Rotation schedule** does it every so many days. Old versions keep
+- **Rotate** gives the key a new version now; the **Rotation schedule** does it every so many days. Old versions keep
   decrypting and verifying.
-- **Retire** versions by raising the oldest version still accepted.
-- Turn a key off to stop every use at once, and on again to resume.
-- **Deletion** waits 7 to 30 days; until then you can take it back. After that the key can never be used again.
+- On the **Versions** tab, **Retire** ends an old version and every version before it.
+- Turn off **Enabled** to stop every use at once, and turn it on again to resume.
+- **Schedule deletion** waits 7 to 30 days; until then **Cancel deletion** takes it back. After that the key can never
+  be used again.
 
 Every use and every change is in the [audit log](../agent-gateway/audit-log.md), with the key, the operation and the
 outcome, never the data.
 
 ## Through the API
 
-People and CI manage keys at the server (`/v1/kms/keys`, `/v1/projects/{project_id}/kms/keys`, and per key `rotate`,
+Users and CI manage keys at the server (`/v1/kms/keys`, `/v1/projects/{project_id}/kms/keys`, and per key `rotate`,
 `deletion`, `versions`, `public-key`, `verify` and `grants`). The full list is in `services/control-plane/openapi.json`
 of the repository.

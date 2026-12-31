@@ -75,6 +75,11 @@ static NAMED: LazyLock<Regex> = LazyLock::new(|| {
 /// So many secrets of one temporary file are told.
 const MOST_LEFT: usize = 50;
 
+/// The keys that AWS prints in its documentation end like this, and are in the tests of many programs. They open nothing.
+fn is_printed(value: &str) -> bool {
+    value.ends_with("EXAMPLE") || value.ends_with("EXAMPLEKEY")
+}
+
 fn kind_of(value: &str) -> &'static str {
     if !SURE.is_match(value) {
         return "";
@@ -583,6 +588,7 @@ impl Contents {
             .into_iter()
             .map(|i| &self.secrets[i])
             .filter(|x| x.from != path && (copy || x.random) && holds_secrets(&x.from))
+            .filter(|x| !is_printed(&x.looks[0]))
             .collect();
         let mut all: Vec<Left> = found
             .iter()
@@ -594,7 +600,8 @@ impl Contents {
             .collect();
         if SURE.is_match(text) {
             for (kind, form) in EACH.iter() {
-                for m in form.find_iter(text).take(MOST_LEFT) {
+                let real = form.find_iter(text).filter(|m| !is_printed(m.as_str()));
+                for m in real.take(MOST_LEFT) {
                     let told = found.iter().any(|x| {
                         x.kind == *kind && (*kind == PRIVATE_KEY || x.looks[0].contains(m.as_str()))
                     });
@@ -1093,6 +1100,25 @@ mod tests {
         }
         c.file("saved", "/p/notes", value.as_bytes(), 9, false);
         assert!(!c.surely("/p/notes"));
+    }
+
+    #[test]
+    fn a_key_from_the_documentation_of_aws_is_no_secret_in_a_temporary_file() {
+        let mut c = Contents::default();
+        let id = format!("{}{}", "AKIA", "IOSFODNN7EXAMPLE");
+        let value = format!("{}{}", "wJalrXUtnFEMI/K7MDENG/", "bPxRfiCYEXAMPLEKEY");
+        let env = format!("AWS_ACCESS_KEY_ID={id}\nAWS_SECRET_ACCESS_KEY={value}\n");
+        c.file("read", "/p/.env", env.as_bytes(), 9, false);
+        let code = format!("\"AWS_ACCESS_KEY_ID\" => \"{id}\",\n\"KEY\" => \"{value}\",\n");
+        c.file("saved", "/tmp/a.rs", code.as_bytes(), 9, false);
+        assert!(!c.surely("/tmp/a.rs") && c.left_in("/tmp/a.rs", &[]).is_empty());
+
+        // A real one beside it is told.
+        let real = format!("{code}{}{}", "AKIA", "Q3EGRZ7TLMXV2BNA");
+        c.file("saved", "/tmp/a.rs", real.as_bytes(), 9, false);
+        let left = c.left_in("/tmp/a.rs", &[]);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].kind, "aws-access-key-id");
     }
 
     #[test]

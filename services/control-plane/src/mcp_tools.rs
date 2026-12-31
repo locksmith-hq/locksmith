@@ -412,6 +412,7 @@ async fn connection_caller(
         org_created: false,
         email_code_on: false,
         erase_after: None,
+        suspended: false,
     };
     Ok((
         user,
@@ -1350,7 +1351,10 @@ pub async fn client_revoked(state: &AppState, principal: &McpPrincipal) -> Resul
         Err(e)
             if matches!(
                 e.kind,
-                Kind::EmailVerificationRequired | Kind::NoWorkspace | Kind::AccountDeletionPending
+                Kind::EmailVerificationRequired
+                    | Kind::NoWorkspace
+                    | Kind::AccountDeletionPending
+                    | Kind::AccountSuspended
             ) =>
         {
             return Ok(false);

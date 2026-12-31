@@ -10,15 +10,17 @@ you are: the bundled one on a self-hosted install, the hosted one on Locksmith C
 
 | Way to sign in | What you need |
 |---|---|
-| Email and password | Nothing: every install offers it. |
+| Email and password | Nothing: it is on from the start. |
 | Google | The sign-in service set up with a Google OAuth client. |
 | GitHub | The sign-in service set up with a GitHub OAuth app. |
-| [Single sign-on (SSO)](single-sign-on.md) | Your company's identity provider. Enterprise only. |
+| [Single sign-on (SSO)](single-sign-on.md) | Your company's identity provider, with the Team or Enterprise plan. Self-hosted, an Enterprise licence. |
 
 Whichever you use, the email the provider gives must be verified: a sign-in with an address the provider has not
-verified is refused, so nobody can sign in as someone else's address.
+verified is refused, so nobody can sign in as someone else's address. On a self-hosted install, the setup link or an
+invite link proves the address too.
 
-All the ways you use with the same verified email open the same account. See [Account linking](account-linking.md).
+A password, Google and GitHub with the same verified email open the same account. See
+[Account linking](account-linking.md).
 
 ## Turn on Google or GitHub on a self-hosted install
 
@@ -33,9 +35,20 @@ For GitHub, ask for the `user:email` scope: Locksmith needs your verified primar
 ## Choose which ways a workspace accepts
 
 Owners and admins choose which ways to sign in their workspace accepts, under **Administration > Settings >
-Authentication**. A workspace looks at how you signed in this time, not at the other ways your account has: if Acme
-accepts only GitHub, you open Acme after a GitHub sign-in, and a Google sign-in is refused there even though it is the
-same account. A new workspace accepts every way until its owners change that.
+Authentication**, in **Sign-in methods**. A workspace looks at how you signed in this time, not at the other ways your
+account has: if Acme accepts only GitHub, you open Acme after a GitHub sign-in, and a Google sign-in is refused there
+even though it is the same account. A new workspace accepts every way until its owners change that. Only owners let a
+way back in.
 
-A workspace can also require [two-factor authentication (2FA)](two-factor-authentication.md), and on Enterprise,
-[single sign-on](single-sign-on.md#5-try-it-then-require-it).
+A workspace can also require [two-factor authentication (2FA)](two-factor-authentication.md), and with the Team
+or Enterprise plan, [single sign-on](single-sign-on.md#5-try-it-then-require-it).
+
+## See your devices
+
+From 0.2.0, **User settings > Devices** lists the browsers you opened the console from, where and when each was last
+seen, and whether it is signed in. Only you see the list. **Sign out all other devices** ends every session but this
+one, and Locksmith emails you when a new device signs in.
+
+> [!SELF-HOSTED]
+> The list needs sign-in with a session cookie, which is off until you set `LOCKSMITH_OIDC_CLIENT_ID` and the settings it
+> names. See [Settings](../self-hosting/settings.md).

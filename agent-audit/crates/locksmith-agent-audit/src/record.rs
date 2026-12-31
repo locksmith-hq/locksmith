@@ -853,6 +853,7 @@ impl Sink {
             let told = self.session(root, path, k);
             let changed = told.is_some();
             let mut told = told.unwrap_or_default();
+            told.extend(k.log.waited(now()));
             if k.was.0 > 0 {
                 k.log.looked();
             }
@@ -1829,6 +1830,8 @@ impl Sink {
     /// After each batch. A disk that cannot be written must stop the recorder with an error, not leave a file that
     /// looks complete. A full one is waited for.
     pub fn flush(&mut self) -> Result<(), Fail> {
+        #[cfg(unix)]
+        crate::index::handled(self.handled);
         self.tell(now(), None);
         self.overdue(now());
         self.by_whom(false);

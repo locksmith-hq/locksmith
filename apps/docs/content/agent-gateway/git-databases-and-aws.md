@@ -17,6 +17,9 @@ smith git status     # the forwarder's port, its include file and where it is in
 smith git teardown   # remove what setup added
 ```
 
+With `--gateway <url>`, `setup` routes Git through a gateway instead of the forwarder on your machine. The agent signs in
+with `smith login --agent` first.
+
 `smith gh -- <args>` runs the GitHub CLI with a token that only `gh` sees, and redacts its output.
 
 ## Databases
@@ -38,9 +41,10 @@ never leaves the gateway.
 
 ### Queries over MCP
 
-An agent signed in to the gateway over MCP needs no database client. It calls `query_database` with the name of a
-saved database or a [dynamic secret](../secrets/dynamic-secrets.md), and one SQL statement. The gateway signs in, runs
-it, and answers with the rows. The agent needs access to the secret, and its database limits and approvals apply.
+From 0.2.0, an agent signed in to the gateway over MCP needs no database client. It calls `query_database` with the name
+of a saved database or a [dynamic secret](../secrets/dynamic-secrets.md), and one SQL statement. The gateway signs in,
+runs it, and answers with the rows. The agent needs access to the secret, and its database [limits and
+approvals](./limits-and-approvals.md) apply.
 
 To save a PostgreSQL database:
 
@@ -67,6 +71,7 @@ password is taken from the URL: the binding says which server, database and user
   all.
 - What an agent may read and change is what the database user may. Save one user that only reads, and another for the
   agents that also write.
+- An answer has 100 rows unless the agent asks for more with `max_rows`.
 - `query_database` refuses a superuser, which could reach the server's own files and programs. It doesn't refuse a user
   who may switch to a superuser role, so don't save one: **Test user** warns about it.
 - A query may run for 30 seconds and answers with at most 1,000 rows or 1 MB. `COPY` to or from the client is refused.
@@ -84,8 +89,8 @@ password is taken from the URL: the binding says which server, database and user
 
 ### Calls the gateway signs
 
-An agent signed in to a gateway needs no AWS credential to call AWS. It sends the call to the relay unsigned, and the
-gateway signs it:
+From 0.2.0, an agent signed in to a gateway needs no AWS credential to call AWS. It sends the call to the relay
+unsigned, and the gateway signs it:
 
 ```sh
 smith relay --secret-id AWS_DEPLOY https://my-bucket.s3.eu-west-1.amazonaws.com/report.csv
@@ -110,7 +115,8 @@ because AWS makes none that short.
 
 ### AWS with no stored access key
 
-The gateway can assume a role in your AWS account with its own AWS identity, so no access key exists to store or rotate.
+From 0.2.0, the gateway can assume a role in your AWS account with its own AWS identity, so no access key exists to
+store or rotate.
 On Locksmith Cloud it has one. A self-hosted gateway needs an AWS identity, named in `LOCKSMITH_AWS_TRUST_PRINCIPAL`
 ([settings](../self-hosting/settings.md)).
 
@@ -119,13 +125,13 @@ On Locksmith Cloud it has one. A self-hosted gateway needs an AWS identity, name
    role. The CloudFormation template makes it: its managed policies are the most any agent can do with the role.
 3. In **Agent Gateway**, **Bindings**, add a binding with that secret and paste the role's ARN. **Test role** signs in to
    it once, before you save, and shows the AWS account it reached. The test cannot do anything in the account.
-4. Give agents access to it, as to any secret. Limits and approvals apply to it too.
+4. Give agents access to it, as to any secret. [Limits and approvals](./limits-and-approvals.md) apply to it too.
 
 ## Google Cloud
 
-An agent calls Google APIs through the gateway with no Google credential, and no service account key exists. The gateway
-signs a short-lived identity token for the workspace, Google trades it for an access token, and the gateway adds that to
-the call:
+From 0.2.0, an agent calls Google APIs through the gateway with no Google credential, and no service account key exists.
+The gateway signs a short-lived identity token for the workspace, Google trades it for an access token, and the gateway
+adds that to the call:
 
 ```sh
 smith relay --secret-id GCP_REPORTS https://storage.googleapis.com/storage/v1/b/my-bucket/o
@@ -186,60 +192,9 @@ exists.
 
 ## Limit what an agent can do
 
-Open the agent in the console, choose **Limit what this agent can do**, and pick what it can do without asking:
-
-| Choice | What goes through | What waits for approval |
-|---|---|---|
-| Everything | Everything its access reaches | Nothing |
-| Read only, ask before changes | `GET`, `HEAD` and `OPTIONS` calls, `git clone` and `git fetch` | Other calls, every push, databases and cloud credentials |
-| Ask before deletes | Other calls and pushes | `DELETE` calls, pushes that delete or force, databases and cloud credentials |
-| Ask every time | `git clone` and `git fetch` | Every call, every push, databases and cloud credentials |
-| Custom rules | What your rules allow | What your rules ask for |
-
-The choices go by HTTP method. Some services change things on `GET`, and many read with `POST`, so use custom rules for
-those.
-
-None of these choices holds a call to an MCP server's tool: each server's own access rules decide that. To keep an agent
-off MCP servers, use custom rules and refuse them.
-
-Custom rules match [HTTP calls](./http-relay.md#ask-before-a-call) by method, host and path. Access that is not an HTTP
-call has a choice for each kind:
-
-| Access | Choices |
-|---|---|
-| Git | Allow, ask before deletes and force pushes, ask before every push, or deny (cloning included) |
-| Databases and [SSH servers](./ssh.md) | Allow, ask before it connects, or deny |
-| Cloud credentials | Allow, ask before they are issued, or deny |
-| MCP servers | Follow each server's access rules, or deny |
-
-Limits apply to what goes through the gateway. Limits saved with rules before these choices existed refuse all four
-until you save them again.
-
-### Limit every agent in an environment
-
-In the project's settings, open an environment's menu and choose **Limit agents**. The same choices then apply to every
-agent that uses that environment's secrets, now and later, beside the agent's own limits. The strictest wins.
-
-- The production environments a new project starts with are set to **Read only, ask before changes** for users' agents.
-  Projects you already have keep what they had.
-- **Apply to agent identities** makes agent identities, such as CI jobs and servers, wait too. It is off for a new
-  project's production, because nobody may be there to approve.
-- A project admin sets it. In production that takes the right to manage production access.
-- Users can't approve past it for their own agents: a workspace owner or admin does.
-
-What the agent asks for waits in the console under **Approvals**, and the agent's command fails with a line that says
-so. Once someone approves it, run the same command again.
-
-| Held | What the approver sees | How long an approval lasts |
-|---|---|---|
-| A push | Each branch and tag it creates, updates or deletes, and whether it may drop commits | Once, within an hour, for exactly those commits |
-| An SSH login | The server and the user the agent logs in as | From 15 minutes to 24 hours. Open sessions stay open |
-| A database connection | The database, its host and the user the agent connects as | From 15 minutes to 24 hours. Open connections end with it |
-| Cloud credentials | The role, what the credentials allow and how long they last | Once, or from 15 minutes to 24 hours. In production, once only |
+An agent's limits have a choice for Git, for databases, for cloud credentials and for MCP servers, beside the rules for
+HTTP calls. See [Limits and approvals](./limits-and-approvals.md).
 
 The gateway reads a push to see whether it only adds commits. When the push doesn't prove that, for example because the
 commits are already on the server, it counts as a force push. A push the gateway can't read is refused, and so is a
 signed push (`git push --signed`).
-
-Approving a delete, a force push or cloud credentials in a production environment asks you for a fresh two-factor
-authentication (2FA) code if you have 2FA turned on.

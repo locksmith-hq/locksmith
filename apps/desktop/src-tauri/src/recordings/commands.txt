@@ -6,6 +6,7 @@ recorded_here
 working_here
 temporary_here
 temporary_file
+temporary_open
 temporary_dismiss
 recordings_looked
 recordings_look

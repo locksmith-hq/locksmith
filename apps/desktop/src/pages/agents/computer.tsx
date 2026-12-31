@@ -19,6 +19,8 @@ export interface Agent {
   open: number;
   /** How many of those work on something now; the others wait for the user. Undefined when nothing records it. */
   working?: number;
+  /** How many of those that are open nobody wrote to yet. They are not counted. */
+  unused?: number;
   /** Since when it runs; null when it does not. Times are seconds since 1970. */
   since: number | null;
   seen: number | null;
@@ -49,12 +51,21 @@ export function useAgents(): Read<Agent[] | null> {
 }
 
 /** A recording that is not over. */
-type OpenOne = Parameters<typeof stateOf>[0] & { agent: string };
+type OpenOne = Parameters<typeof stateOf>[0] & {
+  agent: string;
+  /** Whether anybody wrote to it. The Claude app keeps some open that nobody did. */
+  used?: boolean;
+};
 
 function withWork(a: Agent, recorded: OpenOne[], now: number): Agent {
-  const states = recorded.filter((r) => called(r.agent) === a.name).map((r) => stateOf(r, now / 1000));
-  const working = states.filter((s) => s === "recording").length;
-  return working || states.includes("idle") ? { ...a, working: Math.min(working, a.open) } : a;
+  const its = recorded
+    .filter((r) => called(r.agent) === a.name)
+    .map((r) => ({ state: stateOf(r, now / 1000), used: r.used !== false }));
+  const working = its.filter((r) => r.state === "recording").length;
+  const idle = its.filter((r) => r.state === "idle");
+  if (!working && !idle.length) return a;
+  const unused = Math.min(idle.filter((r) => !r.used).length, a.open);
+  return { ...a, working: Math.min(working, a.open - unused), unused };
 }
 
 /** The user can do something so that the agent no longer reads secret files. Hooks off is their own choice. */
@@ -63,11 +74,14 @@ export const isWaiting = (a: Agent) => ["after_restart", "after_review", "no"].i
 /** Whether it is open, at work or not. */
 export const isOpen = (a: Agent) => a.since !== null;
 
+/** Those that somebody wrote to. */
+const inUse = (a: Agent) => a.open - (a.unused ?? 0);
+
 /** How many agents work, and how many are open and wait for the user. Two of one kind are two, as in Recordings. */
 export function countOf(all: Agent[]): { running: number; idle: number } {
   const open = all.filter(isOpen);
   const running = open.reduce((n, a) => n + (a.working ?? a.open), 0);
-  return { running, idle: open.reduce((n, a) => n + a.open, 0) - running };
+  return { running, idle: open.reduce((n, a) => n + inUse(a), 0) - running };
 }
 /** The same in words: "1 agent running", or "3 agents idle" when none is. */
 export function countedOf(all: Agent[]): string {
@@ -77,7 +91,7 @@ export function countedOf(all: Agent[]): string {
 }
 /** "3 open, 1 running", when it is more than one. */
 export const manyOf = (a: Agent) =>
-  isOpen(a) && a.open > 1 ? `${a.open} open${a.working ? `, ${a.working} running` : ""}` : "";
+  isOpen(a) && inUse(a) > 1 ? `${inUse(a)} open${a.working ? `, ${a.working} running` : ""}` : "";
 
 type Status = { badge: string; variant?: "default" | "secondary" | "destructive"; help?: string };
 

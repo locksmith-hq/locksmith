@@ -36,13 +36,16 @@ curl -s https://locksmith.example.com/v1/projects \
   -H "Authorization: Bearer $LOCKSMITH_API_KEY"
 ```
 
-- **Your own script or tool** uses an [API key](api-keys.md). It acts as you, in one workspace, with the access you gave
-  it.
-- **A person** uses an access token from the install's sign-in issuer (OIDC). A request acts in the workspace it names in the
-  `X-Locksmith-Org` header (its public id, `org_...`). A request that names none acts in the person's default workspace
-  (the one they last switched to in the console, or set with `PUT /v1/me/workspace`), or another they belong to. A person in no workspace gets `409` with the problem type `no-workspace`.
-- **A CI job or other workload** signs in with its own platform identity token and gets a short-lived agent token. See
-  [Workload identity](../agent-gateway/workload-identity.md).
+- **Your own script or tool** uses an [API key](api-keys.md) (from 0.2.0). It acts as you, in one workspace, with the
+  access you gave it.
+- **A pipeline or a server** acts as a [service account](api-keys.md#keys-for-a-service-account) (from 0.2.0), with the
+  account's API key or with its platform's identity token, traded for a 15-minute token.
+- **A signed-in user** uses an access token from the install's sign-in issuer (OIDC). A request acts in the workspace it
+  names in the `X-Locksmith-Org` header (its public id, `org_...`). A request that names none acts in the user's default
+  workspace (the one they last switched to in the console, or set with `PUT /v1/me/workspace`), or another they belong
+  to. A user in no workspace gets `409` with the problem type `no-workspace`.
+- **An agent in a CI job or another workload** signs in with its platform's identity token and gets a short-lived agent
+  token for the gateway. See [Workload identity](../agent-gateway/workload-identity.md).
 
 ## Errors
 
@@ -50,10 +53,22 @@ An error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem: `Cont
 with a stable `type`, a `title` and a `detail`. An error never echoes the request body. Something you cannot see is
 `404`, as if it did not exist.
 
+## Rate limits
+
+From 0.2.0, a caller that sends too many requests gets `429` with the problem type `too-many-requests`, and the seconds
+to wait in `Retry-After`. On a self-hosted install the limit is 1,200 requests a minute for each token, and you can
+change it with [`LOCKSMITH_RATE_LIMIT_PER_TOKEN`](../self-hosting/settings.md).
+
 ## Paging
 
 A list takes `limit` and `cursor`. A page holds `items` and, when there are more, a `next` cursor: pass it as
 `cursor` to get the next page.
+
+## Repeat a write safely
+
+From 0.2.0, a new secret version takes a `client_ref`, your own name for that write. Send the same name again after a
+lost answer: you get the first write back and nothing is stored twice.
+`GET .../secrets/{secret_id}/writes/{client_ref}` says whether it is `saved`, `waiting_for_approval` or `not_applied`.
 
 ## Versions
 

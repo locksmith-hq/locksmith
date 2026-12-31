@@ -32,6 +32,8 @@ interface Of {
   open?: boolean | null;
   /** Whether the agent works on what the user asked, by what it says itself. Not every agent does. */
   working?: boolean | null;
+  /** How many milliseconds later than it happens the recorder hears of what it does. On a busy Mac that is minutes. */
+  behind?: number | null;
   secret_reads: string[];
   secret_tries: string[];
   secret_blocks: string[];
@@ -60,7 +62,7 @@ const STUCK = 30 * 60_000;
 
 /** `now` in seconds. */
 export function stateOf(
-  r: Pick<Of, "ended" | "changed_at" | "cut_at" | "last_at" | "open" | "working">,
+  r: Pick<Of, "ended" | "changed_at" | "cut_at" | "last_at" | "open" | "working" | "behind">,
   now = Date.now() / 1000,
 ): State {
   if (r.changed_at) return "changed";
@@ -69,15 +71,17 @@ export function stateOf(
   const quiet = now * 1000 - Date.parse(r.last_at);
   const open = r.open ?? quiet < QUIET;
   if (!open) return "cut";
-  return r.working !== false && quiet < (r.working ? STUCK : STILL) ? "recording" : "idle";
+  if (typeof r.working === "boolean") return r.working && quiet < STUCK ? "recording" : "idle";
+  // What it did since then is not known yet, so that time was not quiet.
+  return quiet - (r.behind ?? 0) < STILL ? "recording" : "idle";
 }
 
-/** A short start and nothing else: no question, no tool, no file, no secret. */
-export const isIdle = (r: Of & { calls?: number; files: number; worked: number }) =>
+/** An agent that was only opened: no question, no tool, no file, no secret. One that is open still can wait for its first
+ * question for hours. */
+export const isIdle = (r: Of & { calls?: number; files: number; worked: number; conversation?: object | null }) =>
   r.calls === 0 &&
   r.files === 0 &&
-  r.worked < 60_000 &&
-  !["recording", "idle"].includes(stateOf(r)) &&
+  (stateOf(r) === "idle" ? !r.conversation : stateOf(r) !== "recording" && r.worked < 60_000) &&
   secretsOf(r).length === 0;
 
 export const STATUS: Record<State, { label: string; variant: "default" | "destructive" | "secondary" | "outline" }> = {
@@ -149,6 +153,22 @@ function lineOf(path: string, more: Pick<SecretLine, "to" | "note"> = {}): Secre
   return folder === "~"
     ? { name: plain(`~/${name}`), folder: "", ...more }
     : { name: plain(name), folder: plain(folder), ...more };
+}
+
+/** A long file name without its middle: its beginning says what it is, and its end which kind. */
+export function shortName(name: string, most = 38): string {
+  const all = [...name];
+  const end = Math.floor(most * 0.4);
+  return all.length > most ? `${all.slice(0, most - end - 1).join("")}…${all.slice(-end).join("")}` : name;
+}
+
+/** The last folders of a path, as many as fit: "…/packages/seal/src". */
+export function endOf(folder: string, most: number): string {
+  if (folder.length <= most) return folder;
+  // As many whole folders as fit, or the end of the last one when that alone is too long.
+  const cut = folder.slice(1 - most);
+  const whole = cut.search(/[\\/]/);
+  return `…${whole < 0 ? cut : cut.slice(whole)}`;
 }
 
 /** What becomes of a secret that a program the agent installed is after, the worst first. */

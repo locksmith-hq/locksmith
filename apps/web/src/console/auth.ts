@@ -137,6 +137,7 @@ export function safeReturnTo(v: unknown): string {
 const isAdmissionLink = (returnTo: string) => /#\/(setup|invite)\/[\w-]+$/.test(returnTo);
 
 const NOT_INVITED = "urn:locksmith:problem:not-invited";
+const SUSPENDED = "urn:locksmith:problem:account-suspended";
 
 /**
  * How long recording a sign-in keeps trying while the API's database is starting. An on-demand database (Aurora that
@@ -162,7 +163,7 @@ async function rejectedNotice(r: Response): Promise<string> {
   if (r.status !== 403) return "Sign-in was rejected. Try again.";
   try {
     const p = (await r.json()) as { type?: string; detail?: string };
-    if (p.type === NOT_INVITED && p.detail) return p.detail;
+    if ((p.type === NOT_INVITED || p.type === SUSPENDED) && p.detail) return p.detail;
   } catch {
     /* no problem body */
   }
@@ -505,8 +506,32 @@ export function csrfFetch(inner: typeof fetch, apiPrefix: string, origin = locat
 const REFUSALS: Record<string, string> = {
   "not-invited": "This Locksmith lets in invited users only. Ask an admin for an invite, then sign in again.",
   "email-unverified": "Verify your email address, then sign in again.",
+  suspended: "This account is suspended. If you think this is a mistake, contact Locksmith support.",
   failed: "Sign-in failed. Try again.",
 };
+
+/** What an emailed "Log in" button asks for: to go straight to the issuer, with the address it was sent to filled in. */
+interface StartLink {
+  provider?: Provider;
+  email?: string;
+}
+
+/**
+ * Reads `?start=login&email=...` (or `start=google`, `github`, `email`: that way of signing in) and takes both off the
+ * address, so a reload does not start again. Undefined on any other address.
+ */
+function takeStartLink(): StartLink | undefined {
+  const q = new URLSearchParams(window.location.search);
+  const start = q.get("start");
+  const provider = PROVIDERS.find((p) => p === start);
+  if (!provider && start !== "login") return undefined;
+  const email = q.get("email") ?? undefined;
+  q.delete("start");
+  q.delete("email");
+  const rest = q.toString();
+  window.history.replaceState(null, "", `${window.location.pathname}${rest ? `?${rest}` : ""}${window.location.hash}`);
+  return { provider, email };
+}
 
 /** What the sign-in page says when the API could not end the session. */
 export const SIGN_OUT_UNFINISHED =
@@ -578,6 +603,7 @@ export function createCookieAuth(cfg: CookieAuthConfig): AuthService {
       store(sessionStorage, RESUMING_KEY, null);
       const fresh = stored(sessionStorage, SIGNING_IN_KEY) !== null;
       store(sessionStorage, SIGNING_IN_KEY, null);
+      const link = takeStartLink();
       // The API's callback sends a sign-in it refused back here with its reason.
       const q = new URLSearchParams(window.location.search);
       const refused = q.get("sign_in");
@@ -594,6 +620,8 @@ export function createCookieAuth(cfg: CookieAuthConfig): AuthService {
       try {
         const me = await patiently(() => call(`${api}/v1/me`, { cache: "no-store" }));
         if (!me) return set({ status: "signed-out", notice: NOT_STARTED });
+        if (me.status === 401 && link && !fresh)
+          return go({ ...(link.provider ? via(link.provider) : {}), login_hint: link.email });
         if (me.status === 401) return set({ status: "signed-out", notice: fresh ? REFUSALS.failed : undefined });
         if (await isLeaving(me)) return set({ status: "signed-in", user: { accessToken: "", leaving: true } });
         // Back to a setup or invite link the install does not admit this person without: the link lets them in.

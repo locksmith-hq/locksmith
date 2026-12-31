@@ -21,8 +21,12 @@ order. See [Audit streaming](../self-hosting/audit-streaming.md).
 
 ## In the console
 
-**Activity** shows the log, split by area: secrets, agent gateway, and workspace administration. Each project and
-each agent session has its own view, and you can filter by who acted and when.
+**Activity** shows the log, split by area: **Secret Management**, **Agent Gateway** and **Administration** each have
+their own. Each project and each agent session has its own view, and you can filter by who acted and when. Owners and
+admins see every event. A member sees the events of the projects they can open, those about them and those about their
+own agents.
+
+**Export**, on **Administration > Activity**, saves the log as a file on every plan.
 
 ## Check the server's copy
 

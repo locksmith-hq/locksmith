@@ -8,6 +8,10 @@ nav: Run with secrets
 `smith run` starts a command with the project's secrets in its environment, so nothing has to be written to a `.env`
 file. Anything the command prints that matches a secret is redacted.
 
+On its own it reads the local vault on your computer. With `--server`, from 0.2.0, it uses the secrets of a Locksmith
+server: [in your terminal](#in-your-terminal-without-the-values), or
+[in a CI job or on a server](#in-a-ci-job-or-on-a-server).
+
 ```sh
 smith run -- npm run dev
 smith run --env staging -- ./migrate.sh
@@ -17,7 +21,8 @@ Use `--only KEY1,KEY2` to inject fewer keys, and `smith run --explain` for the s
 
 The repository's `.locksmith.toml` says which project and environment to use, and its `keys` list says which secrets
 a command gets. `smith init` writes it, with the keys of the `.env` it imports into your workspace: those are used with
-[`smith run --server`](#in-your-terminal-without-the-values). `smith init --binding-only` writes only that file. Add a key's name to the list when you add a secret the command needs:
+[`smith run --server`](#in-your-terminal-without-the-values). `smith init --binding-only` writes only that file. Add a
+key's name to the list when you add a secret the command needs:
 
 ```toml
 project = "default"
@@ -65,9 +70,9 @@ unchanged. For the others, point the library at the address yourself.
 | Google Cloud roles | `smith gcp run` |
 | SSH keys | `smith ssh` |
 
-A secret needs a [binding](../agent-gateway/http-relay.md) that names its service. The gateway takes requests up to 1 MB
-and answers up to 10 MB. It gives an answer when it is whole, so streamed answers arrive at their end, and it ends a call
-that takes longer than 30 seconds: a long model answer fails with a `502`.
+A secret needs a [binding](../agent-gateway/http-relay.md) that names its service. The gateway takes requests up to 1
+MB and answers up to 10 MB. It gives an answer when it is whole, so streamed answers arrive at their end, and it ends
+a call that takes longer than 30 seconds: a long model answer fails with a `502`.
 
 ## In a CI job or on a server
 
@@ -80,10 +85,10 @@ export LOCKSMITH_TRUST=lst_...   # not a secret
 smith run --server --project shop --env production -- ./deploy.sh
 ```
 
-Owners and admins make service accounts in **Administration > Service accounts**. An account
-belongs to no platform: give it a name and its secrets, then add an OIDC trust for each job that uses it, on GitHub,
-GitLab or any other issuer. Each trust shows the lines to add to its job. With a [GitHub connection](../reference/integrations.md),
-you pick the repository and its environment from a list.
+Owners and admins make service accounts in **Administration > Service accounts**. An account belongs to no platform:
+give it a name and its secrets, then add an OIDC trust for each job that uses it, on GitHub, GitLab or any other
+issuer. Each trust shows the lines to add to its job. With a [GitHub connection](sync-to-other-systems.md), you
+pick the repository and its environment from a list.
 
 - On GitHub Actions the job needs `permissions: id-token: write`. Elsewhere, put the identity token in
   `LOCKSMITH_IDENTITY_TOKEN`, or its file's path in `LOCKSMITH_IDENTITY_TOKEN_FILE`. It must be made for the audience

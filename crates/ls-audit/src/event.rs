@@ -207,6 +207,10 @@ pub mod kind {
     pub const ACCOUNT_DELETION_REQUESTED: Code = Code::new("account.deletion_requested");
     /// The user kept the account they had asked to delete.
     pub const ACCOUNT_DELETION_CANCELLED: Code = Code::new("account.deletion_cancelled");
+    /// The account was suspended by whoever runs the service: its user is refused everywhere until it is lifted.
+    pub const ACCOUNT_SUSPENDED: Code = Code::new("account.suspended");
+    /// The account's suspension was lifted.
+    pub const ACCOUNT_REINSTATED: Code = Code::new("account.reinstated");
     /// An owner or admin changed how people sign in to the org: `allow` (the methods it accepts)
     /// and `enabled` (whether an email code is required).
     pub const ORG_SIGN_IN_RULES_CHANGED: Code = Code::new("org.sign_in_rules_changed");
@@ -695,6 +699,8 @@ pub mod kind {
         ORG_ERASED,
         ACCOUNT_DELETION_REQUESTED,
         ACCOUNT_DELETION_CANCELLED,
+        ACCOUNT_SUSPENDED,
+        ACCOUNT_REINSTATED,
         ORG_SIGN_IN_RULES_CHANGED,
         ORG_SIGN_IN_RULES_RESET,
         MEMBER_INVITED,

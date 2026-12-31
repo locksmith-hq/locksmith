@@ -50,12 +50,14 @@ let saved: Saved[] | null;
 let about: About;
 let refuse: string | undefined;
 let findings: Finding[];
+let opened: unknown[];
 const go = vi.fn();
 
 beforeEach(() => {
   saved = [STRIPE, GITHUB, OLD];
   refuse = undefined;
   findings = [];
+  opened = [];
   about = {
     size: 40,
     text: "PORT=3000\nSTRIPE_KEY=[REDACTED]\n",
@@ -77,6 +79,7 @@ beforeEach(() => {
         saved = saved!.map((s) => (keys.includes(s.key) ? { ...s, dismissed: on } : s));
         return undefined;
       }
+      if (command === "plugin:recordings|temporary_open") return void opened.push(args);
       if (command === "plugin:findings|found") return { at: AT, files: 1, folders: [], findings, resolved: [] };
       if (command === "plugin:findings|refused") return [];
       return null;
@@ -226,6 +229,19 @@ test("the page of a file that is still there, was moved, or was dismissed", asyn
   await press("Restore");
   await waitFor(() => expect(screen.queryByText("Dismissed")).toBeNull());
   expect(go).not.toHaveBeenCalled();
+});
+
+test("a file that is still there can be opened from its page, and no other", async () => {
+  render(<Item item="temporary-k2" go={go} />);
+  await press("Open file");
+  expect(opened).toEqual([{ key: "k2" }]);
+  // It was deleted since the page was opened.
+  refuse = "plugin:recordings|temporary_open";
+  saved = [{ ...GITHUB, state: "deleted" }];
+  await press("Open file");
+  expect(await screen.findByText("That did not work.")).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Open file" })).toBeNull());
+  expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
 });
 
 test("the page says when nothing is known any more, and when reading or dismissing failed", async () => {

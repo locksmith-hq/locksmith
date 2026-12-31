@@ -247,7 +247,8 @@ pub async fn resolve(
     Ok(user)
 }
 
-/// [`resolve`], letting in a user whose account waits to be deleted (`erase_after` is set).
+/// [`resolve`], letting in a user whose account waits to be deleted (`erase_after` is set). A suspended account is
+/// refused here (`403` account-suspended), so its user cannot undo its deletion either.
 pub async fn resolve_leaving(
     state: &AppState,
     identity: &HumanIdentity,
@@ -264,6 +265,9 @@ pub async fn resolve_leaving(
         state.project_access(),
     )
     .await?;
+    if user.suspended {
+        return Err(ApiError::account_suspended());
+    }
     // Someone on their way out joins nothing.
     if user.erase_after.is_none() {
         policy.signed_in(state.db(), identity, &user).await?;

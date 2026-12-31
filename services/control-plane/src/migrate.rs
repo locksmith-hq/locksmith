@@ -994,8 +994,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         201,
+        "account suspension",
+        include_str!("../migrations/0201_account_suspension.sql"),
+    ),
+    (
+        202,
         "ask the manager first",
-        include_str!("../migrations/0201_ask_the_manager_first.sql"),
+        include_str!("../migrations/0202_ask_the_manager_first.sql"),
     ),
 ];
 

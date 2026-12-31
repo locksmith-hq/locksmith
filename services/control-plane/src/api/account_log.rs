@@ -37,7 +37,7 @@ pub struct AccountEvent {
     /// `auth.email_code.failed`, `auth.email_code.switched`, `auth.authenticator.added`,
     /// `auth.authenticator.removed`, `auth.authenticator.passed`, `auth.authenticator.failed`, `auth.recovery_code.used`,
     /// `auth.device.added`, `auth.device.signed_out`, `auth.identity_linked`, `auth.verify_failed`,
-    /// `account.deletion_requested` or `account.deletion_cancelled`.
+    /// `account.deletion_requested`, `account.deletion_cancelled`, `account.suspended` or `account.reinstated`.
     pub kind: String,
     /// `ok`, or `denied` for a refused sign-in or a code that stopped working.
     pub outcome: String,

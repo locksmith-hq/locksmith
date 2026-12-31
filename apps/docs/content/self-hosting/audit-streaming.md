@@ -15,7 +15,7 @@ You need:
 
 - the [Enterprise image and a licence](enterprise.md);
 - 0.1.1 or later. On 0.1.0 the Enterprise image saves destinations but never sends a batch;
-- a destination reachable over **https** from the `gateway` container;
+- a destination that the gateway reaches over **https**;
 - a signing key, to sign each batch (recommended, see below).
 
 ## 1. Give the install a signing key
@@ -43,7 +43,7 @@ key's id at start.
 Without a seed, or with a value that is not 64 hex characters (the server logs an error and runs as if it were
 unset):
 
-- batches go out unsigned, and the console says "This install does not sign batches". The records still chain to
+- batches go out unsigned, and the console says "This install does not sign batches yet". The records still chain to
   signed checkpoints, so a gap or an edit still shows, but a receiver cannot tell your batches from someone else's;
 - security webhooks are kept but not sent.
 
@@ -57,15 +57,18 @@ A webhook can take a secret too, or none.
 
 ## 3. Add the destination
 
-Sign in as an owner or admin, open **Administration > Activity** and choose **Audit streaming** at the top of the page.
-Then **Add a destination**:
+Sign in as an owner or admin, open **Administration > Activity** and choose **Audit streaming** at the top of the page
+(in 0.1.1 it is under **Administration > Settings > Audit**). Choose **Add a destination**, give it a **Name**, a
+**Kind** and an **Address**, pick the **Token**, then **Add destination**:
 
 | Kind | Address | Token sent as |
 |---|---|---|
 | Splunk (HTTP Event Collector) | your HEC endpoint, such as `https://splunk.example.com:8088/services/collector/raw` | `Authorization: Splunk <token>` |
-| Datadog | your logs intake | `DD-API-KEY: <token>` |
-| Elastic | your ingest endpoint | `Authorization: ApiKey <token>` |
+| Datadog logs | your logs intake, such as `https://http-intake.logs.datadoghq.com/api/v2/logs` | `DD-API-KEY: <token>` |
+| Elastic | the bulk address of an index, such as `https://elastic.example.com:9200/locksmith-audit/_bulk` | `Authorization: ApiKey <token>` |
 | Webhook | any `https://` address that takes newline-delimited JSON | a header you name (default `Authorization: Bearer <token>`), or nothing |
+
+Datadog and Elastic work from 0.2.0: 0.1.1 sends them plain lines, which they refuse.
 
 A workspace keeps up to five destinations. Each new one starts from the first record of the log. The server sends
 every minute, starting a minute after it starts.
@@ -77,6 +80,11 @@ A destination on your own network must be in `LOCKSMITH_INTERNAL_HOSTS` (see
 
 Each batch is an HTTPS `POST` with `Content-Type: application/x-ndjson`: one JSON object per line, one line per audit
 record and one per signed checkpoint, in `seq` order. A batch holds at most 500 records or 1 MiB.
+
+Two kinds wrap those lines in the shape the destination takes:
+
+- **Elastic:** a `create` action goes before each line, with an `_id` that makes a repeated line a duplicate.
+- **Datadog:** a JSON array (`application/json`) with the line, unchanged, as each entry's `message`.
 
 Delivery is at least once. A destination's place in the log moves on only after it answers `2xx`, so after a timeout
 the same records can arrive again: de-duplicate by `seq`.

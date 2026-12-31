@@ -7,6 +7,7 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
+use ls_audit::Actor;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
@@ -201,7 +202,7 @@ pub async fn schedule(
         .db()
         .with_account(user, move |c| {
             Box::pin(async move {
-                let at = deletion::schedule(c, user, install).await?;
+                let at = deletion::schedule(c, user, install, Actor::User(user)).await?;
                 Ok::<_, ApiError>((at, told::account_reader(c, user).await?))
             })
         })
@@ -243,7 +244,7 @@ pub async fn undo(
     state
         .db()
         .with_account(user, move |c| {
-            Box::pin(async move { deletion::undo(c, user).await })
+            Box::pin(async move { deletion::undo(c, user, Actor::User(user)).await })
         })
         .await?;
     tracing::info!(user_id = %user, "account deletion undone");

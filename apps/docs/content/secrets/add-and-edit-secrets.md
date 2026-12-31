@@ -8,8 +8,29 @@ nav: Add and edit secrets
 ## Add a secret
 
 Open a project, pick the environment and choose **Add secret**. Give it a name, such as `STRIPE_KEY`, and paste the
-value. You can also import a `.env` file into a project from the command line with
-`smith import dotenv .env` after `smith login --user`: each value is encrypted on your computer before it is sent.
+value. Names have capital letters, numbers and underscores. Agents cannot use a value shorter than 8 characters through
+Locksmith.
+
+For the password of a PostgreSQL database that agents query, an SSH server or an AWS or Google Cloud role, choose
+**Add database**, **Add SSH server** or **Add cloud role** instead. See
+[Git, databases and clouds](../agent-gateway/git-databases-and-aws.md) and [SSH servers](../agent-gateway/ssh.md). These
+need 0.2.0.
+
+## Import many secrets
+
+In an environment, choose **Import**, then paste `.env` lines, a JSON object or YAML, or choose a file of up to 1 MB.
+**Review** lists each name and what will happen to it. A secret that already exists is skipped, unless you turn on
+**Replace secrets that already exist**, which adds a new version. The values are read and encrypted in your browser.
+
+From 0.2.0 you can import a `.env` file from the command line, where each value is encrypted on your computer:
+
+```sh
+smith login --user
+smith import dotenv .env --project shop --env development
+```
+
+`--dry-run` shows what would be imported, and `--new-version` replaces the values of secrets the environment already
+has. Once the workspace has every value, `smith` asks whether to delete the file.
 
 ## Sealed in your browser
 
@@ -27,9 +48,21 @@ Keys use a hybrid post-quantum scheme: see [Post-quantum cryptography](../securi
 
 ## Versions
 
-Every change makes a new version, and agents use the newest one within seconds. A secret's history lists who changed it and when, never the values. **Restore this
-version** brings an older value back as a new version; to put a whole project back, see
+To change a value, choose **New version** in the secret's menu. Every change makes a new version, and agents use the
+newest one within seconds. Open a secret to see its versions and when each was saved, never the values. The project's
+**Activity** tab shows who changed what.
+
+From 0.2.0, **Restore** beside an older version saves its value again as a new version. To put a whole project back, see
 [Point-in-time recovery](point-in-time-recovery.md).
+
+Where [changes to secrets need approval](../users-and-access/change-approvals.md), a new value waits until another user
+approves it, and agents keep using the current one.
+
+## Delete a secret
+
+Choose **Delete** in the secret's menu. The window lists what uses the secret, such as MCP servers, bindings and share
+links. Type the secret's name to confirm. Every version goes, and an agent that uses the secret is refused from its
+next call.
 
 ## Values never render
 

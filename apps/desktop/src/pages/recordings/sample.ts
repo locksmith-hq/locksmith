@@ -49,8 +49,15 @@ const rows = Array.from({ length: 25 }, (_, i) => {
         "/home/dana/code/acme-api/.env.local",
         "/home/dana/code/acme-api/.env",
         "/private/var/folders/7g/6z_x0000gn/T/tmp.k3Jx81/backend/tests/rotation.rs",
+        "/private/tmp/claude-501/s/877408335478/scratchpad/cloud/backend/crates/control-plane-ee/src/desktop_app.rs",
+        "/home/dana/code/acme-api/deploy/production-eu-west-1-payment-service-credentials.env.local",
+        "/home/dana/.aws/credentials",
       ],
-      secret_temporary: ["/private/var/folders/7g/6z_x0000gn/T/tmp.k3Jx81/backend/tests/rotation.rs"],
+      secret_temporary: [
+        "/private/var/folders/7g/6z_x0000gn/T/tmp.k3Jx81/backend/tests/rotation.rs",
+        "/private/var/folders/7g/6z_x0000gn/T/tmp.k3Jx81/packages/seal/src/index.test.ts",
+        "/private/var/folders/7g/6z_x0000gn/T/tmp.k3Jx81/apps/web/src/console/sampleProviders.ts",
+      ],
       secret_others: [
         {
           by: "Shop",

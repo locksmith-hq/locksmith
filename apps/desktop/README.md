@@ -71,6 +71,12 @@ written (what was blocked is written too), never what. The part passes that on a
 once in two seconds and only while a window can be seen. The list is read again, and an open recording gets only the lines after those it has (`readNew`). What the user looks at does not move.
 A recorder from before `follow` says no: then the page reads again when the window comes to the front.
 
+**Running or Idle** is what the agent says itself (`recordings-state.ts`): a turn in its session file, a command or helper that it
+started and did not wait for (a command for 30 minutes at most, because a server never ends), and for Claude Code also its own
+`~/.claude/sessions/<pid>.json`, which the app reads (`ls_agents::at_work`), so that a recorder that is minutes behind on a busy
+Mac changes nothing. An agent that says none of it runs until a minute after its last event. One that is open and that nobody
+wrote to is not counted, and is folded in the list.
+
 **A recording is called what the agent calls the conversation** (the recorder's `title` rows; its README has where each agent
 keeps that), and like its project when there is no name. The agent is told by its icon, and in words only to a screen
 reader or when it has no icon of its own. "Sites reached" names the sites in a tooltip (`recordings-sites.tsx`).
@@ -88,7 +94,7 @@ signs in with its own file, such as `aws`, and the text beside such a zero says 
 writes a `left_secrets` row with the name each secret has in the file it came from, or its type when its format says so,
 before the file is deleted; a recording from an older recorder has none, so there the secret has no name. Each has a page
 (`findings/temporary-<key>`) with all that was recorded of the file: its text without the secrets, its size, and who
-created, read and deleted it, which the recorder tells from its index. The key is a hash, so it stays the same when the app starts again. What the user dismissed is
+created, read and deleted it, which the recorder tells from its index. While the file is still there, "Open file" opens it in the text editor; the window gives its key, never a path. The key is a hash, so it stays the same when the app starts again. What the user dismissed is
 in `findings.sqlite`: these keys and times only.
 
 **What the scan found is in a database of the app** (`findings.sqlite` in the config folder, `findings/store.rs`): the open and
@@ -106,6 +112,7 @@ the filters and the page of the list as they left them.
 Its Secrets column has an icon and a number for each kind, and its tooltip (`recordings-tip.tsx`) lists the secrets, with
 the sites they were sent to: files with secrets the agent read, how many of them were
 temporary (a secret was copied into one, and it was deleted), files whose secrets were sent out, and what was blocked.
+Each file is on one line: a long path keeps its last folders, and a long name its beginning and its end.
 What an app read that the agent installed is told apart and never in the number.
 Its Activity column counts the commands the agent called a tool for (`Called` in `recordings/local.rs`), not the programs
 that those started: one build starts thousands.

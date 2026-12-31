@@ -992,6 +992,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "longer group names",
         include_str!("../migrations/0200_longer_group_names.sql"),
     ),
+    (
+        201,
+        "account suspension",
+        include_str!("../migrations/0201_account_suspension.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

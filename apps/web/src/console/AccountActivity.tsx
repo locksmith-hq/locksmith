@@ -32,6 +32,8 @@ const LABEL: Record<string, string> = {
   "auth.recovery_code.used": "Recovery code used",
   "account.deletion_requested": "Account deleted",
   "account.deletion_cancelled": "Account deletion undone",
+  "account.suspended": "Account suspended",
+  "account.reinstated": "Account suspension lifted",
   // Written by the paid build's security watch when codes are guessed again and again; the user is emailed.
   "security.alert": "Repeated wrong codes",
 };

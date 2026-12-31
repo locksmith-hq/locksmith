@@ -30,12 +30,13 @@ pub(super) use agent_blocked;
 
 /// SQL that is true for an agent (`a`) the gateway refuses whatever its grants: blocked on its own, past its absolute
 /// end (`agents.expires_at`), of a person whose agents are blocked (a reconnected client is a new agent, and the
-/// person's block covers it too), or of a person who is no longer a member.
+/// person's block covers it too), of a person who is no longer a member, or of one whose account is suspended.
 macro_rules! agent_refused {
     () => {
         "(a.blocked_until > now() OR a.expires_at <= now() \
           OR EXISTS (SELECT 1 FROM memberships m \
             WHERE m.org_id = a.org_id AND m.agents_blocked_until > now() AND m.user_id = a.owner_user_id) \
+          OR EXISTS (SELECT 1 FROM users su WHERE su.id = a.owner_user_id AND su.suspended_at IS NOT NULL) \
           OR (a.owner_user_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM memberships m \
             WHERE m.org_id = a.org_id AND m.user_id = a.owner_user_id)))"
     };

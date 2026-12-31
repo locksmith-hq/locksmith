@@ -29,7 +29,7 @@ mod comparison;
 mod console_auth;
 mod database_check;
 pub(crate) mod default_environments;
-mod devices;
+pub(crate) mod devices;
 pub mod diagnostics;
 mod entitlements;
 pub(crate) mod environments;

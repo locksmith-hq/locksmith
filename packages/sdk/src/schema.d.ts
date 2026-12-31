@@ -5921,7 +5921,7 @@ export interface components {
              *     `auth.email_code.failed`, `auth.email_code.switched`, `auth.authenticator.added`,
              *     `auth.authenticator.removed`, `auth.authenticator.passed`, `auth.authenticator.failed`, `auth.recovery_code.used`,
              *     `auth.device.added`, `auth.device.signed_out`, `auth.identity_linked`, `auth.verify_failed`,
-             *     `account.deletion_requested` or `account.deletion_cancelled`.
+             *     `account.deletion_requested`, `account.deletion_cancelled`, `account.suspended` or `account.reinstated`.
              */
             kind: string;
             /** @description `ok`, or `denied` for a refused sign-in or a code that stopped working. */
@@ -20897,7 +20897,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Signed in: to the return path, with the session cookie set. Signed out from another device since: back to the issuer, to enter the password. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store) */
+            /** @description Signed in: to the return path, with the session cookie set. Signed out from another device since: back to the issuer, to enter the password. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified`, `suspended` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store) */
             302: {
                 headers: {
                     [name: string]: unknown;

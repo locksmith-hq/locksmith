@@ -157,8 +157,8 @@ pub fn org_renamed(user: Uuid, org_id: Uuid) -> Event {
 }
 
 /// `org.deleted`: the org was marked deleted (its rows stay until the retention purge).
-pub fn org_deleted(user: Uuid, org_id: Uuid) -> Event {
-    org(kind::ORG_DELETED, user, org_id)
+pub fn org_deleted(by: Actor, org_id: Uuid) -> Event {
+    admin(kind::ORG_DELETED, by, Target::Org(org_id), Attrs::new())
 }
 
 /// `project.created`: the project's id, never its name.
@@ -1832,8 +1832,8 @@ pub fn auth_device_added(user: Uuid) -> Event {
 }
 
 /// `org.restored`: the org's deletion was undone.
-pub fn org_restored(user: Uuid, org_id: Uuid) -> Event {
-    org(kind::ORG_RESTORED, user, org_id)
+pub fn org_restored(by: Actor, org_id: Uuid) -> Event {
+    admin(kind::ORG_RESTORED, by, Target::Org(org_id), Attrs::new())
 }
 
 /// `org.erased`: the org's data is gone for good. The last event of its ledger.
@@ -1846,15 +1846,30 @@ pub fn org_erased(org_id: Uuid) -> Event {
     )
 }
 
+/// `account.suspended` or `account.reinstated`, in the user's own account log.
+pub fn account_suspension(by: Actor, suspended: bool) -> Event {
+    Event {
+        kind: if suspended {
+            kind::ACCOUNT_SUSPENDED
+        } else {
+            kind::ACCOUNT_REINSTATED
+        },
+        actor: by,
+        target: None,
+        outcome: outcome::OK,
+        attrs: Attrs::new(),
+    }
+}
+
 /// `account.deletion_requested` or `account.deletion_cancelled`, in the user's own account log.
-pub fn account_deletion(user: Uuid, requested: bool) -> Event {
+pub fn account_deletion(by: Actor, requested: bool) -> Event {
     Event {
         kind: if requested {
             kind::ACCOUNT_DELETION_REQUESTED
         } else {
             kind::ACCOUNT_DELETION_CANCELLED
         },
-        actor: Actor::User(user),
+        actor: by,
         target: None,
         outcome: outcome::OK,
         attrs: Attrs::new(),

@@ -283,3 +283,54 @@ test("the console knows whether the API keeps its session", () => {
   createAuth({ issuer: ISS, clientId: "locksmith-web", redirectUri: "http://localhost:3000/" });
   expect(hasCookieSession()).toBe(false);
 });
+
+test("an emailed link goes straight to the issuer with the address filled in, once", async () => {
+  me = () => json({}, 401);
+  window.history.replaceState(null, "", "/?start=google&email=sam%40example.com");
+  await mk({ hostedDomain: "https://auth.example.com" }).start();
+  const q = new URL(nav[0]!, "http://x").searchParams;
+  expect(q.get("identity_provider")).toBe("Google");
+  expect(q.get("login_hint")).toBe("sam@example.com");
+  expect(q.get("return_to")).toBe("/");
+  expect(window.location.search).toBe("");
+  // Back without a session: the sign-in page says so, and does not go round again.
+  window.history.replaceState(null, "", "/?start=google");
+  const a = mk();
+  await a.start();
+  expect(nav).toHaveLength(1);
+  expect(a.getState()).toMatchObject({ status: "signed-out" });
+});
+
+test("an emailed link names no way to sign in, or an unknown one", async () => {
+  me = () => json({}, 401);
+  window.history.replaceState(null, "", "/?start=login&email=sam%40example.com&env=dev");
+  await mk().start();
+  const q = new URL(nav[0]!, "http://x").searchParams;
+  expect(q.has("kc_idp_hint")).toBe(false);
+  expect(q.get("return_to")).toBe("/?env=dev");
+  sessionStorage.clear();
+  window.history.replaceState(null, "", "/?start=elsewhere");
+  await mk().start();
+  expect(nav).toHaveLength(1);
+});
+
+test("an emailed link keeps someone who is signed in where they are", async () => {
+  window.history.replaceState(null, "", "/?start=google&email=sam%40example.com");
+  const a = mk();
+  await a.start();
+  expect(nav).toEqual([]);
+  expect(a.getState().status).toBe("signed-in");
+  expect(window.location.search).toBe("");
+});
+
+test("a suspended account is told so, at sign-in and in a session it still has", async () => {
+  window.history.replaceState(null, "", "/?sign_in=suspended");
+  const back = mk();
+  await back.start();
+  expect(back.getState()).toMatchObject({ status: "signed-out", notice: expect.stringMatching(/suspended/) });
+  me = () => json({ type: "urn:locksmith:problem:account-suspended", detail: "This account is suspended." }, 403);
+  const open = mk();
+  await open.start();
+  expect(open.getState()).toEqual({ status: "signed-out", notice: "This account is suspended." });
+  expect(posted("/v1/auth/logout")).toHaveLength(1);
+});

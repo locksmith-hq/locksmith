@@ -73,6 +73,8 @@ pub struct ResolvedUser {
     pub email_code_on: bool,
     /// The user asked to delete their account, which is erased after this moment ([`crate::account_deletion`]).
     pub erase_after: Option<OffsetDateTime>,
+    /// The account is suspended ([`crate::account_suspension`]).
+    pub suspended: bool,
 }
 
 /// Who may become a user on first sign-in.
@@ -201,8 +203,9 @@ pub struct WorkspaceAccess {
     pub rules: SignInRules,
 }
 
-/// The user's [`WorkspaceAccess`]. The rules of an org the user is not a member of are not visible (migration 0024), so
-/// they are the default there, as they are for a workspace whose only member is the user.
+/// The user's [`WorkspaceAccess`]; none anywhere while their account is suspended. The rules of an org the user is not a
+/// member of are not visible (migration 0024), so they are the default there, as they are for a workspace whose only
+/// member is the user.
 ///
 /// It fails when what their role gives cannot be read: a request never goes on with less than the whole answer.
 pub async fn access_in(
@@ -246,16 +249,19 @@ async fn access_to(
     let row: Option<Row> = db
         .without_org(move |c| {
             Box::pin(async move {
-                sql::query("SELECT set_config('app.login_user', $1, true)")
-                    .bind(user_id.to_string())
-                    .execute(&mut *c)
-                    .await?;
+                sql::query(
+                    "SELECT set_config('app.login_user', $1, true), set_config('app.account_user', $1, true)",
+                )
+                .bind(user_id.to_string())
+                .execute(&mut *c)
+                .await?;
                 let row = sql::query_as(
                     "SELECT o.id, m.role, o.allow_password, o.allow_google, o.allow_github, o.require_email_code, \
                        m.role = 'member' AND EXISTS (SELECT 1 FROM member_roles r \
                          WHERE r.org_id = m.org_id AND r.user_id = m.user_id) \
-                     FROM memberships m JOIN orgs o ON o.id = m.org_id \
-                     WHERE (o.id = $1 OR o.public_id = $3) AND m.user_id = $2 AND o.deleted_at IS NULL",
+                     FROM memberships m JOIN orgs o ON o.id = m.org_id JOIN users u ON u.id = m.user_id \
+                     WHERE (o.id = $1 OR o.public_id = $3) AND m.user_id = $2 AND o.deleted_at IS NULL \
+                       AND u.suspended_at IS NULL",
                 )
                 .bind(id)
                 .bind(user_id)
@@ -386,10 +392,11 @@ struct Found {
     identity_email: Option<String>,
     provider: Option<String>,
     erase_after: Option<OffsetDateTime>,
+    suspended: bool,
 }
 
 /// A [`find`] row: user id, default workspace, user email, email code on, first identity, identity email, provider,
-/// when the account is erased.
+/// when the account is erased, whether it is suspended.
 type FoundRow = (
     Uuid,
     Option<Uuid>,
@@ -399,6 +406,7 @@ type FoundRow = (
     Option<String>,
     Option<String>,
     Option<OffsetDateTime>,
+    bool,
 );
 
 async fn find(
@@ -409,7 +417,7 @@ async fn find(
     let row: Option<FoundRow> = sql::query_as(
         "SELECT u.id, u.last_org_id, u.email, u.email_code_on, \
                 (u.issuer = i.issuer AND u.subject = i.subject), \
-                i.email, i.provider, u.erase_after \
+                i.email, i.provider, u.erase_after, u.suspended_at IS NOT NULL \
            FROM user_identities i JOIN users u ON u.id = i.user_id \
           WHERE i.issuer = $1 AND i.subject = $2",
     )
@@ -418,7 +426,17 @@ async fn find(
     .fetch_optional(c)
     .await?;
     Ok(row.map(
-        |(user_id, org_id, email, email_code_on, first, identity_email, provider, erase_after)| {
+        |(
+            user_id,
+            org_id,
+            email,
+            email_code_on,
+            first,
+            identity_email,
+            provider,
+            erase_after,
+            suspended,
+        )| {
             Found {
                 user_id,
                 org_id,
@@ -428,6 +446,7 @@ async fn find(
                 identity_email,
                 provider,
                 erase_after,
+                suspended,
             }
         },
     ))
@@ -612,6 +631,7 @@ async fn resolve_in_tx(
         org_created: first_workspace,
         email_code_on: false,
         erase_after: None,
+        suspended: false,
     })
 }
 
@@ -632,17 +652,24 @@ async fn link(
     login: Login<'_>,
     email: &str,
 ) -> Result<Option<ResolvedUser>, ApiError> {
-    let target: Option<(Uuid, Option<Uuid>, bool, Option<OffsetDateTime>)> = sql::query_as(
-        "SELECT id, last_org_id, email_code_on, erase_after FROM users \
+    /// The account the address belongs to: its id, last workspace, email code on, when it is erased, whether it is
+    /// suspended.
+    type Target = (Uuid, Option<Uuid>, bool, Option<OffsetDateTime>, bool);
+    let target: Option<Target> = sql::query_as(
+        "SELECT id, last_org_id, email_code_on, erase_after, suspended_at IS NOT NULL FROM users \
          WHERE email_verified AND links_by_email AND email_key = lower($1) \
          ORDER BY created_at, id LIMIT 1",
     )
     .bind(email)
     .fetch_optional(&mut *c)
     .await?;
-    let Some((user_id, org_id, email_code_on, erase_after)) = target else {
+    let Some((user_id, org_id, email_code_on, erase_after, suspended)) = target else {
         return Ok(None);
     };
+    // A suspended account gets no new way in.
+    if suspended {
+        return Err(ApiError::account_suspended());
+    }
     // The identity becomes the user's: it belongs to their account (migration 0122), not to any workspace.
     bind_account(c, user_id).await?;
     sql::query(
@@ -667,6 +694,7 @@ async fn link(
         org_created: false,
         email_code_on,
         erase_after,
+        suspended,
     }))
 }
 
@@ -808,6 +836,7 @@ async fn known(
         org_created: false,
         email_code_on: found.email_code_on,
         erase_after: found.erase_after,
+        suspended: found.suspended,
     };
     // Unverified (only reachable where links prove the email): the user signs in as the address
     // a link proved, and an unverified change of address is refused rather than taken.

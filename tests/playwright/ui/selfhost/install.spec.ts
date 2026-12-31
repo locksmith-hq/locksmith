@@ -98,6 +98,8 @@ test("a new install: the setup link makes the owner, invites let users in, nobod
   const listed = await member.request.get(`${api}/v1/orgs`, { headers: { authorization } });
   expect(((await listed.json()) as { items: unknown[] }).items).toHaveLength(1);
 
+  await expect(consoleHome(member)).toBeVisible(); // the reload signs in again through Keycloak: let it finish
+
   // A member does not get to take the production tag off (only the owner, admins and the project's admins do).
   await open(member, `#/projects/${project}/settings`);
   await member.getByRole("button", { name: "Actions for production" }).click();

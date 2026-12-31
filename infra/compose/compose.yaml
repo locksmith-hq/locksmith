@@ -130,7 +130,7 @@ services:
     build:
       context: ../..
       dockerfile: infra/compose/keycloak/Dockerfile
-      args: {KEYCLOAK_IMAGE: "${KEYCLOAK_IMAGE:-keycloak/keycloak:26.8.2}", INPUTS_HASH: "${KEYCLOAK_INPUTS_HASH:-}"}
+      args: {KEYCLOAK_IMAGE: "${KEYCLOAK_IMAGE:-keycloak/keycloak:26.8.4}", INPUTS_HASH: "${KEYCLOAK_INPUTS_HASH:-}"}
       secrets: [extra_ca]
     command: ["start-dev", "--import-realm"]
     environment:

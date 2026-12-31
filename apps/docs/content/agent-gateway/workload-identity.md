@@ -32,9 +32,8 @@ smith login --workload kubernetes --policy lsw_... --token-file /var/run/secrets
 `--policy` names the machine identity by its handle, which is not a secret. `smith` exchanges the platform's token for
 a 15-minute agent token and keeps only that token; the platform's token is never written or printed.
 
-> [!NOTE]
-> An agent never gets a secret's value. A job that needs the values themselves signs in as a service account: see
-> [Run with secrets](../secrets/run-with-secrets.md#in-a-ci-job-or-on-a-server).
+An agent never gets a secret's value. A job that needs the values themselves signs in as a service account: see
+[Run with secrets](../secrets/run-with-secrets.md#in-a-ci-job-or-on-a-server).
 
 ## Workload Authorization Grants
 

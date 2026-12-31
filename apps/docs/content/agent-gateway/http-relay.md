@@ -17,7 +17,7 @@ smith token issue STRIPE_KEY --host api.stripe.com --placement bearer
 
 | Option | Meaning |
 |---|---|
-| `--host` | A host the token may reach. Repeat it for several; `*.example.com` covers the names one level under it. |
+| `--host` | A host the token may reach. Repeat it for several; `*.example.com` covers every name under it, at any depth, but not `example.com` itself. In a session that an agent started for itself it covers one level only. |
 | `--placement` | Where the key goes: `bearer`, `basic`, `header:<Name>` or `query:<param>`. Comma-separate for several. |
 | `--provider` | Take the hosts and placement from the built-in catalog instead. `smith http providers` lists it. |
 

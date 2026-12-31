@@ -53,24 +53,14 @@ test.each([
   }
 });
 
-test("the user menu has only its own items until a paid build adds one, which opens its window", async () => {
-  const { user } = await openConsole("#/home");
-  const menu = () => screen.getByTitle(/your account$/);
-  await user.click(menu());
-  expect(screen.getByRole("link", { name: "User settings" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Made" })).toBeNull();
-  await user.keyboard("{Escape}");
-
-  const Window = ({ onClose }: { onClose: () => void }) => <button onClick={onClose}>Close the made window</button>;
-  registerPaid({ userMenu: [{ id: "made", label: "Made", icon: "doc", Window }] });
+test("a paid build's button stands in the top bar before the announcements", async () => {
+  registerPaid({ topBar: [() => <button type="button">Made</button>] });
   try {
-    await user.click(menu());
-    await user.click(screen.getByRole("button", { name: "Made" }));
-    expect(screen.queryByRole("link", { name: "User settings" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Close the made window" }));
-    expect(screen.queryByRole("button", { name: "Close the made window" })).toBeNull();
+    await openConsole("#/home");
+    const made = screen.getByRole("button", { name: "Made" });
+    expect(made.nextElementSibling).toBe(screen.getByRole("button", { name: /^Announcements/ }));
   } finally {
-    delete paid.userMenu;
+    delete paid.topBar;
   }
 });
 

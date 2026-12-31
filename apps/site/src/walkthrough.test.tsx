@@ -83,7 +83,7 @@ it("each line has its saved page: the console's own, on made-up data, with no sc
   for (const name of SCREENS) {
     const html = readFileSync(join(saved, `${name}.html`), "utf8");
     expect(html, name).toContain('<meta name="robots" content="noindex" />');
-    expect(html, name).not.toMatch(/<script|tomer/i);
+    expect(html, name).not.toMatch(/<script|tomer|tel aviv|jerusalem/i);
     for (const [, host] of html.matchAll(/[\w.-]+@([\w.-]+\.\w+)/g)) expect(host, name).toMatch(/\.example$/);
   }
   const css = readFileSync(join(saved, "console.css"), "utf8");

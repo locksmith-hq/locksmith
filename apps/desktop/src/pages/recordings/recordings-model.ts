@@ -34,6 +34,8 @@ export interface Deed {
   bytes?: number;
   /** The files whose secrets were in it: a secret left the computer. */
   secretsOf?: string[];
+  /** The files whose secrets may have been in it: the program had them, and what it sent could not be read. */
+  maybe?: string[];
   /** The secrets that were in it. */
   held?: Held[];
   /** The file holds secrets, and the command read it, was refused, or was stopped by Locksmith. */
@@ -304,7 +306,7 @@ const onlyTheTime = (r: Row) =>
 type Said = Omit<Deed, "t" | "times">;
 
 /** It is about secrets, so a reader must see it whatever else is left out. */
-const telling = (d: Deed) => !!d.secretsOf || !!d.secret || !!d.held;
+const telling = (d: Deed) => !!d.secretsOf || !!d.maybe || !!d.secret || !!d.held;
 
 /** What a line says, for the lines that are about a file, the network or another program. */
 const many = (n: number, of: string) => `${n.toLocaleString("en")} ${of}${n === 1 ? "" : "s"}`;
@@ -821,6 +823,7 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
       return;
     }
     if (d.secretsOf) same.secretsOf = [...new Set([...(same.secretsOf ?? []), ...d.secretsOf])];
+    if (d.maybe) same.maybe = [...new Set([...(same.maybe ?? []), ...d.maybe])];
     if (d.held) same.held = d.kind === "network" ? each([...(same.held ?? []), ...d.held]) : d.held;
     if (d.listed) same.listed = [...(same.listed ?? []), ...d.listed];
     if (d.text !== undefined) same.text = d.text;
@@ -957,6 +960,17 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
           bytes: num(r.bytes),
           ...(str(r.text) && { text: str(r.text) }),
           ...(holds.length > 0 && !here(str(r.name)) && !onlyTheTime(r) && { secretsOf: holds }),
+          ...(held.length > 0 && { held }),
+        });
+        break;
+      }
+      case "may_send": {
+        const held = heldIn(r.secrets);
+        add(of(r), r.t, {
+          kind: "network",
+          verb: "May have sent to",
+          what: place(r),
+          maybe: list(r.holds),
           ...(held.length > 0 && { held }),
         });
         break;

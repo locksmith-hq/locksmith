@@ -40,6 +40,8 @@ interface Of {
   secret_sent_to: string[];
   secret_temporary?: string[];
   secret_sent?: Sent[];
+  /** The sites that secrets may have been sent to. The list says nothing of it: it is no proof. */
+  secret_maybe?: string[];
   secret_others?: Others[];
 }
 
@@ -93,11 +95,12 @@ export const STATUS: Record<State, { label: string; variant: "default" | "destru
   cut: { label: "Inactive", variant: "outline" },
 };
 
-export type Secret = "sent" | "read" | "denied" | "blocked";
+export type Secret = "sent" | "read" | "maybe" | "denied" | "blocked";
 /** As a filter names them, the worst first. */
 export const SECRETS: Record<Secret, string> = {
   sent: "Sent out",
   read: "Read",
+  maybe: "May have been sent",
   denied: "Denied by system",
   blocked: "Blocked",
 };
@@ -116,7 +119,7 @@ interface SecretLine {
 
 /** What the Secrets column says of one kind: an icon with `count`, and the rest in its tooltip. */
 export interface SecretAmount {
-  kind: Secret | "temporary" | "others" | "unknown";
+  kind: Exclude<Secret, "maybe"> | "temporary" | "others" | "unknown";
   /** What came of the secrets of `others`. */
   of?: Secret[];
   /** None when nobody knows. */

@@ -241,6 +241,13 @@ fn words(r: &Row) -> Option<String> {
             let by = if program.is_empty() { "" } else { " by " };
             format!("{what} {path}{by}{program}")
         }
+        Act::MaySend {
+            to, host, holds, ..
+        } => format!(
+            "secrets   of {} may have been sent to {}",
+            holds.join(", "),
+            at(to, host)
+        ),
         Act::LeftSecrets { path, secrets, .. } => {
             let mut names: Vec<&str> = secrets
                 .iter()

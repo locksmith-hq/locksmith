@@ -220,7 +220,7 @@ async function lastTime(h: Happened, runs: Recording[]): Promise<Happened | unde
     const { steps } = toldOf([withOlder(undefined, page)], [run]);
     const same = happenedIn({}, steps, run.secret_others).filter((x) => x.kind === h.kind && x.what === h.what);
     // The summary does not say of what was sent whether another program sent it, so that is told here.
-    const it = same.find((x) => x.by === h.by) ?? (h.kind === "sent" ? same[0] : undefined);
+    const it = same.find((x) => x.by === h.by) ?? (h.kind === "sent" || h.kind === "maybe" ? same[0] : undefined);
     told = { ...h, ...(it?.by && { by: it.by }), tries: it?.tries ?? [] };
     if (told.tries.length) break;
   }
@@ -519,7 +519,7 @@ function Actions({ deeds, programs }: { deeds: Deed[]; programs: string[] }) {
         d.times > 1 && `${d.times} times`,
         d.held
           ? `with ${d.held.map((h) => [h.name, whereIs(h)].filter(Boolean).join(" from ")).join(", ")}`
-          : d.secretsOf && `with a secret from ${d.secretsOf.join(" and ")}`,
+          : (d.secretsOf ?? d.maybe) && `with a secret from ${(d.secretsOf ?? d.maybe)!.join(" and ")}`,
         d.secret && d.secret !== "blocked" && "holds secrets",
       ]
         .filter(Boolean)
@@ -769,7 +769,8 @@ function Detail({
   }, [only, none, older, got, loading, failed, load]);
   const secrets = useMemo(() => {
     const { secret_sent_to: sent, secret_reads: read, secret_tries: denied, secret_blocks: blocked } = recording;
-    return happenedIn({ sent, read, denied, blocked }, steps, recording.secret_others);
+    const { secret_maybe: maybe = [] } = recording;
+    return happenedIn({ sent, read, maybe, denied, blocked }, steps, recording.secret_others);
   }, [recording, steps]);
   // The list knows of all of them, and not only of those in what is loaded.
   const places = useMemo(() => {
@@ -956,6 +957,8 @@ const see = (mark: string) =>
   );
 
 /** What happened to secrets is the Secrets filter, so it is not among the actions too. */
+/** What the list tells of secrets. What only may have happened stands in the recording. */
+const TELLS = Object.entries(SECRETS).flatMap(([kind, label]) => (kind === "maybe" ? [] : [label]));
 const DID = Object.entries(DONE).flatMap(([did, label]) => (did === "secret" || did === "sent" ? [] : [label]));
 
 /** What the user searches for and the filters they picked. */
@@ -1172,7 +1175,7 @@ export function Page({ go }: { go: (page: string) => void }) {
           onChange={(next) => ask({ picks: next })}
           filters={[
             { key: "did", label: "Action", options: DID },
-            { key: "secrets", label: "Secrets", options: Object.values(SECRETS), single: true },
+            { key: "secrets", label: "Secrets", options: TELLS, single: true },
             { key: "agent", label: "Agent", options: options((r) => called(r.agent), picks.agent) },
             { key: "project", label: "Project", options: options(projectOf, picks.project) },
             { key: "when", label: "When", options: WHEN, single: true },

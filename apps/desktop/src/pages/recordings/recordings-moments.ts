@@ -60,6 +60,7 @@ export function sameMoment(a: Moment, b: Moment): boolean {
           (d.text?.length ?? 0) +
           (d.secret ? 1 : 0) +
           (d.secretsOf?.length ?? 0) +
+          (d.maybe?.length ?? 0) +
           (d.held?.length ?? 0);
     }
     return n;

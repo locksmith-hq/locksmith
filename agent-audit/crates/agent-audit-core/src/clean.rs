@@ -170,6 +170,20 @@ pub(crate) fn each_text(act: &mut Act, fix: &mut dyn FnMut(&mut String)) {
             fix(to);
             fix(host);
         }
+        Act::MaySend {
+            to,
+            host,
+            holds,
+            secrets,
+        } => {
+            fix(to);
+            fix(host);
+            holds.iter_mut().for_each(&mut *fix);
+            for s in secrets {
+                fix(&mut s.name);
+                fix(&mut s.from);
+            }
+        }
         Act::Listen { to, .. } | Act::Bind { to, .. } => fix(to),
         Act::Lookup { name } => fix(name),
         Act::Content {

@@ -64,7 +64,9 @@ const ORDER: Effect["kind"][] = ["secret", "file", "network", "process", "read"]
 const rank = (e: Effect) =>
   e.verb.startsWith("Sent a secret")
     ? -1
-    : ORDER.indexOf(e.kind) + (e.verb === SECRETS.blocked ? 0.5 : e.verb === BRIEF ? 0.7 : 0);
+    : e.verb.startsWith("May have sent")
+      ? -0.5
+      : ORDER.indexOf(e.kind) + (e.verb === SECRETS.blocked ? 0.5 : e.verb === BRIEF ? 0.7 : 0);
 const SECRETS = { read: "Read secrets from", refused: "Tried to read secrets from", blocked: "Blocked from reading" };
 
 /** What the user's own profile loads into every shell. It is among the secrets of the recording, not in each title. */
@@ -110,6 +112,10 @@ export function effectsOf(deeds: Deed[], except = ""): Effect[] {
   for (const [verb, name] of filesOf(deeds)) add("file", verb, name);
   for (const d of deeds) {
     if (d.secretsOf) add("secret", `Sent a secret from ${d.secretsOf.join(" and ")} to`, host(d.what));
+    if (d.maybe) {
+      add("secret", `May have sent a secret from ${d.maybe.join(" and ")} to`, host(d.what));
+      continue;
+    }
     if (d.startup) add("read", STARTUP, file(d));
     else if (d.secret) add("secret", SECRETS[d.secret], file(d));
     else if (d.kind === "file") continue;
@@ -393,12 +399,12 @@ export function find(steps: Step[], show: Show, words: string): { step: Step; de
     const every = step.commands.flatMap((c) => c.deeds).filter((d) => w !== "" || !d.own);
     const kind = show === "file" || show === "network" || show === "secret";
     const some = kind
-      ? every.filter((d) => (show === "secret" ? !!(d.secretsOf || d.secret) : d.kind === show && !d.own))
+      ? every.filter((d) => (show === "secret" ? !!(d.secretsOf || d.maybe || d.secret) : d.kind === show && !d.own))
       : every;
     if (kind && some.length === 0) return [];
     if (!w || has(step.what, ...step.commands.flatMap((c) => [c.text, c.ran, c.startedAs])))
       return [{ step, ...(kind && { deeds: some }) }];
-    const deeds = some.filter((d) => has(d.what, d.text, ...(d.secretsOf ?? [])));
+    const deeds = some.filter((d) => has(d.what, d.text, ...(d.secretsOf ?? []), ...(d.maybe ?? [])));
     return deeds.length > 0 ? [{ step, deeds }] : [];
   });
 }

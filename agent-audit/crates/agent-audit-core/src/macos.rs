@@ -4,12 +4,13 @@
 //!
 //! Apple does not promise that `eslogger`'s output stays the same, so a line this version cannot read is counted and
 //! reported, never skipped in silence.
+use crate::again::Told;
 use crate::row::Act;
 use crate::wire::Piece;
 use serde::Deserialize;
 use serde_json::Value;
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -438,7 +439,7 @@ struct Coming {
 
 #[derive(Default)]
 pub struct Packets {
-    said: HashSet<(u32, String)>,
+    said: HashMap<(u32, String), Told>,
     coming: Option<Coming>,
 }
 
@@ -492,7 +493,12 @@ impl Packets {
             });
         }
         let pid = pid.filter(|_| out)?;
-        if !self.said.insert((pid, to.clone())) {
+        // A new connection is told again, because the program may have read something since. Not each of thousands, and not the
+        // later packets of the same one.
+        let who = (pid, to.clone());
+        if !udp && data && self.said.contains_key(&who)
+            || !self.said.entry(who).or_default().again(t)
+        {
             return None;
         }
         let act = if udp {
@@ -547,7 +553,7 @@ impl Packets {
 
     /// The process ended: its id may be used again.
     pub fn forget(&mut self, pid: u32) {
-        self.said.retain(|s| s.0 != pid);
+        self.said.retain(|s, _| s.0 != pid);
     }
 }
 
@@ -863,6 +869,10 @@ mod tests {
             )
         );
         assert!(p.line(l).is_none(), "said already");
+        let later = l.replace("5600.0", "5604.0");
+        let hello = later.replace("tcp 0", "tcp 517");
+        assert!(p.line(&hello).is_none(), "the same connection");
+        assert!(p.line(&later).is_some(), "a new one");
         p.forget(812);
         assert!(p.line(l).is_some());
         let six =

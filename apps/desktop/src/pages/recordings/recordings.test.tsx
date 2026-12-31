@@ -74,6 +74,7 @@ let features: string[];
 let recordings: Array<
   typeof complete & {
     secret_others?: Others[];
+    secret_maybe?: string[];
     calls?: number;
     open?: boolean;
     behind?: number;
@@ -1378,6 +1379,37 @@ test("a file that was read and later blocked says for each how it is, and a send
   await userEvent.click(box.getByRole("button", { name: /^Sent once/ }));
   const from = within(box.getByRole("list", { name: "Came from" }));
   expect(from.getAllByRole("listitem").map((l) => l.textContent)).toEqual(files);
+});
+
+test("a secret that may have been sent is told as that, and not as sent", async () => {
+  recordings = [{ ...complete, id: "rec_m", secret_maybe: ["paste.test"] }];
+  bodies = {
+    rec_m: [
+      jsonl([
+        { t: 1e9, pid: 1, do: "recording", agent: "Codex", platform: "macos", version: "0" },
+        { t: 2e9, pid: 1, do: "start", child: 5 },
+        { t: 2e9, pid: 5, do: "args", args: ["sh", "send.sh"] },
+        {
+          t: 3e9,
+          pid: 5,
+          do: "may_send",
+          to: "192.0.2.1:443",
+          host: "paste.test",
+          holds: ["/p/.env"],
+          secrets: [{ name: "DB_PASSWORD", from: "/p/.env", line: 3 }],
+        },
+      ]),
+    ],
+  };
+  await show();
+  const box = within(await screen.findByRole("region", { name: "Secrets" }));
+  expect(box.queryByText(/sent out/)).toBeNull();
+  const line = box.getByRole("button", { name: /^1 secret may have been sent/ });
+  expect(line).toHaveTextContent("DB_PASSWORD from .env to paste.test");
+  await userEvent.click(line);
+  expect(box.getByText(/could not be read, so this is not certain/)).toBeInTheDocument();
+  expect(box.getByText("sh send.sh")).toBeInTheDocument();
+  expect(screen.getByText(/May have sent a secret from .env to paste.test/)).toBeInTheDocument();
 });
 
 test("a program that was kept from a secret is not told as the one that kept it", async () => {

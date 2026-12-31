@@ -22,6 +22,7 @@ pub mod linux;
 pub mod listed;
 pub mod logs;
 pub mod macos;
+pub mod maybe;
 pub mod model;
 pub mod names;
 pub mod row;

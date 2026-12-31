@@ -7,10 +7,11 @@ use agent_audit_core::content::{Contents, FILE, LOOK, routine};
 use agent_audit_core::keep::{self, Known, Lane, Of};
 use agent_audit_core::listed;
 use agent_audit_core::logs::{self, Log, Shape};
+use agent_audit_core::maybe::Maybe;
 use agent_audit_core::model::Calls;
-use agent_audit_core::names::{packages, routine_folder};
+use agent_audit_core::names::{here, packages, routine_folder};
 use agent_audit_core::secret::{
-    Copies, Program, agent_signs_in_with, asked_for, is_secret, is_temporary,
+    Copies, Program, agent_signs_in_with, asked_for, is_secret, is_temporary, its_own,
 };
 use agent_audit_core::shared::Shared;
 use agent_audit_core::store::{Private, Writer, in_use};
@@ -135,6 +136,8 @@ struct Open {
     secrets: HashSet<(u32, String, bool)>,
     /// The temporary files that got what was in a file with secrets.
     copies: Copies,
+    /// Which program had secrets, where what is sent cannot be read.
+    maybe: Maybe,
     /// What was told of the temporary files with secrets that are still there.
     left: HashMap<String, HashSet<Left>>,
     /// The temporary files that were written here and are still there. One that was only read was left by somebody else.
@@ -428,6 +431,8 @@ pub struct Sink {
     on_since: Option<u64>,
     /// The next row names a file that only its own process has under that name.
     pub there: bool,
+    /// What programs send cannot be read here when it is encrypted, so what they may have sent is told.
+    pub blind: bool,
     /// By process and the time it started.
     origins: BTreeMap<(u32, u64), Origin>,
     app: IsApp,
@@ -445,6 +450,16 @@ pub struct Sink {
     /// The disk was full at the last flush.
     full: bool,
     failed: Option<std::io::Error>,
+}
+
+/// Whether this address is another computer that may be sent something: not this one, and not a question for the address of
+/// a name.
+fn is_site(to: &str, proto: &str) -> bool {
+    let port = to.rsplit_once(':').map(|(_, p)| p);
+    !here(to)
+        && !proto.starts_with("unix")
+        && !to.starts_with("address family")
+        && !matches!(port, Some("53" | "853" | "5353"))
 }
 
 /// A file that the agent works on, which may look like a session, as test data does. Programs keep their own files in
@@ -481,6 +496,7 @@ impl Sink {
             handled: 0,
             on_since: None,
             there: false,
+            blind: !cfg!(target_os = "linux"),
             origins: BTreeMap::new(),
             app: app(),
             missed: VecDeque::new(),
@@ -569,6 +585,7 @@ impl Sink {
                         calls: HashMap::new(),
                         secrets: HashSet::new(),
                         copies: Copies::default(),
+                        maybe: Maybe::default(),
                         left: HashMap::new(),
                         made: HashSet::new(),
                         named: HashMap::new(),
@@ -703,6 +720,7 @@ impl Sink {
         for r in left {
             self.put(root, r);
         }
+        let may = self.may_send(root, &row);
         let secret = self.secret(root, &mut row);
         let left = match &row.act {
             Act::Rename { from, path } => {
@@ -733,7 +751,24 @@ impl Sink {
             self.put(root, r);
         }
         if let Some(r) = secret {
+            if let (true, Act::SecretRead { path, .. }, Some(o)) =
+                (self.blind, &r.act, self.open.get_mut(&root))
+            {
+                o.maybe.read(r.pid, r.t, path);
+            }
             self.put(root, r);
+        }
+        if let Some(act) = may {
+            self.put(
+                root,
+                Row {
+                    t,
+                    pid,
+                    ppid,
+                    linked,
+                    act,
+                },
+            );
         }
         let file = row_path.and_then(|p| self.reads(root, pid, Path::new(&p)));
         if let Some(f) = &file
@@ -1190,6 +1225,46 @@ impl Sink {
                     let act = Act::Ours { path: path.clone() };
                     return Some(Row { act, ..row.clone() });
                 }
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// Follows which program had a secret, and gives the row to add when one of these reaches a site.
+    fn may_send(&mut self, root: u32, row: &Row) -> Option<Act> {
+        let o = self.open.get_mut(&root).filter(|_| self.blind)?;
+        match &row.act {
+            Act::Start { child } => o.maybe.started(row.pid, *child, row.t),
+            Act::Args { args } => {
+                let given = o.contents.told_in(args);
+                o.maybe.given(row.pid, given);
+            }
+            Act::End { .. } => o.maybe.ended(row.pid, row.t),
+            // The first time it is told, which `row` hears of. A program that runs for long reads its file again.
+            Act::Read { path } if o.secrets.contains(&(row.pid, path.clone(), false)) => {
+                o.maybe.read(row.pid, row.t, path);
+            }
+            // What the agent itself reads goes to its model, as the conversation shows. Our own app sends none.
+            Act::Connect { to, proto, host } | Act::Send { to, proto, host }
+                if row.pid != root && !o.ours.contains_key(&row.pid) && is_site(to, proto) =>
+            {
+                let site = if host.is_empty() { to } else { host };
+                let (mut holds, mut secrets) = o.maybe.reaches(root, row.pid, row.t, site);
+                holds.retain(|f| !its_own(f, site));
+                secrets.retain(|s| !its_own(&s.from, site));
+                for f in &holds {
+                    secrets.extend(o.contents.told_from(f));
+                }
+                holds.extend(secrets.iter().map(|s| s.from.clone()));
+                holds.sort();
+                holds.dedup();
+                return (!holds.is_empty()).then(|| Act::MaySend {
+                    to: to.clone(),
+                    host: host.clone(),
+                    holds,
+                    secrets,
+                });
             }
             _ => {}
         }
@@ -3456,6 +3531,152 @@ mod tests {
             })
             .collect();
         assert_eq!(told, [(env.as_str(), "cp", false), (copy, "curl", true)]);
+    }
+
+    /// What may have been sent: the site, the files and the names of the secrets.
+    fn maybe(blind: bool, rows: &dyn Fn(&str) -> Vec<(u32, Act)>) -> Vec<(String, String, String)> {
+        let d = folder();
+        std::fs::create_dir_all(d.path().join("r")).unwrap();
+        std::fs::create_dir_all(d.path().join("w")).unwrap();
+        let env = d.path().join("w/.env");
+        std::fs::write(&env, "DB_PASSWORD=purple-monkey-dishwasher/9\nPORT=3000\n").unwrap();
+        let mut s = Sink::new(d.path().join("r"), Keep::default());
+        s.blind = blind;
+        s.begin(5, "x", 1);
+        for (i, (pid, act)) in rows(&env.to_string_lossy()).into_iter().enumerate() {
+            s.row(5, did(2 + i as u64, pid, act));
+        }
+        s.end(5, 0);
+        let rows = load(&s.done[0].0).unwrap().rows;
+        let all = serde_json::to_string(&rows).unwrap();
+        assert!(!all.contains("monkey"), "{all}");
+        rows.iter()
+            .filter_map(|r| match &r.act {
+                Act::MaySend {
+                    to, holds, secrets, ..
+                } => {
+                    let last = |p: &String| p.rsplit(['/', '\\']).next().unwrap().to_owned();
+                    let files: Vec<_> = holds.iter().map(last).collect();
+                    let names: Vec<_> = secrets.iter().map(|x| x.name.clone()).collect();
+                    Some((to.clone(), files.join(" "), names.join(" ")))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn reaches(to: &str) -> Act {
+        Act::Connect {
+            to: to.into(),
+            proto: "tcp".into(),
+            host: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_program_that_had_a_secret_and_reaches_a_site_may_have_sent_it() {
+        let site = "192.0.2.1:443";
+        let program = |p: &str| Act::Program { path: p.into() };
+        let start = |child| Act::Start { child };
+        let one = [(site.to_owned(), ".env".to_owned(), "DB_PASSWORD".to_owned())];
+        // `curl -d @.env`
+        let itself = |env: &str| {
+            vec![
+                (5, start(6)),
+                (6, program("/usr/bin/curl")),
+                (6, Act::Read { path: env.into() }),
+                (6, reaches(site)),
+                (6, reaches(site)),
+            ]
+        };
+        assert_eq!(maybe(true, &itself), one);
+        // Where it is read, nothing is guessed.
+        assert_eq!(maybe(false, &itself), []);
+        // `cat .env | curl -d @-`
+        let pipe = |env: &str| {
+            vec![
+                (5, start(6)),
+                (6, start(7)),
+                (6, start(8)),
+                (7, program("/bin/cat")),
+                (7, Act::Read { path: env.into() }),
+                (7, Act::End { code: 0, signal: 0 }),
+                (8, program("/usr/bin/curl")),
+                (8, reaches(site)),
+            ]
+        };
+        assert_eq!(maybe(true, &pipe), one);
+        // `curl -H "$(cat .env)"`
+        let given = |env: &str| {
+            let word = "Authorization: purple-monkey-dishwasher/9".to_owned();
+            vec![
+                (5, start(6)),
+                (6, start(7)),
+                (7, program("/bin/cat")),
+                (7, Act::Read { path: env.into() }),
+                (7, Act::End { code: 0, signal: 0 }),
+                (6, start(8)),
+                (8, program("/usr/bin/curl")),
+                (
+                    8,
+                    Act::Args {
+                        args: vec!["curl".into(), "-H".into(), word],
+                    },
+                ),
+                (8, reaches(site)),
+            ]
+        };
+        assert_eq!(maybe(true, &given), one);
+        // A program that runs for long, and reads the file once more before it sends it.
+        let d = folder();
+        let env = d.path().join(".env");
+        std::fs::write(&env, "DB_PASSWORD=purple-monkey-dishwasher/9\n").unwrap();
+        std::fs::create_dir_all(d.path().join("r")).unwrap();
+        let read = Act::Read {
+            path: env.to_string_lossy().into_owned(),
+        };
+        let mut s = Sink::new(d.path().join("r"), Keep::default());
+        s.blind = true;
+        s.begin(5, "x", 1);
+        let minute = 60_000_000_000;
+        s.row(5, did(2, 5, start(6)));
+        s.row(5, did(3, 6, read.clone()));
+        s.row(5, did(10 * minute, 6, reaches("192.0.2.2:443")));
+        s.row(5, did(11 * minute, 6, read));
+        s.row(5, did(11 * minute + 1, 6, reaches(site)));
+        s.end(5, 0);
+        let rows = load(&s.done[0].0).unwrap().rows;
+        let to: Vec<_> = rows
+            .iter()
+            .filter_map(|r| match &r.act {
+                Act::MaySend { to, .. } => Some(to.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(to, [site]);
+    }
+
+    #[test]
+    fn what_no_secret_can_be_in_is_not_told_as_sent() {
+        let program = |p: &str| Act::Program { path: p.into() };
+        let read = |env: &str| Act::Read { path: env.into() };
+        let quiet = |env: &str| {
+            vec![
+                (5, Act::Start { child: 6 }),
+                (6, program("/usr/bin/curl")),
+                (6, read(env)),
+                (6, reaches("127.0.0.1:8080")),
+                (6, reaches("[::1]:8080")),
+                (6, reaches("192.0.2.53:53")),
+                // The agent asks its model all day.
+                (5, read(env)),
+                (5, reaches("192.0.2.1:443")),
+                // Another tool, which had nothing.
+                (5, Act::Start { child: 9 }),
+                (9, reaches("192.0.2.1:443")),
+            ]
+        };
+        assert_eq!(maybe(true, &quiet), []);
     }
 
     #[test]

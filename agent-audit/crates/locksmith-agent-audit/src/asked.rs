@@ -363,6 +363,8 @@ fn row(
         "secret_tries": of("denied")?,
         "secret_blocks": of("blocked")?,
         "secret_sent_to": sites,
+        // Not read, only possible, so it is no part of the above.
+        "secret_maybe": of("maybe")?,
         "secret_temporary": temporary,
         "secret_sent": sent,
         "secret_others": others,
@@ -426,7 +428,7 @@ impl Wanted {
             || given(&self.since).is_some_and(|s| stamp(part.last).as_str() < s)
             || given(&self.secrets) == Some("true")
                 && !is(
-                    "SELECT EXISTS (SELECT 1 FROM secret WHERE part = ?)",
+                    "SELECT EXISTS (SELECT 1 FROM secret WHERE part = ? AND kind <> 'maybe')",
                     &[&part.id],
                 )?
         {
@@ -522,7 +524,7 @@ fn secrets(db: &Connection, who: &str) -> Answer {
             "SELECT kind, what, at, iif(kind = 'sent',
                 (SELECT json_group_array(source ORDER BY id) FROM sent t WHERE t.part = s.part AND t.site = s.what
                     AND t.quarter = s.quarter), '[]')
-             FROM (SELECT * FROM secret WHERE part = ? AND by = '' AND kind <> 'denied' ORDER BY id DESC LIMIT ?) s
+             FROM (SELECT * FROM secret WHERE part = ? AND by = '' AND kind NOT IN ('denied', 'maybe') ORDER BY id DESC LIMIT ?) s
              ORDER BY id",
             params![part.id, MOST_SECRETS],
             |r| {
@@ -807,6 +809,24 @@ mod tests {
         assert_eq!(b["secret_reads"], json!(["/p/.env"]));
         // What a file held is not what the recorder says.
         assert_eq!(b["ended"], false);
+    }
+
+    #[test]
+    fn what_may_have_been_sent_is_not_told_as_sent() {
+        let f = Fake::new();
+        f.write(
+            A,
+            &[
+                begun("Codex", "/p"),
+                json!({ "t": T, "do": "may_send", "to": "192.0.2.1:443", "host": "paste.test", "holds": ["/p/.env"] }),
+                json!({ "t": T, "do": "may_send", "to": "192.0.2.2:443", "holds": ["/p/.env"] }),
+            ],
+        );
+        let row = &f.list(json!({}))[0];
+        assert_eq!(row["secret_maybe"], json!(["paste.test", "192.0.2.2"]));
+        assert_eq!(row["secret_sent_to"], json!([]));
+        assert_eq!(row["secret_sent"], json!([]));
+        assert!(f.list(json!({ "secrets": "true" })).is_empty());
     }
 
     #[test]

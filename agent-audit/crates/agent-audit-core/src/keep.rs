@@ -53,6 +53,7 @@ pub fn of(act: &Act) -> Of {
         | Act::LeftSecrets { .. }
         | Act::Connect { .. }
         | Act::Send { .. }
+        | Act::MaySend { .. }
         | Act::Content { .. }
         | Act::Listen { .. }
         | Act::Bind { .. }

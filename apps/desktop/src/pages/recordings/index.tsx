@@ -559,6 +559,8 @@ interface Opened {
   read: Read;
   /** Whether older actions were asked for: they stay then, however long it gets. */
   asked?: boolean;
+  /** Only its newest page, before it is known which older runs there are. It is not kept for the next visit. */
+  partial?: boolean;
 }
 /** Recordings that show at once when they are opened again. Each can be many megabytes. */
 const OPENED = 4;
@@ -607,11 +609,12 @@ function Detail({
   const show = useCallback(
     (next: NonNullable<typeof got>) => {
       latest.current = next;
+      setGot(next);
+      if (next.partial) return;
       const { key } = now.current;
       memory.delete(key);
       memory.set(key, next);
       if (memory.size > OPENED) memory.delete(memory.keys().next().value!);
-      setGot(next);
     },
     [memory],
   );
@@ -627,8 +630,8 @@ function Detail({
       turn.current = turn.current.then(async () => {
         if (!on()) return;
         try {
-          const had = anew ? undefined : latest.current;
-          if (had) had.asked = true;
+          const had = anew || latest.current?.partial ? undefined : latest.current;
+          const asked = !!had || (!anew && latest.current?.asked);
           let runs = had?.runs;
           let first: Promise<Lines> | undefined;
           const newest = now.current.runs[0]!;
@@ -641,7 +644,7 @@ function Detail({
             // One that cannot be read may have another id since, which that list knows.
             const early = await first.catch(() => undefined);
             if (!on()) return;
-            if (early) show({ runs: mine, read: [withOlder(undefined, early)] });
+            if (early) show({ runs: mine, read: [withOlder(undefined, early)], asked, partial: true });
             runs = await all;
             if (!on()) return;
           }
@@ -652,7 +655,7 @@ function Detail({
             return early ?? recordingPage(id, before);
           };
           await readOn(had?.read ?? [], of, page, (read) => {
-            if (on()) show({ runs: of, read, asked: had?.asked });
+            if (on()) show({ runs: of, read, asked });
             return on();
           });
         } catch (e) {
@@ -684,12 +687,12 @@ function Detail({
       if (!stillGood(latest.current, listed, latest.current.asked)) return load(undefined, true);
       // One that cannot be read now is tried with the next news.
       const next = await readNew(latest.current, listed.runs, newerPage).catch(() => undefined);
-      if (next && here.current) show({ ...next, asked: latest.current.asked });
+      if (next && here.current) show({ ...latest.current, ...next });
     });
   }, [listed, show, load]);
   const recording = useMemo(() => conversationsOf(got?.runs ?? listed.runs)[0]!, [got, listed]);
   const { story, steps } = useMemo(() => toldOf(got?.read ?? [], got?.runs ?? []), [got]);
-  const older = !!got && isMore(got.read, got.runs);
+  const older = !!got && (got.partial || isMore(got.read, got.runs));
   const key = looking && JSON.stringify(looking);
   /** The search for which everything was asked for. Another one shows only what matches again. */
   const [every, setEvery] = useState<string>();

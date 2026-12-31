@@ -1,6 +1,7 @@
 ---
 description: How Google, GitHub, a password and single sign-on with the same verified email open one Locksmith account, and when they do not.
 nav: Account linking
+since: 0.2.0
 ---
 
 # Account linking

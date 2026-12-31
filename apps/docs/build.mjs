@@ -15,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { AGENT_RULES, agentFrontMatter, availability, latestVersion, pageParts } from "./lib/agents.mjs";
 import { SETTINGS_PAGE, settingsMarkdown, settingsPage } from "./lib/settings-page.mjs";
-import { resolveLink, slug } from "./lib/core.mjs";
+import { isUpcoming, resolveLink, slug } from "./lib/core.mjs";
 import { readPages } from "./lib/pages.mjs";
 import { check } from "./settings-check.mjs";
 
@@ -380,6 +380,7 @@ export function docsIndex(pages, { site, version, facts, body, sections, section
         section: sectionOf(p.route),
         ...availability(p),
         status: p.status,
+        coming_in: isUpcoming(p.since, version) ? p.since : null,
         updated: p.updated ? p.updated.slice(0, 10) : null,
         parts: pageParts(body(p)),
       };

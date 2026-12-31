@@ -1081,7 +1081,8 @@ pub mod attr {
     pub const WINDOW_MINUTES: Code = Code::new("window_minutes");
     /// Security watch: an alert's threshold.
     pub const THRESHOLD: Code = Code::new("threshold");
-    /// Why whoever approved an access request was allowed to: `own_agent`, `project_admin` or `owner`.
+    /// Why whoever approved an access request was allowed to: `own_agent`, `manager`, `project_admin`,
+    /// `steward` or `owner`.
     pub const BASIS: Code = Code::new("basis");
     /// Security watch: the ledger kind of the event that reached for a decoy (`relay.attempt`,
     /// `share.created`, ...), or `material` for the gateway's material fetch.

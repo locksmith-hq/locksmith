@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { AGENT_RULES, agentFrontMatter, availability, latestVersion, pageParts } from "./lib/agents.mjs";
+import { isUpcoming } from "./lib/core.mjs";
 import { docsIndex, headTags } from "./build.mjs";
 
 const page = (extra = {}) => ({
@@ -12,6 +13,7 @@ const page = (extra = {}) => ({
   plans: [],
   runs: [],
   status: null,
+  since: null,
   updated: "2026-12-01T10:00:00Z",
   body: "# t\n\nIntro.\n\n## Set up\n\nRun this:\n\n```bash\nsmith sso enable\n```\n\n## Set up\n\nAgain.\n",
   ...extra,
@@ -37,6 +39,21 @@ test("the Markdown copy's front matter carries the page's facts as valid YAML st
   assert.match(fm, /^docs_version: "0\.1\.1"$/m);
   assert.match(fm, /^updated: 2026-12-01$/m);
   assert.match(fm, /^url: https:\/\/d\/a\/b\/$/m);
+});
+
+test("a page about a coming release says so until that release is out", () => {
+  const waits = page({ since: "0.2.0" });
+  assert.match(agentFrontMatter(waits, facts), /^coming_in: "0\.2\.0"$/m);
+  assert.doesNotMatch(agentFrontMatter(waits, { ...facts, version: "0.2.0" }), /coming_in/);
+  assert.doesNotMatch(agentFrontMatter(page(), facts), /coming_in/);
+});
+
+test("versions compare by number, and a pre-release counts as its release", () => {
+  assert.equal(isUpcoming("0.2.0", "0.1.1"), true);
+  assert.equal(isUpcoming("0.10.0", "0.9.3"), true);
+  assert.equal(isUpcoming("0.2.0", "0.2.0-rc.1"), false);
+  assert.equal(isUpcoming("0.2.0", "1.0.0"), false);
+  assert.equal(isUpcoming(null, "0.1.1"), false);
 });
 
 test("a page splits at its headings with the site's anchors, and code blocks are kept apart", () => {

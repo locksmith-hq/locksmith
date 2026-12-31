@@ -29,6 +29,7 @@ import { Crumbs, Head, ago } from "./kit";
 import { emailOfUser, isLive, remote, userIdOf } from "./live";
 import { roleName, useMemberRoles } from "./memberRoles";
 import { can } from "./permissions";
+import { paid } from "./paid";
 import { offersUpgrade, planFor, useLocked } from "./plans";
 import { selfHosted } from "./runtimeSettings";
 import { personOf } from "./Sessions";
@@ -475,7 +476,11 @@ export function UserPage({ email, pm, agents, sessions, canManage, viewerEmail }
       <Head title={u.name} icon={<PictureAvatar name={u.name} src={u.avatar} />} />
       <div className="grid items-start gap-5 min-[960px]:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]">
         <Panel label="Details">
+          <h2 className="sr-only">Details</h2>
           <Facts items={facts} />
+          {paid.UserManager && !u.invited && (
+            <paid.UserManager key={u.email} email={u.email} name={u.name} userId={u.id} />
+          )}
           {canManage && !u.invited && u.email !== viewerEmail && <SignInPass name={u.name} userId={u.id} />}
           {canManage &&
             selfHosted() &&

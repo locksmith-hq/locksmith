@@ -2,20 +2,19 @@
 description: Run your own certificate authorities and issue and revoke TLS and mTLS certificates.
 nav: Certificates
 plans: [free, team, enterprise]
-runs: [self-hosted]
 ---
 
 # Certificates
 
 Locksmith runs your workspace's own certificate authorities. They sign with ML-DSA-65 (post-quantum) unless you choose
-otherwise, and their keys never leave Locksmith: the install's key in the `data` volume wraps them, and the gateway signs.
-Whoever asks for a certificate keeps its private key: Locksmith signs a certificate request (CSR), never makes the key.
+otherwise, and their keys never leave Locksmith: they are stored wrapped by another key, and the gateway signs.
+Whoever asks for a certificate keeps its private key. Locksmith signs a certificate request (CSR), never makes the key.
 
 Workspace owners and admins make authorities, issue and revoke. Every member can read them.
 
 ## 1. Make a root
 
-Open **Certificates** in the product menu, then **Authorities > New authority**.
+Open **Certificates > Authorities** and choose **New authority**.
 
 - **Kind:** Root.
 - **Signs with:** ML-DSA-65 (default), ML-DSA-44, ML-DSA-87, ML-DSA-65 + ECDSA P-256, or ECDSA P-256 for clients that
@@ -41,8 +40,9 @@ parent.
      -addext "subjectAltName=DNS:api.corp.example"
    ```
 
-2. Choose **Issue certificate**, pick the **Authority** and the **Use** (server, client or both, for mTLS), paste the
-   request, and optionally set the **Names**. A certificate lasts 90 days by default (at most 398).
+2. Choose **Issue certificate**, pick the **Authority** and the **Use** (**TLS server**, **mTLS client** or **Server and
+   client**), paste the **Certificate request**, and optionally set the **Names**. A certificate lasts 90 days by default
+   (at most 398).
 3. **Download with chain** and install it with `api.key`. A name outside the authority's limits is refused.
 
 Clients trust the root: choose **Download chain** on the authority's page and add its last certificate (the root) to
@@ -50,8 +50,8 @@ them.
 
 ## Revoke
 
-Open the certificate and revoke it with a reason. It goes on the authority's revocation list, which is signed again at
-once. Turning an intermediate off also revokes it on its parent's list.
+Open the certificate, choose **Revoke** and pick a reason. It goes on the authority's revocation list, which is signed
+again at once. **Turn off** on an intermediate also revokes it on its parent's list.
 
 ## Through the API
 
@@ -60,8 +60,20 @@ The same actions are at the server, under `/v1/pki`: `authorities` (make, list, 
 `services/control-plane/openapi.json` of the repository. Every change is in the
 [audit log](../agent-gateway/audit-log.md).
 
-## Enterprise
+## Expiry alerts (Team)
 
-With an Enterprise licence you also get **Expiry alerts** (email, Slack or a webhook before a certificate ends) and
-**Outside roots**: an intermediate that your existing company root certifies, so devices that already trust that root
-trust Locksmith's certificates.
+Under **Certificates > Expiry alerts**, turn on **Send expiry alerts** and set the **Days before the end**, up to five
+(for example `30, 7, 1`). Each certificate and authority gets one alert on each of those days,
+through the [notifications](../users-and-access/notifications.md) chosen for certificate events.
+
+## Outside roots (Enterprise)
+
+An intermediate that your existing company root certifies, so devices that already trust that root trust Locksmith's
+certificates:
+
+1. Open **Certificates > Outside roots**, choose **New authority**, then **Make request**.
+2. Download the certificate request and have your root sign it as an intermediate.
+3. Choose **Add certificate** and add the signed certificate and its chain. The authority then issues like any other.
+
+> [!SELF-HOSTED]
+> Both come with an [Enterprise licence](enterprise.md).

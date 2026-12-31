@@ -2,12 +2,13 @@ import { renderToString } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 
 import { checkLinks, checkNav, redirectPage, searchIndex, sectionRedirects } from "../build.mjs";
-import { frontMatter, resolveLink, routeOf, slugger } from "../lib/core.mjs";
+import { frontMatter, isUpcoming, resolveLink, routeOf, slugger } from "../lib/core.mjs";
 import { readPages } from "../lib/pages.mjs";
 import { App } from "./App";
 import { Markdown } from "./markdown";
 import { SECTIONS, locate, readingOrder } from "./nav";
 import { rank, type Entry } from "./search-index";
+import { LATEST_RELEASE } from "./site";
 
 describe("addresses and links", () => {
   test("a file's address", () => {
@@ -178,6 +179,13 @@ describe("the page frame", () => {
     expect(out).toContain('aria-current="page"');
     expect(out).toContain('rel="prev"');
     expect(out).toContain('rel="next"');
+  });
+
+  test("a page about a coming release names it under the title", () => {
+    const waits = readPages().find((p) => p.since);
+    if (!waits) return;
+    const out = renderToString(<App route={waits.route} source={"# T\n\nBody.\n"} />);
+    expect(out.includes(`Coming in`)).toBe(isUpcoming(waits.since, LATEST_RELEASE));
   });
 
   test("an unknown address is the not-found page", () => {

@@ -12,6 +12,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::app::AppState;
+use crate::db::{Database, OrgDeleted, sql};
 use crate::notify::{self, fanout::Reached};
 use crate::problem::db_error_type;
 use crate::sync_auto::{AUTO_DELAY_SECS, AutoSync};
@@ -24,8 +25,8 @@ const SHORTEST_WAIT: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Job {
-    /// Tell people about new events, in their inbox and by email. It also ends the requests nobody answered in time and
-    /// reminds people of sign-ins that end soon. No change starts those: a build that wants them on time while nobody
+    /// Tell people about new events, in their inbox and by email. It also ends the requests nobody answered in time,
+    /// asks others about the ones a manager has not answered, and reminds people of sign-ins that end soon. No change starts those: a build that wants them on time while nobody
     /// uses the workspace queues this job on a schedule too.
     Notify,
     /// Run the syncs that run by themselves and are due.
@@ -59,9 +60,13 @@ pub async fn run(
                 Reached::Deleted => return Ok(None),
                 Reached::End => {}
             }
-            match mailer {
+            let email = match mailer {
                 Some(_) => notify::delivery::next_due(&db, org_id).await,
                 None => Ok(None),
+            };
+            match (email, others_due(&db, org_id).await) {
+                (Ok(email), Ok(others)) => Ok(email.into_iter().chain(others).min()),
+                (Err(e), _) | (_, Err(e)) => Err(e),
             }
         }
         Job::Syncs => {
@@ -82,6 +87,19 @@ pub async fn run(
             .unwrap_or_default()
             .max(SHORTEST_WAIT)
     }))
+}
+
+/// When a request for access that a manager has not answered goes to the others.
+async fn others_due(db: &Database, org_id: Uuid) -> Result<Option<OffsetDateTime>, sql::Error> {
+    let due = db
+        .with_org(org_id, move |c| {
+            Box::pin(async move { crate::api::access_requests::others_due(c, org_id).await })
+        })
+        .await;
+    match due {
+        Err(sql::Error::Configuration(e)) if e.is::<OrgDeleted>() => Ok(None),
+        due => due,
+    }
 }
 
 /// [`run`] could not read when the work is due next.

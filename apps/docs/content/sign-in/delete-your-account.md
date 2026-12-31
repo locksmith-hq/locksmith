@@ -1,6 +1,7 @@
 ---
 description: Delete your Locksmith account or a workspace, what stops at once, what the 30 days are for, and what is kept afterwards.
 nav: Delete an account or workspace
+since: 0.2.0
 ---
 
 # Delete an account or workspace

@@ -41,11 +41,16 @@
   .doc-topnav-link[aria-current]::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -13px; height: 2px; border-radius: 2px; background: var(--brand); }
   .doc-header-tools { display: flex; align-items: center; gap: 6px; margin-left: auto; }
   .doc-search-button { gap: 8px; color: var(--muted-foreground); }
-  @media (min-width: 1440px) { .doc-search-button { min-width: 200px; justify-content: flex-start; } }
+  @media (min-width: 1536px) { .doc-search-button { min-width: 200px; justify-content: flex-start; } }
   .doc-search-label { display: none; }
   .doc-search-kbd { display: none; margin-left: auto; }
   @media (min-width: 768px) { .doc-search-label, .doc-search-kbd { display: inline-flex; } }
-  @media (min-width: 1280px) and (max-width: 1439px) { .doc-search-kbd { display: none; } }
+  /* Eight section links just fit at 1280: the search button is its icon there, and the links sit closer. */
+  @media (min-width: 1280px) and (max-width: 1535px) {
+    .doc-search-label, .doc-search-kbd { display: none; }
+    .doc-topnav .doc-topnav-link { padding-inline: 6px; }
+    .doc-topnav .doc-topnav-link[aria-current]::after { left: 6px; right: 6px; }
+  }
   .doc-version { display: none; font-family: var(--font-mono); font-size: var(--font-size-xs); }
   @media (min-width: 640px) { .doc-version { display: inline-flex; } }
   .doc-appearance { display: none; min-width: 98px; }

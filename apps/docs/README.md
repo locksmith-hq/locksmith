@@ -18,6 +18,8 @@ Next to the HTML pages the build writes what AI agents read (`lib/agents.mjs`):
   Markdown copy as a resource. It speaks MCP 2026-07-28 and answers the earlier `initialize` handshake too.
 
 A page that names no `plans` or `runs` is on every plan and runs everywhere; name them when that is not so.
+A page about something that is not in a release yet names the release it comes with (`since: 0.2.0`). It shows "Coming in
+0.2.0" until `scripts/set-version.sh` sets that release as the latest, and nothing after that.
 
 ### Keeping the MCP server cheap
 

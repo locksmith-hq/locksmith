@@ -1,6 +1,7 @@
 ---
 description: Ask for a secret, an environment or an MCP server you need for a while. Someone who can give it answers, and it ends by itself.
 nav: Access requests
+since: 0.2.0
 ---
 
 # Access requests
@@ -32,6 +33,20 @@ no.
 - If you use two-factor authentication, approving production, or tools that delete, asks you for a code.
 - A request for an MCP server shows how many of its tools a yes opens and how many stay closed. A yes never opens a tool
   that an access rule denies or that nobody has reviewed, and a tool that needs approval for each call still does.
+
+### Your manager first
+
+On the Team plan a workspace can know who each user's manager is, from the company's directory or set on the user's page
+under **User Management**. Your request then goes to your manager first, when they may give it:
+
+- They may give what they can use themselves, by their role or access with no end. Access they got from a request does
+  not count.
+- They may not give production, a restricted secret, or tools that delete. Those go to the admins at once, as everything
+  does when you have no manager.
+- When your manager has not answered in four hours, or leaves the workspace, the admins are asked too. They can answer
+  at any time before that.
+
+Your agent's request goes to your manager once you send it on. The agent never hears who was asked.
 
 ## When an agent asks
 

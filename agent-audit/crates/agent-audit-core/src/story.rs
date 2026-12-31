@@ -943,6 +943,9 @@ const STARTS_LATER: &[&str] = &[
     "/.zshrc",
     "/.profile",
     "/.bash_profile",
+    "/.bash_login",
+    "/.zlogin",
+    "/.config/fish/config.fish",
     "/.zprofile",
     "/.zshenv",
     "/etc/cron",
@@ -968,6 +971,17 @@ const NOISE: &[&str] = &[
     "/AppData/Local/Temp/",
     "/PowerShell/StartupProfileData-",
 ];
+
+/// What it is to change this file, when it decides what runs later or what an agent may do.
+pub(crate) fn steers(path: &str) -> Option<&'static str> {
+    let p = path.replace('\\', "/");
+    if agent_folder(&p) && setting(&p) {
+        return Some("changed an agent's own settings");
+    }
+    let example = p.contains("/.git/hooks/") && p.ends_with(".sample");
+    (!example && STARTS_LATER.iter().any(|x| p.contains(x)))
+        .then_some("changed what runs later by itself")
+}
 
 fn worth_a_look(act: &Act, home: &str, project: &str) -> Option<(&'static str, String)> {
     let object = match act {
@@ -1010,15 +1024,12 @@ fn worth_a_look(act: &Act, home: &str, project: &str) -> Option<(&'static str, S
     if !act.changes_a_file() {
         return None;
     }
-    if agent_folder(&p) && setting(&p) {
-        return Some(("changed an agent's own settings", object));
+    if let Some(what) = steers(&p) {
+        return Some((what, object));
     }
     // Examples that git puts in every new project. It does not run them.
     if p.contains("/.git/hooks/") && name.ends_with(".sample") {
         return None;
-    }
-    if has(STARTS_LATER) {
-        return Some(("changed what runs later by itself", object));
     }
     let inside = |f: &str| {
         !f.is_empty() && p.starts_with(&format!("{}/", f.replace('\\', "/").trim_end_matches('/')))

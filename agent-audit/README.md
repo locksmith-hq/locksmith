@@ -59,7 +59,9 @@ that are other than before. The recorder looks at a recording when it wrote to o
 recordings stay the truth: they are what `check` and the server look at, and a missing or broken index is made from them again.
 
 What a recording keeps is decided in one place, `agent-audit-core/src/keep.rs`: every row is kept always, told by name, or only
-counted. Programs, commands, sites, tool calls and all that has to do with a secret are always kept. Of other files, the first
+counted. Programs, commands, sites,
+tool calls, all that has to do with a secret, and changes to what runs later by itself (a shell profile, a git hook) or to what an
+agent may do are always kept. Of other files, the first
 100 a minute that a program changes in the project are told by name with the beginning of their text, and 100 elsewhere, and as
 many that it reads. The rest is a line for each folder with how many it wrote, deleted, changed and read, and no text. Reads of
 the system's own files and of installed packages (`routine` in `names.rs`) are only counted. One install wrote a hundred
@@ -67,7 +69,8 @@ thousand files, which pushed out all older recordings, and the rule holds for wh
 
 A file in which a secret was found, or whose name says so, is told by name with its text, and so is where a temporary one with
 secrets went, also when it is gone. Which secrets they were is said by their name and line, never by their value. When they are
-far down in a long text, the lines around them are kept in place of its beginning.
+far down in a long text, the lines around them are kept in place of its beginning. The first 256 KB of a file are looked at, and
+64 KB once a program goes through very many. A value is also found when it is sent as base64, hex or in a web address.
 
 When the server says that the plan has no recordings, nothing more is sent, and what is recorded until it has them again never
 is: the recorder then only asks, without a line of a recording.

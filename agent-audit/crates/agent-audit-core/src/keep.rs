@@ -1,7 +1,8 @@
 //! What a recording keeps of what an agent did. Every row goes one of three ways, and [`lane`] is the only place that says
 //! which:
 //!
-//! - [`Lane::Always`]: what tells the story, and all that has to do with secrets. Never cut, however much there is.
+//! - [`Lane::Always`]: what tells the story, and all that has to do with secrets, and changes to
+//!   what runs later by itself or what an agent may do. Never cut, however much there is.
 //! - [`Lane::Named`]: other files, by name and with the beginning of their text. A program's first [`NAMED`] in a minute
 //!   in the project, and as many elsewhere.
 //! - [`Lane::Counted`]: the files after those, and the system's own that are read. Only numbers, one row for a folder.
@@ -10,6 +11,7 @@
 use crate::Act;
 use crate::content::{holds_secrets, routine};
 use crate::names::packages;
+use crate::story::steers;
 use std::path::Path;
 
 /// How many files that a program changes in a minute are told by name, and as many that it reads.
@@ -106,6 +108,10 @@ pub fn lane(act: &Act, known: Known) -> Lane {
     // A name that says what is in it is told, and so is what became of such a file.
     let from = matches!(act, Act::Rename { from, .. } if holds_secrets(from));
     if known.secret || from || holds_secrets(path) {
+        return Lane::Always;
+    }
+    // Nobody can hide such a change behind a thousand others.
+    if of != Of::Read && steers(path).is_some() {
         return Lane::Always;
     }
     if of == Of::Read && routine(path) {
@@ -236,6 +242,23 @@ mod tests {
             path: "/p/b".into(),
         };
         assert_eq!(lane(&moved, MANY), Lane::Always);
+    }
+
+    #[test]
+    fn a_change_to_what_runs_later_is_not_hidden_by_many_others() {
+        for path in [
+            "/h/.zshrc",
+            "/h/Library/LaunchAgents/a.plist",
+            "/p/.git/hooks/pre-commit",
+            "/p/.claude/settings.json",
+        ] {
+            for kind in CHANGES {
+                assert_eq!(lane(&act(kind, path), MANY), Lane::Always, "{kind} {path}");
+            }
+            assert_eq!(lane(&act("read", path), MANY), Lane::Counted, "{path}");
+        }
+        let example = act("create", "/p/.git/hooks/pre-commit.sample");
+        assert_eq!(lane(&example, MANY), Lane::Counted);
     }
 
     #[test]

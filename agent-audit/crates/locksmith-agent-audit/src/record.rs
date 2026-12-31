@@ -3,7 +3,7 @@ use crate::hook::now;
 use crate::place::Place;
 use crate::{Fail, pack, platform, safe, send};
 use agent_audit_core::agents::Agents;
-use agent_audit_core::content::{Contents, LOOK, routine};
+use agent_audit_core::content::{Contents, FILE, LOOK, routine};
 use agent_audit_core::keep::{self, Known, Lane, Of};
 use agent_audit_core::logs::{self, Log, Shape};
 use agent_audit_core::model::Calls;
@@ -1557,8 +1557,15 @@ impl Sink {
         if !self.keep.contents || routine(path) {
             return None;
         }
+        // A program that goes through very many files must not keep the recorder from everything else.
+        let many = |n: &Names| n.project.len() >= keep::NAMED || n.others.len() >= keep::NAMED;
+        let of_it = self.open.get(&root).and_then(|o| o.named.get(&pid));
+        let most = match of_it.is_some_and(|n| many(&n.changed) || many(&n.read)) {
+            true => LOOK,
+            false => FILE,
+        };
         let file = self.reads(root, pid, Path::new(path));
-        let Some((bytes, size, changed)) = file.as_ref().and_then(beginning) else {
+        let Some((bytes, size, changed)) = file.as_ref().and_then(|f| beginning(f, most)) else {
             if of == "saved" {
                 // Most are only deleted again, so the newest are kept.
                 if self.missed.len() >= 1000 {
@@ -2190,10 +2197,15 @@ fn calls(mut f: std::fs::File, pid: u32, t: u64) -> Vec<Row> {
 }
 
 /// The beginning of an ordinary file, its whole size, and when it was last changed.
-fn beginning(f: &std::fs::File) -> Option<(Zeroizing<Vec<u8>>, u64, u64)> {
+fn beginning(f: &std::fs::File, most: usize) -> Option<(Zeroizing<Vec<u8>>, u64, u64)> {
     // With room for all of it, so that no copy is left behind when it grows.
-    let mut b = Zeroizing::new(Vec::with_capacity(LOOK + 64));
-    f.take(LOOK as u64).read_to_end(&mut b).ok()?;
+    // The system says that its own files, such as those in `/proc`, are empty.
+    let most = match f.metadata().ok()?.len() {
+        0 => LOOK,
+        n => most.min(usize::try_from(n).unwrap_or(most) + LOOK),
+    };
+    let mut b = Zeroizing::new(Vec::with_capacity(most + 64));
+    f.take(most as u64).read_to_end(&mut b).ok()?;
     // Asked after reading, so that a change while it was read counts.
     let m = f.metadata().ok()?;
     let changed = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH);

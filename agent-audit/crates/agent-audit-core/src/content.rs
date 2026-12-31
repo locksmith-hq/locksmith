@@ -20,6 +20,8 @@ use zeroize::{Zeroize, Zeroizing};
 
 /// How much of a file or a connection is looked at.
 pub const LOOK: usize = 64 * 1024;
+/// How much of a file is looked at. Nearly every file that a person or an agent writes is shorter.
+pub const FILE: usize = 256 * 1024;
 /// How much text a row keeps.
 const KEEP: usize = 2000;
 /// How long the name of a conversation can be, in characters.
@@ -696,6 +698,16 @@ impl Contents {
         if *web != value {
             looks.push(web);
         }
+        for upper in [false, true] {
+            let mut hex = Zeroizing::new(String::with_capacity(value.len() * 2));
+            for c in value.bytes() {
+                let _ = match upper {
+                    true => write!(hex, "{c:02X}"),
+                    false => write!(hex, "{c:02x}"),
+                };
+            }
+            looks.push(hex);
+        }
         looks.iter().for_each(|l| self.begins.add(l));
         self.longest = looks.iter().map(|l| l.len()).fold(self.longest, usize::max);
         self.secrets.push(Secret {
@@ -804,7 +816,7 @@ impl Contents {
         if self.seen.insert(path.to_owned(), h.finish()) == Some(h.finish()) {
             return None;
         }
-        let bytes = &bytes[..bytes.len().min(LOOK)];
+        let bytes = &bytes[..bytes.len().min(FILE)];
         let whole = match two_byte_text(bytes) {
             Some(t) => t,
             // A program or a picture. Words found in it by chance say nothing.
@@ -1595,6 +1607,25 @@ mod tests {
             assert!(told.contains(GONE) && !told.contains(value) && told.len() < 500);
             let (_, secrets) = of(Some(c.wire("sent", "localhost:80", sent.as_bytes(), 9)));
             assert!(secrets.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_secret_is_found_deep_in_a_long_file_and_when_it_is_sent_as_hex() {
+        let mut c = Contents::default();
+        let value = "hV7qLw2ZrT9xKd4NbYc8"; // gitleaks:allow (made up)
+        let text = format!("{}API_KEY = \"{value}\"\n", "a = 1\n".repeat(30_000));
+        let long = c.file("read", "/p/a.py", text.as_bytes(), text.len() as u64, false);
+        let Some(Act::Content { text, secrets, .. }) = long else {
+            panic!()
+        };
+        assert_eq!((secrets.len(), secrets[0].line), (1, 30_001));
+        assert!(text.contains(GONE) && !text.contains(value), "{text}");
+        let hex: String = value.bytes().map(|b| format!("{b:02x}")).collect();
+        for sent in [hex.to_uppercase(), hex] {
+            let (text, holds) = parts(Some(c.wire("sent", "a:1", sent.as_bytes(), 9)));
+            assert_eq!(holds, ["/p/a.py"]);
+            assert!(!text.contains(&sent[..12]), "{text}");
         }
     }
 

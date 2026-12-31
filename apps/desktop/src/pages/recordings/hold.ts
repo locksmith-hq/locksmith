@@ -1,10 +1,12 @@
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 /**
  * New things come in at the top of a page, so what the user reads further down stays where it is. Not every webview does
  * that by itself. `items` selects in `ref` what can be held on to; `ref` may be empty while the page loads.
+ * It says whether the user has scrolled down, and `up` takes them back to the top.
  */
-export function useHold(ref: RefObject<HTMLElement | null>, items: string) {
+export function useHold(ref: RefObject<HTMLElement | null>, items: string): { down: boolean; up: () => void } {
+  const [down, setDown] = useState(false);
   const held = useRef<{ item: Element; at: number; n: number }[]>([]);
   const stop = useRef<() => void>(undefined);
   // After every render, before the browser paints it.
@@ -22,6 +24,7 @@ export function useHold(ref: RefObject<HTMLElement | null>, items: string) {
     }
     if (stop.current) return;
     const hold = () => {
+      setDown(main.scrollTop > 0);
       const { top, bottom } = main.getBoundingClientRect();
       const all = main.scrollTop > 0 ? [...(ref.current?.querySelectorAll(items) ?? [])] : [];
       const first = all.findIndex((i) => i.getBoundingClientRect().bottom > top);
@@ -42,4 +45,11 @@ export function useHold(ref: RefObject<HTMLElement | null>, items: string) {
     };
   });
   useLayoutEffect(() => () => stop.current?.(), []);
+  const up = useCallback(() => {
+    held.current = [];
+    const main = ref.current?.closest("main");
+    if (main) main.scrollTop = 0;
+    setDown(false);
+  }, [ref]);
+  return { down, up };
 }

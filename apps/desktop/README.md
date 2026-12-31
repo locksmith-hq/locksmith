@@ -37,7 +37,7 @@ Each page and each Rust part is a folder of its own, so two pieces of work do no
 | `src/panel/` | The panel under the menu bar icon: a webview of its own, with fewer rights than the window (`capabilities/panel.json`) |
 | `src/shell/` | Sign-in, the workspace and user menus (laid out as in the console), sidebar and the list of pages |
 | `src/lib/` | `bridge.ts`, the only way to Rust and the API; `read.ts`, a read that stays fresh from live updates, never a timer |
-| `src-tauri/src/<part>/` | One part (`agents`, `findings`, `panel`, `presence`, `recordings`, `sandbox`, `settings`), a Tauri plugin: list its commands in `commands.txt`, handle them in `mod.rs`, call them with `call("plugin:<part>\|<command>")` |
+| `src-tauri/src/<part>/` | One part (`agents`, `findings`, `panel`, `presence`, `quit`, `recordings`, `sandbox`, `settings`), a Tauri plugin: list its commands in `commands.txt`, handle them in `mod.rs`, call them with `call("plugin:<part>\|<command>")` |
 | `src-tauri/src/` | What the parts share: `session.rs` (`Session::pass` gives the token), `api.rs` (`send`), `live.rs`, `tray.rs` |
 
 Rust tells the window `live` (the topics that changed; none means read everything), `offline`, `signed-out` and
@@ -147,6 +147,14 @@ programs, agents too, can write there, and the recorder runs as root. When it do
 build signed by nobody, a recorder from before it could), the same banner asks to allow it, with the password, and the one
 from before goes on recording until then. macOS keeps Full Disk Access as long as the certificate is the same.
 
+**Recording goes on after Quit, unless the user chose otherwise.** The first Quit says so in a small window
+(`src-tauri/src/quit`, `src/quit`, `?quit`), and Settings has the switch (`after-quit.tsx`). Off asks for the administrator's
+password once. The app then tells the recorder that the user quits it, on a connection it keeps while it is open
+(`recordings/open.rs`), and the recorder ends when no agent runs. The next start of the app starts it again without a
+password. Only Quit in the app's own menus and in the Dock counts. A shutdown, a crash or another program that ends the app
+stops no recording. The times without one stand between the recordings in the list. The switch is locked on where the
+workspace's plan keeps recordings or the computer sends them.
+
 **Removing the app removes all of it.** The recorder and its blocking, the app's programs, and the hooks, MCP servers,
 sandbox settings and login item it set up. The recordings on this computer stay.
 
@@ -168,7 +176,7 @@ needs a permission of its own with the name and icon of the app it is in.
 
 ## Commands
 
-- `npm run dev` here opens the window in a browser with sample data (`?signed-out` for the sign-in page, `?panel` for the menu bar panel);
+- `npm run dev` here opens the window in a browser with sample data (`?signed-out` for the sign-in page, `?panel` for the menu bar panel, `?quit` for the message at the first Quit);
   `npm exec -- tauri dev` runs the app.
 - `just desktop-package` builds the packages for this computer: a `.deb` and an `.rpm`, or `Locksmith.app` and a
   `.dmg`. They carry `smith` and `locksmith-mcp`, and on Linux the files polkit needs. They are not signed by Apple and

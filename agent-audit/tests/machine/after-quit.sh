@@ -90,7 +90,11 @@ opens() {
   fail "the recorder did not answer the app"
 }
 # The recorder looks who started the app when everything until then is handled.
-quits() { sleep "${2:-6}"; touch "$1.quit"; wait "$pid" || true; tail -n 1 "$1"; }
+quits() {
+  sleep 6; touch "$1.quit"
+  for _ in $(seq 100); do [ "$(wc -l <"$1")" -lt 2 ] || break; sleep 0.1; done
+  sed -n 2p "$1"
+}
 
 sudo "$recorder" install
 if ! until_is on; then
@@ -112,16 +116,18 @@ echo "by default it goes on after Quit"
 
 if "$recorder" after-quit stop 2>/dev/null; then fail "somebody without administrator rights chose"; fi
 [ "$(ask 'after-quit stop')" = no ] || fail "it was chosen without a password"
+# Now no Quit from before counts.
+opens before; kill -9 "$pid"; sleep 2
 sudo "$recorder" after-quit stop
 until_is on || fail "not on after the choice"
 [ "$(ask after-quit)" = "ok stop" ] || fail "the choice is not kept"
 
-opens killed; sleep 6; kill -9 "$pid"; wait "$pid" 2>/dev/null || true
+opens killed; sleep 6; kill -9 "$pid"
 opens fake "$work/other"
 [ "$(quits fake)" = no ] || fail "another program quit in the place of the app"
 rm -f agents agents.quit
 ./codex "'$app' '$socket' '$work/agents' & sleep 9; touch '$work/agents.quit'; wait"
-[ "$(tail -n 1 agents)" = no ] || fail "an agent opened the app and quit it: $(cat agents)"
+[ "$(sed -n 2p agents)" = no ] || fail "an agent opened the app and quit it: $(cat agents)"
 sleep 8
 until_is on 1 && runs || fail "an agent ended the recorder"
 echo "killing the app, another program and an app that an agent opened end nothing"
@@ -167,6 +173,8 @@ echo "turned back without a password, it goes on after Quit"
 
 # A server gets the recordings: the choice of before counts no more.
 sudo "$recorder" after-quit stop
+until_is paused 60 || fail "the user quit it and chose that it ends then"
+opens again; kill -9 "$pid"
 until_is on || fail "not on after the second choice"
 sudo sh -c "printf '# http://127.0.0.1:9 2026\nheader = \"Authorization: Bearer x\"\n' >'$kept/server.conf'"
 [ "$(ask after-quit)" = "ok locked" ] || fail "a connected computer is $(ask after-quit)"

@@ -2543,13 +2543,11 @@ fn stays_paused(folder: &Path) -> bool {
     #[cfg(target_os = "linux")]
     platform::tell_service("READY=1");
     platform::stop_when_asked();
+    crate::service::say_paused();
     let stays = crate::quit::stays_paused(folder);
     // The app can be removed while nothing is recorded, and that starts this too.
     #[cfg(target_os = "macos")]
     let stays = stays && (crate::leave::while_paused() || crate::quit::stays_paused(folder));
-    if stays {
-        crate::service::say_paused();
-    }
     stays
 }
 

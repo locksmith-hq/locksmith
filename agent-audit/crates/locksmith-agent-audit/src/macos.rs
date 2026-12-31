@@ -2,22 +2,21 @@
 //! `pktap` (which program sent what). Reading their output needs no permission from Apple, only administrator rights
 //! and Full Disk Access.
 use crate::Fail;
-use crate::lines::in_order;
 use crate::record::{Origin, Sink, What};
 use crate::safe::Account;
 use crate::whole::{News, Platform, Running, already_running};
+#[path = "eslogger.rs"]
+mod eslogger;
 #[path = "unix.rs"]
 mod unix;
 use agent_audit_core::Act;
 use agent_audit_core::agents::Agents;
-use agent_audit_core::macos::{
-    Line, Packet, Packets, Security, TCPDUMP, known, packets as worth_reading,
-};
+use agent_audit_core::macos::{Packet, Packets, Security, TCPDUMP, packets as worth_reading};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 pub use unix::name_of;
@@ -129,41 +128,7 @@ pub fn record(
         let _ = to.send(News::Broken("macOS stopped reporting the network".into()));
     });
 
-    let list = Command::new("/usr/bin/eslogger")
-        .arg("--list-events")
-        .output()?;
-    let mut files = start(
-        "/usr/bin/eslogger",
-        &known(&String::from_utf8_lossy(&list.stdout)),
-    )?;
-    let mut lines = BufReader::new(files.0.stdout.take().ok_or("no output")?);
-    // It does not say when it is ready, so make something happen until it reports something.
-    let (done, stopped) = channel::<()>();
-    let poke = std::thread::spawn(move || {
-        while stopped.recv_timeout(Duration::from_millis(200)) == Err(RecvTimeoutError::Timeout) {
-            let _ = Command::new("/usr/bin/true").process_group(0).status();
-        }
-    });
-    let mut first = String::new();
-    let n = lines.read_line(&mut first)?;
-    drop(done);
-    let _ = poke.join();
-    if n == 0 {
-        let mut why = String::new();
-        if let Some(mut e) = files.0.stderr.take() {
-            e.read_to_string(&mut why)?;
-        }
-        return Err(format!(
-            "macOS does not let Agent Audit watch programs and files. Allow it in System Settings, Privacy & Security, {}: your \
-             terminal for `run`, Locksmith for the always-on service. ({})",
-            crate::service::ACCESS,
-            why.trim()
-        )
-        .into());
-    }
-    if let Some(mut e) = files.0.stderr.take() {
-        std::thread::spawn(move || std::io::copy(&mut e, &mut std::io::sink()));
-    }
+    let (_tool, events) = eslogger::start()?;
     if matches!(what, What::Every) {
         unix::stop_when_asked();
         let t = crate::hook::now();
@@ -171,8 +136,8 @@ pub fn record(
     }
     std::thread::spawn(move || {
         let (mut s, mut holes, mut upto) = (Security::default(), 0, 0);
-        in_order(first.into_bytes(), lines, Line::read, |l| {
-            let seen = s.take(l);
+        events.each(|e| {
+            let seen = s.take(e);
             for b in std::mem::take(&mut s.began) {
                 let from = Origin {
                     folder: b.folder.map(Into::into),

@@ -1085,10 +1085,12 @@ async fn open(
         user: user_id,
         agent: agent_id,
     };
+    if !draft {
+        ask_first(c, &source, org_id, id).await?;
+    }
     let event = audit::access_request_opened(who.actor, org_id, &about);
     audit::append(c, org_id, &event).await?;
     if !draft {
-        ask_first(c, &source, org_id, id).await?;
         let event = audit::access_request_sent(who.actor, org_id, &about);
         audit::append(c, org_id, &event).await?;
     }

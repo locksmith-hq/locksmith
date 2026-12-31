@@ -39,8 +39,8 @@ or less, or deny it. The same request can be made again an hour after a no.
 On the Team plan a workspace can know who each user's manager is, from the company's directory or set on the user's page
 under **User Management**. Your request then goes to your manager first, when they may give it:
 
-- They may give what they can use themselves, by their role or access with no end. Access they got from a request does
-  not count.
+- They may give what they can use themselves, by their role or access with no end. Access that ends, such as
+  what they got from a request, does not count, and neither do tools whose calls wait for approval when they use them.
 - They may not give production, a restricted secret, or tools that delete. Those go to the admins at once, as everything
   does when you have no manager.
 - When your manager has not answered in four hours, or leaves the workspace, the admins are asked too. They can answer

@@ -596,3 +596,37 @@ async fn a_manager_gives_what_their_own_agents_have_and_never_deletes() {
             .expect(StatusCode::NOT_FOUND);
     }
 }
+
+/// Nora's agents may write only while a rule lasts, or only with a person's yes to each call. Dana's would write freely.
+#[tokio::test]
+async fn a_manager_gives_no_more_freely_than_they_have() {
+    let managed = Arc::new(ManagedAccess::default());
+    let s = desk_in(world_managed(managed.clone()).await, "mcp-ask-freely").await;
+    let [dana, nora] = [s.w.person("dana").await.id, s.w.person("nora").await.id];
+    managed.reports(dana, nora);
+    let person = s.w.user_public(nora).await;
+    let up_to = |effect: &str| json!({ "subject_kind": "user", "subject_id": person, "tools": "risk", "risk_max": "write", "effect": effect });
+
+    let mut ends = up_to("allow");
+    ends["expires_at"] = json!("2099-01-01T00:00:00Z");
+    let ends = rule(&s.w, s.org, s.mail, ends).await;
+    let r = s.ask("dana", "write", 60).await.expect(StatusCode::CREATED);
+    assert_eq!(r.body["asked_first"], Value::Null, "her rule ends");
+    let request = id(&r.body);
+    let refused = async || {
+        s.approve("nora", request)
+            .await
+            .expect(StatusCode::NOT_FOUND);
+    };
+    refused().await;
+
+    let remove = "DELETE FROM mcp_access_rules WHERE id = $1";
+    s.w.exec(remove, &[ends]).await;
+    let waits = rule(&s.w, s.org, s.mail, up_to("approve")).await;
+    refused().await;
+
+    s.w.exec(remove, &[waits]).await;
+    rule(&s.w, s.org, s.mail, up_to("allow")).await;
+    let r = s.approve("nora", request).await.expect(StatusCode::OK);
+    assert_eq!(r.body["basis"], "manager");
+}

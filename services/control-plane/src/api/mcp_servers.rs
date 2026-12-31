@@ -3537,8 +3537,9 @@ pub(super) async fn would_open(
     Ok(out)
 }
 
-/// Whether the user's own agents may use, by the server's defaults and lasting rules, every tool that a yes to such a
-/// request would open to `who`: what a manager may give without being a steward of the server.
+/// Whether the user's own agents may use, by the server's defaults and rules with no end, every tool that a yes to such a
+/// request would open to `who`, and as freely: a tool whose calls wait for approval is not theirs to give without it.
+/// What a manager may give without being a steward of the server.
 pub(super) async fn has_what_it_opens(
     c: &mut PgConnection,
     source: &Arc<dyn ProjectAccessSource>,
@@ -3556,9 +3557,14 @@ pub(super) async fn has_what_it_opens(
     let lasting = lasting_rules(&eval_rules(c, server).await?);
     let mut with = lasting.clone();
     with.push(requested_rule(who, risk));
+    let endless: Vec<mcp_access::Rule> = lasting
+        .iter()
+        .filter(|r| r.expires_at.is_none())
+        .cloned()
+        .collect();
     let changes = server.when_tool_changes.eval()?;
     let approvals = approvals_on(c, org_id).await?;
-    let open =
+    let strict =
         |caller: &mcp_access::Caller, rules: &[mcp_access::Rule], tool: &mcp_access::StoredTool| {
             let decides = mcp_access::ServerAccess {
                 enabled: server_on(server) && !caller.no_servers,
@@ -3567,13 +3573,13 @@ pub(super) async fn has_what_it_opens(
                 changes: &changes,
                 approvals,
             };
-            !matches!(
-                decides.verdict(caller, tool, now).decision,
-                mcp_access::Decision::Hide { .. }
-            )
+            decides.verdict(caller, tool, now).decision.strictness()
         };
     Ok(tools_of(c, server.id).await?.iter().all(|tool| {
-        !open(&asker, &with, tool) || open(&asker, &lasting, tool) || open(&user, &lasting, tool)
+        let given = strict(&asker, &with, tool);
+        // A rule of the manager's that ends may narrow what they give, never widen it: the stricter answer counts.
+        let own = strict(&user, &lasting, tool).max(strict(&user, &endless, tool));
+        given >= strict(&asker, &lasting, tool) || own <= given
     }))
 }
 

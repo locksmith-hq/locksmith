@@ -162,7 +162,7 @@ export const WALKTHROUGH = {
     {
       screen: "sessions",
       name: "See what every agent is doing",
-      text: "Each live session, the calls it made and the secrets it used. Revoke a session and the agent is cut off.",
+      text: "Each live session, the calls it made and the secrets it used. Revoke a session and its token stops working within 10 seconds.",
       picture: "The console's Sessions page: three live agent sessions, two that ended, and the open one's details.",
     },
     {
@@ -175,8 +175,9 @@ export const WALKTHROUGH = {
     {
       screen: "grants",
       name: "Give an agent one key, for a few hours",
-      text: "Each grant names one agent, one secret and an end. When it expires, the access is gone.",
-      picture: "The console's Grants page: which agent may use which secret, where it is sent and when that ends.",
+      text: "Each grant names one agent and one secret, and you can set when it ends. After that, the access is gone.",
+      picture:
+        "The console's Grants page: which agent may use which secret, where it is sent, and when that ends if it does.",
     },
     {
       screen: "approvals",

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import * as seed from "./data";
+import { paid, registerPaid } from "./paid";
 import { UserPage, userHref } from "./UserPage";
 
 const lea = seed.members.find((m) => m.email === "lea@acme.example")!;
@@ -67,5 +68,25 @@ test("on a self-hosted install an owner makes a password reset link for a member
     expect(within(reset).getByLabelText("Reset link").textContent).toMatch(/#\/reset\//);
   } finally {
     vi.unstubAllEnvs();
+  }
+});
+
+test("a paid build shows who a user reports to, and not for someone who has not joined", () => {
+  const invited = { ...lea, name: "Ines", email: "ines@acme.example", invited: true };
+  seed.members.push(invited);
+  registerPaid({ UserManager: ({ name }) => <p>Whoever manages {name}</p> });
+  try {
+    const page = (email: string) => (
+      <UserPage email={email} pm={seed.projectMembers} agents={[]} sessions={[]} canManage />
+    );
+    const { rerender } = render(page(lea.email));
+    expect(
+      within(screen.getByRole("region", { name: "Details" })).getByText(`Whoever manages ${lea.name}`),
+    ).toBeTruthy();
+    rerender(page(invited.email));
+    expect(screen.queryByText(/Whoever manages/)).toBeNull();
+  } finally {
+    paid.UserManager = undefined;
+    seed.members.pop();
   }
 });

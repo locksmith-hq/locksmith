@@ -3430,6 +3430,58 @@ impl AskedFor {
     }
 }
 
+/// Whom a request is for, as the caller of a tool. `None` for an agent that is gone.
+async fn asked_for(
+    c: &mut PgConnection,
+    source: &Arc<dyn ProjectAccessSource>,
+    org_id: Uuid,
+    who: AskedFor,
+) -> Result<Option<mcp_access::Caller>, ApiError> {
+    Ok(match who {
+        AskedFor::Agent(agent) => callers_of(c, source, org_id, &[agent])
+            .await?
+            .remove(&agent),
+        AskedFor::User(user) => Some(as_user(c, user).await?),
+    })
+}
+
+/// The rules that no access request gave.
+fn lasting_rules(rules: &[mcp_access::Rule]) -> Vec<mcp_access::Rule> {
+    rules.iter().filter(|r| !r.requested).cloned().collect()
+}
+
+/// The rule a yes to a request writes.
+fn requested_rule(who: AskedFor, risk: RuleRisk) -> mcp_access::Rule {
+    mcp_access::Rule {
+        id: Uuid::nil(),
+        subject: who.subject(),
+        tools: Tools::UpTo(risk.risk()),
+        effect: mcp_access::Effect::Allow,
+        guardrail: false,
+        expires_at: None,
+        cap: None,
+        requested: true,
+    }
+}
+
+async fn tools_of(
+    c: &mut PgConnection,
+    server_id: Uuid,
+) -> Result<Vec<mcp_access::StoredTool>, ApiError> {
+    sql::query(concat!(
+        "SELECT ",
+        stored_tool_columns!(),
+        " FROM mcp_server_tools WHERE server_id = $1 ORDER BY name LIMIT $2"
+    ))
+    .bind(server_id)
+    .bind(MAX_TOOLS as i64)
+    .fetch_all(&mut *c)
+    .await?
+    .iter()
+    .map(stored_tool)
+    .collect()
+}
+
 /// What a rule for `who`, up to `risk`, would open on the server. Nothing for an agent that is gone.
 pub(super) async fn would_open(
     c: &mut PgConnection,
@@ -3439,42 +3491,18 @@ pub(super) async fn would_open(
     who: AskedFor,
     risk: RuleRisk,
 ) -> Result<WouldOpen, ApiError> {
-    let caller = match who {
-        AskedFor::Agent(agent) => callers_of(c, source, org_id, &[agent])
-            .await?
-            .remove(&agent),
-        AskedFor::User(user) => Some(as_user(c, user).await?),
-    };
-    let Some(caller) = caller else {
+    let Some(caller) = asked_for(c, source, org_id, who).await? else {
         return Ok(WouldOpen::default());
     };
     let now = OffsetDateTime::now_utc();
     let current = eval_rules(c, server).await?;
-    let mut with: Vec<mcp_access::Rule> =
-        current.iter().filter(|r| !r.requested).cloned().collect();
-    let lasting = with.clone();
-    with.push(mcp_access::Rule {
-        id: Uuid::nil(),
-        subject: who.subject(),
-        tools: Tools::UpTo(risk.risk()),
-        effect: mcp_access::Effect::Allow,
-        guardrail: false,
-        expires_at: None,
-        cap: None,
-        requested: true,
-    });
+    let lasting = lasting_rules(&current);
+    let mut with = lasting.clone();
+    with.push(requested_rule(who, risk));
     let enabled = server_on(server) && !caller.no_servers;
     let changes = server.when_tool_changes.eval()?;
     let approvals = approvals_on(c, org_id).await?;
-    let rows = sql::query(concat!(
-        "SELECT ",
-        stored_tool_columns!(),
-        " FROM mcp_server_tools WHERE server_id = $1 ORDER BY name LIMIT $2"
-    ))
-    .bind(server.id)
-    .bind(MAX_TOOLS as i64)
-    .fetch_all(&mut *c)
-    .await?;
+    let tools = tools_of(c, server.id).await?;
     let shut = |rules: &[mcp_access::Rule], tool: &mcp_access::StoredTool| {
         let decides = mcp_access::ServerAccess {
             enabled,
@@ -3498,16 +3526,61 @@ pub(super) async fn would_open(
         ),
         ..WouldOpen::default()
     };
-    for r in &rows {
-        let tool = stored_tool(r)?;
-        if shut(&with, &tool) {
+    for tool in &tools {
+        if shut(&with, tool) {
             out.closed += 1;
-        } else if shut(&lasting, &tool) {
+        } else if shut(&lasting, tool) {
             out.opens += 1;
-            out.new |= shut(&current, &tool);
+            out.new |= shut(&current, tool);
         }
     }
     Ok(out)
+}
+
+/// Whether the user's own agents may use, by the server's defaults and rules with no end, every tool that a yes to such a
+/// request would open to `who`, and as freely: a tool whose calls wait for approval is not theirs to give without it.
+/// What a manager may give without being a steward of the server.
+pub(super) async fn has_what_it_opens(
+    c: &mut PgConnection,
+    source: &Arc<dyn ProjectAccessSource>,
+    org_id: Uuid,
+    server: &McpServer,
+    user: Uuid,
+    who: AskedFor,
+    risk: RuleRisk,
+) -> Result<bool, ApiError> {
+    let Some(asker) = asked_for(c, source, org_id, who).await? else {
+        return Ok(false);
+    };
+    let user = as_user(c, user).await?;
+    let now = OffsetDateTime::now_utc();
+    let lasting = lasting_rules(&eval_rules(c, server).await?);
+    let mut with = lasting.clone();
+    with.push(requested_rule(who, risk));
+    let endless: Vec<mcp_access::Rule> = lasting
+        .iter()
+        .filter(|r| r.expires_at.is_none())
+        .cloned()
+        .collect();
+    let changes = server.when_tool_changes.eval()?;
+    let approvals = approvals_on(c, org_id).await?;
+    let strict =
+        |caller: &mcp_access::Caller, rules: &[mcp_access::Rule], tool: &mcp_access::StoredTool| {
+            let decides = mcp_access::ServerAccess {
+                enabled: server_on(server) && !caller.no_servers,
+                defaults: &server.default_access,
+                rules,
+                changes: &changes,
+                approvals,
+            };
+            decides.verdict(caller, tool, now).decision.strictness()
+        };
+    Ok(tools_of(c, server.id).await?.iter().all(|tool| {
+        let given = strict(&asker, &with, tool);
+        // A rule of the manager's that ends may narrow what they give, never widen it: the stricter answer counts.
+        let own = strict(&user, &lasting, tool).max(strict(&user, &endless, tool));
+        given >= strict(&asker, &lasting, tool) || own <= given
+    }))
 }
 
 /// The server an agent names: by its slug, else by its name.

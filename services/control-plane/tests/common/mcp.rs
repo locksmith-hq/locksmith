@@ -70,6 +70,50 @@ impl ProjectAccessSource for RowAccess {
     }
 }
 
+/// [`RowAccess`] in a build that knows who a user reports to: `managers` says whose manager each user has.
+#[derive(Default)]
+pub struct ManagedAccess {
+    pub managers: Mutex<BTreeMap<Uuid, Uuid>>,
+}
+
+impl ManagedAccess {
+    pub fn reports(&self, user: Uuid, manager: Uuid) {
+        self.managers.lock().unwrap().insert(user, manager);
+    }
+}
+
+impl ProjectAccessSource for ManagedAccess {
+    fn scope<'a>(
+        &'a self,
+        c: &'a mut PgConnection,
+        caller: Caller,
+    ) -> AccessFuture<'a, ProjectScope> {
+        RowAccess.scope(c, caller)
+    }
+
+    fn manager_of<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: Uuid,
+        user: Uuid,
+    ) -> AccessFuture<'a, Option<Uuid>> {
+        let manager = self.managers.lock().unwrap().get(&user).copied();
+        Box::pin(async move { Ok(manager) })
+    }
+
+    fn reports_of<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: Uuid,
+        user: Uuid,
+    ) -> AccessFuture<'a, Vec<Uuid>> {
+        let all = self.managers.lock().unwrap();
+        let reports = all.iter().filter(|(_, m)| **m == user).map(|(u, _)| *u);
+        let reports = reports.collect();
+        Box::pin(async move { Ok(reports) })
+    }
+}
+
 /// The gateway's check, faked: it answers what the test set (no tools, at first) and keeps each check it ran.
 #[derive(Default)]
 pub struct FakeCheck {
@@ -124,6 +168,16 @@ impl McpCheck for FakeCheck {
 
 pub async fn world() -> World {
     world_checked(Arc::new(FakeCheck::default())).await
+}
+
+/// The test world in a build that knows who a user reports to.
+pub async fn world_managed(managed: Arc<ManagedAccess>) -> World {
+    World::start_with(|s| {
+        s.with_service_token(ServiceToken::new(SecretString::from(TOKEN)))
+            .with_project_access(managed)
+            .with_mcp_check(Arc::new(FakeCheck::default()))
+    })
+    .await
 }
 
 /// The test world with the gateway's check the test drives.

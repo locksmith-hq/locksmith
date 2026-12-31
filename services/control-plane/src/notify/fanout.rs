@@ -90,6 +90,8 @@ async fn process_org(
     crate::hub_approvals::expire_due(&mut *c, org_id).await?;
     crate::secret_changes::expire_due(&mut *c).await?;
     crate::api::access_requests::expire_due(&mut *c, org_id).await?;
+    // Requests a user's manager has not answered go to the others who may.
+    crate::api::access_requests::ask_others_due(&mut *c, org_id).await?;
     // Sign-ins to a provider that nobody finished end here too, and their code verifier goes.
     crate::api::integration_oauth::expire_due(&mut *c, org_id).await?;
     let events = sql::query(
@@ -397,7 +399,8 @@ fn each_once(mut people: Vec<Uuid>) -> Vec<Uuid> {
 /// * `secret.change_bypassed`: owners, admins and everyone who approves there.
 /// * `secret.change_decided`: the user who asked.
 /// * `access_request.opened`: the user whose agent asked.
-/// * `access_request.sent`: who may answer it (`access_request_approvers`).
+/// * `access_request.sent`: the user's manager when they are asked first, else who may answer it
+///   (`access_request_approvers`). From the service: those, without the manager, who did not answer in time.
 /// * `access_request.decided`: the user it is for, or whose agent it is for.
 /// * `api_key.shortened`: the key's user, also when they shortened it themselves.
 /// * `api_key.ending`: the key's user; for a service account's key, owners and admins.
@@ -508,10 +511,16 @@ async fn scoped_audience(
         }
         Kind::AccessRequestSent => match id_attr(ev.try_get("attrs")?, "request_id") {
             Some(request) => {
-                sql::query_scalar("SELECT user_id FROM access_request_approvers($1)")
-                    .bind(request)
-                    .fetch_all(&mut *c)
-                    .await?
+                sql::query_scalar(
+                    "SELECT a.user_id FROM access_request_approvers($1) a JOIN access_requests r ON r.id = $1 \
+                      WHERE r.asked_first IS NULL OR ($2 AND a.user_id <> r.asked_first) \
+                     UNION ALL \
+                     SELECT asked_first FROM access_requests WHERE id = $1 AND asked_first IS NOT NULL AND NOT $2",
+                )
+                .bind(request)
+                .bind(by_service(ev)?)
+                .fetch_all(&mut *c)
+                .await?
             }
             None => Vec::new(),
         },
@@ -675,6 +684,11 @@ const ALERT_RULES: &[&str] = &[
 /// An agent sent a secret from a file of its computer to another site.
 pub(super) const SECRET_SENT: &str = "secret_sent";
 
+/// Whether Locksmith itself did it, and no user or agent.
+fn by_service(ev: &sql::PgRow) -> Result<bool, sql::Error> {
+    Ok(parse_ref(ev.try_get("actor")?).is_some_and(|(k, _)| k == "service"))
+}
+
 fn of_access_request(kind: Kind) -> bool {
     matches!(
         kind,
@@ -814,7 +828,12 @@ pub(super) async fn payload(
     ev: &sql::PgRow,
     users: Users,
 ) -> Result<Payload, sql::Error> {
-    let actor = parse_ref(ev.try_get("actor")?);
+    let actor = if kind == Kind::AccessRequestSent && by_service(ev)? {
+        // Locksmith passed it on: it is still the user who asks.
+        id_attr(ev.try_get("attrs")?, "member_id").map(|u| ("user".to_owned(), u.to_string()))
+    } else {
+        parse_ref(ev.try_get("actor")?)
+    };
     let target = parse_ref(ev.try_get("target")?);
     let mut actor = match actor {
         Some((kind, id)) => self::actor(&mut *c, org_id, &kind, id, users).await?,

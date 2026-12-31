@@ -98,10 +98,10 @@ export function TemporaryItem({ id, go }: { id: string; go: Go }) {
   );
 }
 
-const Link = ({ children, onClick }: { children: string; onClick: () => void }) => (
+const Link = ({ children, dir, onClick }: { children: string; dir?: "ltr" | "rtl"; onClick: () => void }) => (
   <button
     type="button"
-    dir={readsFrom(children)}
+    dir={dir}
     className="rounded-sm text-left underline decoration-border underline-offset-4 outline-none hover:decoration-current focus-visible:ring-3 focus-visible:ring-ring/50"
     onClick={onClick}
   >
@@ -166,7 +166,9 @@ function What({ of: s, all, put, show, go }: Shown) {
           </Known>
         )}
         <Known icon={Radio} label="Recording">
-          <Link onClick={() => go(`recordings/${s.recording}`)}>{run.title}</Link>
+          <Link dir={readsFrom(run.title)} onClick={() => go(`recordings/${s.recording}`)}>
+            {run.title}
+          </Link>
         </Known>
         <Known icon={AppWindow} label="Agent">
           <span className="inline-flex items-center gap-2">

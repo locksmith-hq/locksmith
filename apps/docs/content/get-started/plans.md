@@ -14,7 +14,8 @@ company's security and compliance need. Each plan has everything in the one befo
 | In Locksmith Cloud, once it opens | One project with two environments, and up to three users | Yes | Yes |
 
 Locksmith Cloud is [not open yet](locksmith-cloud.md), and prices are not published. Reading, writing, unlocking and
-exporting secrets never depend on a plan.
+exporting secrets never depend on a plan. Only a [renewal that is not paid](#when-a-renewal-is-not-paid) stops writing,
+in Locksmith Cloud.
 
 A feature marked 0.2.0 comes with that release. The [Releases](../reference/releases.md) page names the latest one.
 
@@ -79,3 +80,10 @@ A feature marked 0.2.0 comes with that release. The [Releases](../reference/rele
 The workspace is on Free again, and nothing is deleted. Secrets stay readable and exportable. Checks that were on, such
 as an IP allowlist or an approval before a secret changes, stay on until you turn them off. Each feature's page says
 what still works.
+
+## When a renewal is not paid
+
+In Locksmith Cloud, a renewal that is declined three times, or is still unpaid when the payment provider stops trying,
+locks the workspace until it is paid. Nothing can be added or edited in it, secrets included, and its agents stop. You
+can still sign in, unlock, read and export your secrets, revoke access, remove members and delete the workspace. The
+lock itself deletes nothing, and paying ends it.

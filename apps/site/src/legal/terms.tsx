@@ -128,9 +128,11 @@ export const TERMS: LegalDoc = {
             your plan&rsquo;s limits are billed as your plan or order form says.
           </p>
           <p>
-            If a payment fails and is not made within 14 days of our notice, we may move the workspace to the Free plan.
-            Whatever the state of your bill or licence, you can always sign in, unlock, read and export your secrets:
-            billing never locks you out of them.
+            If a renewal payment is declined three times, or is still unpaid when our payment provider stops trying, we
+            lock the workspace until it is paid: nothing can be added or edited in it, and its agents stop. You can
+            still revoke access, remove members and delete the workspace, and the lock itself deletes nothing. Whatever
+            the state of your bill or licence, you can always sign in, unlock, read and export your secrets: billing
+            never locks you out of them.
           </p>
         </>
       ),

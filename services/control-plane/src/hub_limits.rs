@@ -179,13 +179,14 @@ pub async fn is_production(c: &mut PgConnection, environment_id: Uuid) -> Result
     )
 }
 
-/// Whether hub tool `tool` called with `args` acts in production in the bound workspace: it names a production
+/// Whether hub tool `tool` called with `args` acts in production in the bound workspace `org_id`: it names a production
 /// environment, makes or marks one (`production: true`, or a new project whose default environments include one), or
 /// revokes a grant in one (an environment grant in a production environment, or a project-wide grant on a project that
 /// has a production environment). The step-up check and the call itself both use this, so the step-up never asks for
 /// a level the production limit then refuses.
 pub async fn production_of(
     c: &mut PgConnection,
+    org_id: Uuid,
     tool: &str,
     args: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> Result<bool, ApiError> {
@@ -202,7 +203,7 @@ pub async fn production_of(
     match tool {
         "create_project" => {
             // The list a new project gets (the built-in one, with production, when none is set).
-            return Ok(crate::api::default_environments::current(c)
+            return Ok(crate::api::default_environments::current(c, org_id)
                 .await?
                 .iter()
                 .any(|e| e.production));

@@ -8,6 +8,7 @@ use axum::extract::State;
 use serde::{Deserialize, Serialize};
 use sqlx_postgres::PgConnection;
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 use super::extract::ApiJson;
 use super::responses::{ReadErrors, WriteErrors};
@@ -64,13 +65,63 @@ fn first_environments() -> Vec<DefaultEnvironment> {
     .collect()
 }
 
-/// The bound workspace's list, or the built-in one when it has not set its own.
-pub(crate) async fn current(c: &mut PgConnection) -> Result<Vec<DefaultEnvironment>, ApiError> {
+/// What a new project in workspace `org_id` (the bound one) starts with: its list, as far as its plan allows.
+pub(crate) async fn current(
+    c: &mut PgConnection,
+    org_id: Uuid,
+) -> Result<Vec<DefaultEnvironment>, ApiError> {
+    let list = listed(c).await?.unwrap_or_else(first_environments);
+    as_allowed(c, org_id, list).await
+}
+
+/// What the settings show. A list the workspace saved is shown whole, also past its plan's limit: the settings send it
+/// back whole, so what is left out here would be lost at the next save.
+async fn shown(c: &mut PgConnection, org_id: Uuid) -> Result<Vec<DefaultEnvironment>, ApiError> {
+    match listed(c).await? {
+        Some(saved) => Ok(saved),
+        None => as_allowed(c, org_id, first_environments()).await,
+    }
+}
+
+async fn as_allowed(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    list: Vec<DefaultEnvironment>,
+) -> Result<Vec<DefaultEnvironment>, ApiError> {
+    let max = plans::read(c, org_id)
+        .await?
+        .limits
+        .environments_per_project;
+    Ok(match max {
+        Some(max) => fitted(list, usize::try_from(max).unwrap_or(0)),
+        None => list,
+    })
+}
+
+/// The first `max` of `list`. When those leave out every production environment it has, its first one takes the last
+/// place: development, staging and production become development and production.
+fn fitted(mut list: Vec<DefaultEnvironment>, max: usize) -> Vec<DefaultEnvironment> {
+    if list.len() <= max {
+        return list;
+    }
+    let cut = list.split_off(max);
+    if max > 1
+        && !list.iter().any(|e| e.production)
+        && let Some(production) = cut.into_iter().find(|e| e.production)
+    {
+        list.truncate(max - 1);
+        list.push(production);
+    }
+    list
+}
+
+/// The list the bound workspace saved, if it did.
+async fn listed(c: &mut PgConnection) -> Result<Option<Vec<DefaultEnvironment>>, ApiError> {
     let rows = sql::query("SELECT name, production FROM default_environments ORDER BY position")
         .fetch_all(c)
         .await?;
     if rows.is_empty() {
-        return Ok(first_environments());
+        return Ok(None);
     }
     rows.iter()
         .map(|r| {
@@ -80,6 +131,7 @@ pub(crate) async fn current(c: &mut PgConnection) -> Result<Vec<DefaultEnvironme
             })
         })
         .collect::<sql::Result<Vec<_>>>()
+        .map(Some)
         .map_err(ApiError::from)
 }
 
@@ -101,7 +153,7 @@ pub async fn get(
 ) -> Result<Json<DefaultEnvironments>, ApiError> {
     let items = state
         .db()
-        .with_org(org, move |c| Box::pin(current(c)))
+        .with_org(org, move |c| Box::pin(shown(c, org.org_id)))
         .await?;
     Ok(Json(DefaultEnvironments { items }))
 }

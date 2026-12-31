@@ -9,11 +9,13 @@ type Entitlements = components["schemas"]["EntitlementsResponse"];
 /** What the workspace uses of each limit its plan has. */
 function used({ limits, usage }: Entitlements): string {
   const counts: [number, number | null, string][] = [
-    [usage.users, limits.users, "users"],
-    [usage.projects, limits.projects, "projects"],
-    [usage.agents, limits.agents, "agents"],
+    [usage.users, limits.users, "user"],
+    [usage.projects, limits.projects, "project"],
+    [usage.agents, limits.agents, "agent"],
   ];
-  return counts.flatMap(([n, max, what]) => (max === null ? [] : [`${n} of ${max} ${what}`])).join(", ");
+  return counts
+    .flatMap(([n, max, what]) => (max === null ? [] : [`${n} of ${max} ${what}${max === 1 ? "" : "s"}`]))
+    .join(", ");
 }
 
 const day = (at: string) => new Date(at).toLocaleDateString(undefined, { dateStyle: "long" });

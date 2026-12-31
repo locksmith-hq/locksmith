@@ -528,10 +528,13 @@ async fn production_of(
     args: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> Result<bool, crate::problem::ApiError> {
     let args = args.cloned();
+    let org_id = conn.org_id;
     state
         .db()
-        .with_org(conn.org_id, move |c| {
-            Box::pin(async move { crate::hub_limits::production_of(c, tool, args.as_ref()).await })
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                crate::hub_limits::production_of(c, org_id, tool, args.as_ref()).await
+            })
         })
         .await
 }

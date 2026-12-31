@@ -54,7 +54,9 @@ export function FirstWorkspace({ onDone }: { onDone: Props["onDone"] }) {
             </div>
           }
         >
-          {stuck || problem || "Create a workspace in the console, or ask to be invited to one."}
+          {stuck ||
+            problem ||
+            "If someone invited you, open the link in their email first, then try again. Or create a workspace in the console."}
         </EmptyState>
       </main>
     );

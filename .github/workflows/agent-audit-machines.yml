@@ -72,6 +72,9 @@ jobs:
       - name: Record a pretend agent (macOS)
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: agent-audit/tests/machine/annotate.sh agent-audit/tests/machine/macos.sh
+      - name: What each kind of event costs (macOS)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: agent-audit/tests/machine/annotate.sh agent-audit/tests/machine/macos-cost.sh
       - name: The always-on recorder, turned on and off (macOS)
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: agent-audit/tests/machine/annotate.sh agent-audit/tests/machine/macos-service.sh

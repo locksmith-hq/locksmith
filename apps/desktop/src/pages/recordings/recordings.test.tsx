@@ -64,6 +64,7 @@ let recordings: Array<
     secret_others?: Others[];
     calls?: number;
     open?: boolean;
+    behind?: number;
     working?: boolean;
     title?: string | null;
     matches?: { kind: string; body: string; times: number }[];
@@ -1538,6 +1539,8 @@ test("an open recording says when it was created, when it last changed and how l
     const began_at = "2026-12-27T07:40:51Z";
     recordings = [
       { ...running, open: true, working: true, began_at, last_at: "2026-12-27T09:04:30Z" },
+      // One that does not say whether it works, on a computer that is four minutes behind.
+      { ...running, id: "rec_late", open: true, behind: 240_000, began_at, last_at: "2026-12-27T09:00:51Z" },
       { ...complete, id: "rec_old", last_at: "2026-12-26T10:16:05Z" },
       { ...complete, id: "rec_year", began_at: "2025-12-28T10:00:00Z", last_at: "2025-12-28T10:00:08Z" },
     ];
@@ -1548,6 +1551,11 @@ test("an open recording says when it was created, when it last changed and how l
     act(() => void vi.advanceTimersByTime(3000));
     expect(said()[2]).toBe("Duration: 1h 24m 12s");
     unmount();
+
+    const behind = render(<Window at="recordings/rec_late" />);
+    await screen.findByText("Created");
+    expect(said().slice(2)).toEqual(["Duration: 1h 24m 12s", "Status: Running"]);
+    behind.unmount();
 
     const old = render(<Window at="recordings/rec_old" />);
     await screen.findByText("Created");

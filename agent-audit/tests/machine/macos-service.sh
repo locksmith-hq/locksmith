@@ -70,6 +70,9 @@ until_on || { echo "an agent ended the recorder by removing the app"; exit 1; }
 make_app
 sudo "$of_app" update
 until_on || { echo "after the update: $(state)"; exit 1; }
+# Or a build on every core leaves it minutes behind.
+sudo launchctl print system/com.withlocksmith.agent-audit | grep -i "spawn type = interactive" || {
+  sudo launchctl print system/com.withlocksmith.agent-audit | grep -i type; echo "macOS holds the recorder back"; exit 1; }
 sleep 3
 rm -rf "$app"
 sleep 60

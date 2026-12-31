@@ -14,7 +14,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -110,6 +110,18 @@ CREATE INDEX step_file ON step (file) WHERE file IS NOT NULL;
 static WAKE: Mutex<Option<SyncSender<()>>> = Mutex::new(None);
 /// Recordings that it has not read to their end yet.
 static LEFT: AtomicUsize = AtomicUsize::new(0);
+
+/// What happened before this moment is in the recordings. On a busy Mac that is minutes ago.
+static HANDLED: AtomicU64 = AtomicU64::new(0);
+
+pub fn handled(t: u64) {
+    HANDLED.store(t, Ordering::Relaxed);
+}
+
+/// The same moment. None when nobody said.
+pub fn handled_to() -> Option<u64> {
+    Some(HANDLED.load(Ordering::Relaxed)).filter(|t| *t > 0)
+}
 
 pub fn left() -> usize {
     LEFT.load(Ordering::Relaxed)

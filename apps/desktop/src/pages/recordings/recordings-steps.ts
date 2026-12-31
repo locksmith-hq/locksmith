@@ -293,14 +293,14 @@ export const AT_ONCE = 6_000_000;
 export async function readBack(
   had: Loaded | undefined,
   page: (before?: number) => Promise<Lines>,
-  tell: (l: Loaded) => boolean,
+  tell: (l: Loaded) => boolean | Promise<boolean>,
 ): Promise<void> {
   const shown = had && stepsOf(storyOf(had)).length;
   let all = had;
   for (let read = 0; read < AT_ONCE && all?.next !== null;) {
     const got = await page(all?.next ?? undefined);
     all = withOlder(all, got);
-    if (!tell(all)) return;
+    if (!(await tell(all))) return;
     if (shown !== undefined && stepsOf(storyOf(all)).length > shown) return;
     read += got.body.length + 1;
   }
@@ -319,23 +319,31 @@ export function waits(steps: Step[], least = 20): Map<string, number> {
 
 /** The folder most of the files are in, so that a file reads by its name in the project. */
 export function folderOf(steps: Step[]): string {
-  const files = steps
-    .filter((s) => s.kind !== "agent")
-    .flatMap((s) => [
-      ...(s.kind === "file" || s.kind === "read" ? [s.what] : []),
-      ...s.effects.filter((e) => e.kind === "file" || e.kind === "read").flatMap((e) => e.names),
-    ])
-    .filter((f) => /^\/[^/]+\/|^[a-z]:[\\/]/i.test(f) && !/^\/(etc|tmp|run|var|private\/tmp)\//.test(f));
+  // Many files are in few folders, so only the folders are taken apart.
+  const direct = new Map<string, number>();
+  const add = (f: string) => {
+    const dir = f.slice(0, Math.max(f.lastIndexOf("/"), f.lastIndexOf("\\")) + 1);
+    direct.set(dir, (direct.get(dir) ?? 0) + 1);
+  };
+  for (const s of steps) {
+    if (s.kind === "agent") continue;
+    if (s.kind === "file" || s.kind === "read") add(s.what);
+    for (const e of s.effects) if (e.kind === "file" || e.kind === "read") e.names.forEach(add);
+  }
+  let files = 0;
   const inside = new Map<string, number>();
-  for (const f of files) {
-    const parts = f.match(/[^\\/]*[\\/]/g) ?? [];
-    for (let n = 2; n <= parts.length; n++) {
-      const dir = parts.slice(0, n).join("");
-      inside.set(dir, (inside.get(dir) ?? 0) + 1);
+  for (const [folder, many] of direct) {
+    if (!/^\/[^/]+\/|^[a-z]:[\\/]/i.test(folder) || /^\/(etc|tmp|run|var|private\/tmp)\//.test(folder)) continue;
+    files += many;
+    const parts = folder.match(/[^\\/]*[\\/]/g) ?? [];
+    let dir = parts[0] ?? "";
+    for (const part of parts.slice(1)) {
+      dir += part;
+      inside.set(dir, (inside.get(dir) ?? 0) + many);
     }
   }
   let best = "";
-  for (const [dir, n] of inside) if (n * 3 >= files.length * 2 && dir.length > best.length) best = dir;
+  for (const [dir, n] of inside) if (n * 3 >= files * 2 && dir.length > best.length) best = dir;
   return best;
 }
 

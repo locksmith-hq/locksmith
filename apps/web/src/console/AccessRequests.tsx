@@ -4,9 +4,7 @@
 // pages; a row opens its details in the side panel; asking and answering are centred modals (AGENTS.md, UI rules). Times
 // show in the viewer's own time zone. Calls that an agent's limits hold are on Agents > Approvals (Approvals.tsx).
 import type { AccessRequest } from "@locksmith/control-plane-client";
-import { AgentLogo } from "@locksmith-hq/ui/agent-logo";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
-import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
@@ -15,52 +13,32 @@ import { Label } from "@locksmith-hq/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@locksmith-hq/ui/sheet";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { Textarea } from "@locksmith-hq/ui/textarea";
-import { Search, User } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
+import { Clock, Search, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Dropdown, Option } from "../Dropdown";
-import { AskForAccess, lasting, LengthPicker, levelLabel, longestIn, Reason } from "./AskForAccess";
+import { Asked, asker, byGroup, Groups, Mark, ofWhom, Reason as Why, RequestCard, Story } from "./AccessRequestView";
+import { AskForAccess, lasting, LengthPicker, lengthsUpTo, levelLabel, longestIn, Reason } from "./AskForAccess";
 import type { Project, Secret } from "./data";
-import { Head, ago, plural, warn } from "./kit";
+import { Head, warn } from "./kit";
 import { accessRequests, send } from "./live";
 import { useLive } from "./live-updates";
 import { Modal, ModalBody, ModalClose, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 import { usePaging } from "./pages/kms-parts";
-import { ServerLogo } from "./pages/mcp-logo";
 import { withFreshCode } from "./stepUp";
 import { localDateTime } from "./time";
 
 type State = AccessRequest["state"];
-type Tone = "default" | "secondary" | "destructive" | "outline";
-
-const STATE: Record<State, [label: string, tone: Tone]> = {
-  draft: ["Not sent yet", "default"],
-  open: ["Waiting", "default"],
-  active: ["Has access", "secondary"],
-  ended: ["Ended", "outline"],
-  denied: ["Denied", "destructive"],
-  withdrawn: ["Taken back", "outline"],
-  expired: ["Not answered", "outline"],
-};
 /** What the list can be narrowed to. "now" is what still matters: it waits, or gives access. */
 const SHOW = {
   now: ["Waiting and active", ["draft", "open", "active"]],
   waiting: ["Waiting", ["draft", "open"]],
   active: ["Active", ["active"]],
   over: ["Over", ["ended", "denied", "withdrawn", "expired"]],
-  all: ["All", Object.keys(STATE) as State[]],
+  all: ["All", ["draft", "open", "active", "ended", "denied", "withdrawn", "expired"]],
 } satisfies Record<string, [string, State[]]>;
 type Show = keyof typeof SHOW;
 type Whose = "all" | "approval" | "me";
-
-const BASIS: Record<string, string> = {
-  own_agent: "for their own agent",
-  project_admin: "as an admin of the project",
-  steward: "as a steward of the server",
-  owner: "as an owner or admin of the workspace",
-};
-
-/** Who gets the access: the agent that asked, else the user. */
-const asker = (r: Pick<AccessRequest, "agent_name" | "user_name">) => r.agent_name ?? r.user_name ?? "A former user";
 
 /** "your", for the viewer's own access; else "Dana's". */
 const whoseAccess = (r: AccessRequest) => (r.can_extend && !r.agent_id ? "your" : `${asker(r)}'s`);
@@ -99,13 +77,6 @@ export function matching(rows: readonly AccessRequest[], q: string): AccessReque
   });
 }
 
-const mark = (r: AccessRequest): ReactNode =>
-  r.agent_id ? (
-    <AgentLogo name={r.agent_name ?? "agent"} type={r.user_id ? "person" : "agent_identity"} />
-  ) : (
-    <User className="size-4" />
-  );
-
 /** What the viewer does next, or who does. */
 function nextLine(r: AccessRequest): string | null {
   const nothing = r.state === "draft" || r.state === "open" ? nothingToGive(r) : null;
@@ -120,7 +91,7 @@ function nextLine(r: AccessRequest): string | null {
     return r.server
       ? "Waits for a steward of the server or an admin of the workspace"
       : "Waits for an admin of the project or the workspace";
-  if (r.state === "active" && r.ends_at) return `Until ${localDateTime(r.ends_at)}`;
+  if (r.can_approve) return r.agent_id ? "Only this agent gets it" : "Their agents get it too";
   return null;
 }
 
@@ -198,7 +169,7 @@ export function AccessRequests({
   }, []);
 
   const shown = useMemo(
-    () => matching(rows ?? [], q).filter((r) => (SHOW[show][1] as State[]).includes(r.state)),
+    () => byGroup(matching(rows ?? [], q).filter((r) => (SHOW[show][1] as State[]).includes(r.state))),
     [rows, q, show],
   );
   const { view, pager } = usePaging(shown, `${whose}|${show}|${q}`, "request");
@@ -272,86 +243,34 @@ export function AccessRequests({
           are on <a href="#/access/approvals">the agents' own page</a>.
         </EmptyState>
       ) : (
-        <ul className="m-0 grid list-none gap-2 p-0" aria-label="Requests for access">
-          {view.rows.map((r) => (
-            <li key={r.id}>
-              <div className="flex flex-wrap items-center gap-3 rounded-[10px] border border-border px-3 py-2.5">
-                <button
-                  type="button"
-                  className="grid min-w-0 flex-1 cursor-pointer gap-0.5 border-0 bg-transparent p-0 text-left"
-                  onClick={() => setOpen(r)}
-                >
-                  <span className="flex flex-wrap items-center gap-2 text-[14px] font-semibold">
-                    {asker(r)}
-                    <StateBadge r={r} />
-                    {r.production && <Badge variant="outline">Production</Badge>}
-                    {r.server && <Badge variant="outline">MCP server</Badge>}
-                  </span>
-                  <span className="truncate text-[13px]">
-                    <span className={r.items.length ? "font-mono" : undefined}>{whatLine(r)}</span>{" "}
-                    {r.server ? "on" : "in"} {whereLine(r)}
-                  </span>
-                  <span className="truncate text-[13px] text-muted-foreground">
-                    {r.state === "active" ? "" : `For ${lasting(r.minutes)}, asked ${agoOf(r.created_at)}. `}
-                    {nextLine(r)}
-                  </span>
-                </button>
-                <span className="flex gap-2">
-                  {r.can_approve && (
-                    <Button size="sm" type="button" onClick={() => setDoing({ what: "approve", r })}>
-                      Approve
-                    </Button>
-                  )}
-                  {r.can_send && <SendButton onSend={() => sendOn(r)} />}
-                  {r.can_deny && (
-                    <Button size="sm" variant="outline" type="button" onClick={() => setDoing({ what: "deny", r })}>
-                      Deny
-                    </Button>
-                  )}
-                </span>
-              </div>
-            </li>
-          ))}
-        </ul>
+        <Groups rows={view.rows} all={shown}>
+          {(r) => (
+            <RequestCard key={r.id} r={r} next={nextLine(r)} onOpen={() => setOpen(r)}>
+              <Answers r={r} onDo={setDoing} onSend={() => sendOn(r)} />
+            </RequestCard>
+          )}
+        </Groups>
       )}
       {pager}
       <Sheet open={open !== null} onOpenChange={(o) => !o && setOpen(null)}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[520px]">
           {open && (
             <>
-              <SheetHeader icon={mark(open)} iconTone="plain" className="border-b border-border">
-                <SheetTitle className="flex items-center gap-2">
-                  {asker(open)}
-                  <StateBadge r={open} />
-                </SheetTitle>
-                <SheetDescription>
-                  {whatLine(open)} {open.server ? "on" : "in"} {whereLine(open)}
-                </SheetDescription>
+              <SheetHeader icon={<Mark r={open} />} iconTone="plain" className="border-b border-border">
+                <SheetTitle className="wrap-anywhere">{asker(open)}</SheetTitle>
+                <SheetDescription>{ofWhom(open) ?? "Asks for themselves and their agents"}</SheetDescription>
               </SheetHeader>
-              <div className="grid gap-4 p-4">
-                <Facts r={open} full />
-                <span className="flex flex-wrap gap-2">
-                  {open.can_approve && (
-                    <Button size="sm" type="button" onClick={() => setDoing({ what: "approve", r: open })}>
-                      Approve
-                    </Button>
-                  )}
-                  {open.can_send && <SendButton onSend={() => sendOn(open)} />}
-                  {open.can_deny && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      type="button"
-                      onClick={() => setDoing({ what: "deny", r: open })}
-                    >
-                      Deny
-                    </Button>
-                  )}
-                  {open.can_extend && (
-                    <Button size="sm" type="button" onClick={() => setDoing({ what: "more", r: open })}>
-                      Ask for more time
-                    </Button>
-                  )}
+              <div className="grid min-h-0 flex-1 content-start gap-6 overflow-y-auto p-5">
+                <Asked r={open} note={nothingToGive(open)} state />
+                <Story r={open} next={nextLine(open)} />
+              </div>
+              {(open.can_approve ||
+                open.can_deny ||
+                open.can_send ||
+                open.can_extend ||
+                open.can_withdraw ||
+                open.can_end) && (
+                <div className="flex flex-wrap justify-end gap-2 border-t border-border bg-secondary px-5 py-3">
                   {open.can_withdraw && !open.can_deny && (
                     <Button
                       size="sm"
@@ -372,8 +291,14 @@ export function AccessRequests({
                       End access now
                     </Button>
                   )}
-                </span>
-              </div>
+                  {open.can_extend && (
+                    <Button size="sm" type="button" onClick={() => setDoing({ what: "more", r: open })}>
+                      Ask for more time
+                    </Button>
+                  )}
+                  <Answers r={open} onDo={setDoing} onSend={() => sendOn(open)} />
+                </div>
+              )}
             </>
           )}
         </SheetContent>
@@ -432,9 +357,24 @@ export function AccessRequests({
   );
 }
 
-const agoOf = (iso: string) => ago(Date.parse(iso) / 1000);
-
-const StateBadge = ({ r }: { r: AccessRequest }) => <Badge variant={STATE[r.state][1]}>{STATE[r.state][0]}</Badge>;
+/** Deny, send on, approve: the ones the viewer may press, the one that gives access last. */
+function Answers({ r, onDo, onSend }: { r: AccessRequest; onDo: (d: Doing) => void; onSend: () => Promise<void> }) {
+  return (
+    <>
+      {r.can_deny && (
+        <Button size="sm" variant="outline" type="button" onClick={() => onDo({ what: "deny", r })}>
+          Deny
+        </Button>
+      )}
+      {r.can_send && <SendButton onSend={onSend} />}
+      {r.can_approve && (
+        <Button size="sm" type="button" onClick={() => onDo({ what: "approve", r })}>
+          Approve
+        </Button>
+      )}
+    </>
+  );
+}
 
 /** Ends the access or takes the request back. A failed try stays in its window, with the reason in a message. */
 const act = (r: AccessRequest, what: "end" | "withdraw", done: (r: AccessRequest, said: string) => void) =>
@@ -472,89 +412,41 @@ function SendButton({ onSend }: { onSend: () => Promise<void> }) {
   );
 }
 
-const secretFacts = (r: AccessRequest): [string, ReactNode][] => [
-  [
-    "Where",
-    <>
-      {whereLine(r)} {r.production && <Badge variant="outline">Production</Badge>}
-    </>,
-  ],
-  [
-    "What",
-    r.items.length ? (
-      <ul className="m-0 grid list-none gap-0.5 p-0 font-mono" aria-label="Secrets asked for">
-        {r.items.map((s) => (
-          <li key={s.id}>{s.name}</li>
-        ))}
-      </ul>
-    ) : (
-      "Every secret of the environment, new ones included"
-    ),
-  ],
-  ["Can", r.can_change ? "Use them and save new versions" : r.agent_id ? "Use them, this agent only" : "Use them"],
-];
-
-/** The MCP server, the tools asked for, and while it waits how many a yes opens. */
-const serverFacts = (s: NonNullable<AccessRequest["server"]>): [string, ReactNode][] => [
-  [
-    "Where",
-    <span className="flex items-center gap-2">
-      {s.id && <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.name} size={16} />}
-      {s.name}
-    </span>,
-  ],
-  [
-    "Can",
-    <>
-      {levelLabel(s.risk_max)}
-      {(!s.id || s.opens === 0) && <span className="block text-muted-foreground">{nothingToGive({ server: s })}.</span>}
-      {typeof s.opens === "number" && s.opens > 0 && (
-        <span className="block text-muted-foreground">
-          Opens {plural(s.opens, "tool")}; {s.stays_closed ? `${s.stays_closed} stay closed` : "none stay closed"}
-        </span>
-      )}
-    </>,
-  ],
-];
-
-/** What is asked for, by whom and why; `full` adds what became of it. */
-function Facts({ r, full = false }: { r: AccessRequest; full?: boolean }) {
-  const rows: [string, ReactNode][] = [
-    ...(r.agent_id ? [["Agent", r.agent_name] as [string, ReactNode]] : []),
-    ["User", r.user_name ?? "None: this agent works for no user"],
-    ...(r.server ? serverFacts(r.server) : secretFacts(r)),
-    ["Why", <span className="whitespace-pre-wrap">{r.reason}</span>],
-    ["Asks for", lasting(r.minutes)],
-    ...(full
-      ? ([
-          ["Asked", localDateTime(r.created_at)],
-          ...(r.state === "draft" || r.state === "open" ? [["Closes", localDateTime(r.closes_at)]] : []),
-          ...(r.decided_at && r.decided_by_name
-            ? [
-                [
-                  r.state === "denied" ? "Denied by" : "Approved by",
-                  `${r.decided_by_name}${r.basis && BASIS[r.basis] ? `, ${BASIS[r.basis]}` : ""}, ${localDateTime(r.decided_at)}`,
-                ],
-              ]
-            : []),
-          ...(r.note ? [["Note", r.note]] : []),
-          ...(r.ended_at
-            ? [["Ended", localDateTime(r.ended_at)]]
-            : r.ends_at
-              ? [[r.state === "active" ? "Ends" : "Ended", localDateTime(r.ends_at)]]
-              : []),
-        ] as [string, ReactNode][])
-      : []),
-  ];
+/** How long an approver gives it for: a tap each when there are few lengths, else a list. */
+function GiveFor({ longest, value, onChange }: { longest: number; value: number; onChange: (m: number) => void }) {
+  const lengths = lengthsUpTo(longest, longest);
   return (
-    <dl className="m-0 grid grid-cols-[96px_minmax(0,1fr)] gap-x-3.5 gap-y-1.5 text-[13px] [&>dd]:m-0 [&>dt]:text-muted-foreground">
-      {rows.map(([name, what]) => (
-        <div key={name} className="contents [&>dd]:m-0 [&>dt]:text-muted-foreground">
-          <dt>{name}</dt>
-          <dd className="min-w-0 wrap-anywhere">{what}</dd>
-        </div>
-      ))}
-    </dl>
+    <div className="grid gap-2">
+      <Label id="answer-length-label" htmlFor="answer-length" required>
+        Give it for
+      </Label>
+      {lengths.length === 1 ? (
+        <output id="answer-length" className="font-semibold">
+          {lasting(longest)}
+        </output>
+      ) : lengths.length > 4 ? (
+        <LengthPicker id="answer-length" longest={longest} asked={longest} value={value} onChange={onChange} />
+      ) : (
+        <ToggleGroup
+          id="answer-length"
+          type="single"
+          aria-labelledby="answer-length-label"
+          value={String(value)}
+          onValueChange={(v) => v && onChange(Number(v))}
+          className="w-full"
+        >
+          {lengths.map((m) => (
+            <ToggleGroupItem key={m} value={String(m)} className="flex-1">
+              {lasting(m)}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      )}
+      <p className="m-0 flex items-center gap-1.5 text-[13px] text-muted-foreground" aria-live="polite">
+        <Clock className="size-3.5 shrink-0" aria-hidden />
+        Ends by itself {localDateTime(new Date(Date.now() + value * 60_000).toISOString())}
+      </p>
+    </div>
   );
 }
 
@@ -606,32 +498,20 @@ function Answer({
   return (
     <Modal onClose={onClose} label={title}>
       <form className="contents" onSubmit={(e) => void go(e)} aria-label={title}>
-        <ModalHeader icon={mark(r)} iconTone="plain">
+        <ModalHeader icon={<Mark r={r} />} iconTone="plain">
           <ModalTitle>{title}</ModalTitle>
           <ModalDescription>
             {approve
               ? r.agent_id
-                ? "Only this agent gets it, and it ends by itself."
-                : "Their agents get it too, and it ends by itself."
+                ? "Only this agent gets it."
+                : "Their agents get it too."
               : "The same request can be made again in an hour."}
           </ModalDescription>
         </ModalHeader>
         <ModalBody className="grid gap-4">
-          <Facts r={r} />
-          {approve && (
-            <div className="grid gap-1.5">
-              <Label htmlFor="answer-length" required>
-                Give it for
-              </Label>
-              <LengthPicker
-                id="answer-length"
-                longest={r.longest_minutes}
-                asked={r.longest_minutes}
-                value={minutes}
-                onChange={setMinutes}
-              />
-            </div>
-          )}
+          <Asked r={r} note={nothingToGive(r)} />
+          <Why r={r} />
+          {approve && <GiveFor longest={r.longest_minutes} value={minutes} onChange={setMinutes} />}
           <div className="grid gap-1.5">
             <Label htmlFor="answer-note">Note</Label>
             <Textarea
@@ -643,6 +523,12 @@ function Answer({
               onChange={(e) => setNote(e.target.value)}
             />
           </div>
+          {approve && r.needs_code && (
+            <p className="m-0 flex items-center gap-1.5 text-[13px] text-muted-foreground">
+              <ShieldCheck className="size-3.5 shrink-0" aria-hidden />
+              With two-factor authentication on, you enter a code next.
+            </p>
+          )}
           {error && (
             <Alert variant="destructive">
               <AlertDescription>{error}</AlertDescription>
@@ -690,7 +576,7 @@ function MoreTime({
   return (
     <Modal onClose={onClose} unsaved={reason.trim() !== ""} label="Ask for more time">
       <form className="contents" onSubmit={go} aria-label="Ask for more time">
-        <ModalHeader icon={mark(r)} iconTone="plain">
+        <ModalHeader icon={<Mark r={r} />} iconTone="plain">
           <ModalTitle>Ask for more time</ModalTitle>
           <ModalDescription>
             Someone approves it, as before. What you have now ends when it was going to.

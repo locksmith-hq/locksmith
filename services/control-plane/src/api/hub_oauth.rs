@@ -642,13 +642,10 @@ pub(super) async fn exchange(
                     return Err(Refused::Grant("code_verifier does not match"));
                 }
                 let id: Uuid = row.try_get("connection_id")?;
-                let Some((conn, active)) = connections::load(c, id).await? else {
+                let Some((conn, true)) = connections::load(c, id).await? else {
                     return Err(Refused::Grant(BAD_CODE));
                 };
-                if !active {
-                    crate::account_suspension::refuse(c, conn.user_id).await?;
-                    return Err(Refused::Grant(BAD_CODE));
-                }
+                crate::account_suspension::refuse(c, conn.user_id).await?;
                 let (access, refresh) = connections::issue_tokens(c, org_id, id, Uuid::now_v7()).await?;
                 Ok::<_, Refused>((access, refresh, conn.scopes().join(" ")))
             })

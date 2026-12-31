@@ -185,16 +185,15 @@ pub fn levels_from(value: &serde_json::Value) -> BTreeMap<Area, Level> {
         .unwrap_or_default()
 }
 
-/// The connection `id` in the bound org, active or not (`None` when there is no such row). It is not active while the
-/// account of who authorized it is suspended.
+/// The connection `id` in the bound org, active or not (`None` when there is no such row): not once it was revoked or
+/// expired. Whoever lets it act also asks [`crate::account_suspension::refuse`] about who authorized it.
 pub async fn load(
     c: &mut PgConnection,
     id: Uuid,
 ) -> Result<Option<(HubConnection, bool)>, ApiError> {
     let row = sql::query(
         "SELECT id, org_id, user_id, client_id, client_name, levels::text AS levels, expires_at, \
-                (revoked_at IS NULL AND expires_at > now() AND NOT EXISTS (SELECT 1 FROM users u \
-                   WHERE u.id = hub_connections.user_id AND u.suspended_at IS NOT NULL)) AS active \
+                (revoked_at IS NULL AND expires_at > now()) AS active \
          FROM hub_connections WHERE id = $1",
     )
     .bind(id)
@@ -327,6 +326,7 @@ pub async fn by_access_token(
                 let Some(id) = id else { return Ok(None) };
                 match load(c, id).await? {
                     Some((conn, true)) => {
+                        crate::account_suspension::refuse(c, conn.user_id).await?;
                         sql::query(
                             "UPDATE hub_connections SET last_used_at = now() WHERE id = $1 \
                              AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
@@ -336,11 +336,7 @@ pub async fn by_access_token(
                         .await?;
                         Ok::<_, ApiError>(Some(conn))
                     }
-                    Some((conn, false)) => {
-                        crate::account_suspension::refuse(c, conn.user_id).await?;
-                        Ok(None)
-                    }
-                    None => Ok(None),
+                    _ => Ok(None),
                 }
             })
         })
@@ -414,14 +410,9 @@ pub async fn rotate(
     let Some(id) = id else {
         return Ok(Rotation::Refused);
     };
-    let Some((conn, active)) = load(c, id).await? else {
+    let Some((conn, true)) = load(c, id).await? else {
         return Ok(Rotation::Refused);
     };
-    if !active {
-        // The app keeps its refresh token, which works again once the suspension is lifted.
-        crate::account_suspension::refuse(c, conn.user_id).await?;
-        return Ok(Rotation::Refused);
-    }
     if client_id.is_some_and(|presented| presented != conn.client_id) {
         return Ok(Rotation::Refused);
     }
@@ -451,6 +442,8 @@ pub async fn rotate(
         .await?;
         return Ok(Rotation::Reused(conn));
     }
+    // The token is good and stays as it is, for once the suspension is lifted.
+    crate::account_suspension::refuse(c, conn.user_id).await?;
     sql::query(
         "UPDATE hub_connection_tokens SET replaced_at = coalesce(replaced_at, now()) WHERE id = $1",
     )

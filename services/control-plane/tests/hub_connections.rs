@@ -1524,6 +1524,9 @@ async fn an_app_of_a_suspended_user_waits_for_the_suspension_to_be_lifted() {
         let r = r.expect(StatusCode::FORBIDDEN);
         assert_eq!(r.body["type"], "urn:locksmith:problem:account-suspended");
     }
+    // Only a good token hears of it.
+    let r = refresh_with(&w, &refresh, "another-app").await;
+    assert_eq!(r.body["error"], "invalid_grant", "{}", r.body);
 
     w.exec(
         "UPDATE users SET suspended_at = NULL WHERE id = $1",
@@ -1531,6 +1534,18 @@ async fn an_app_of_a_suspended_user_waits_for_the_suspension_to_be_lifted() {
     )
     .await;
     assert!(works(&w, &access).await);
-    tokens(&refresh_with(&w, &refresh, &client).await);
+    let (_, next) = tokens(&refresh_with(&w, &refresh, &client).await);
     tokens(&exchange(&w, &client, &code, &verifier).await);
+
+    // A replaced token used again ends its sign-in during a suspension too, and what it ended is no longer good.
+    after_the_repeat_window(&w).await;
+    w.exec(
+        "UPDATE users SET suspended_at = now() WHERE id = $1",
+        &[alice.id],
+    )
+    .await;
+    for token in [&refresh, &next] {
+        let r = refresh_with(&w, token, &client).await;
+        assert_eq!(r.body["error"], "invalid_grant", "{}", r.body);
+    }
 }

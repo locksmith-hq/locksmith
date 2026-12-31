@@ -65,7 +65,7 @@ The fix is not a better place to store the key. It is never giving the agent the
 
 🦀 **Built with Rust.** The API, the gateway, the server, the `smith` CLI, the local daemon and all the crypto are Rust, from end to end. Secrets live only in `secrecy`/`zeroize` types with no `Debug`, `Display` or `Clone`, and are wiped from memory when dropped.
 
-🏠 **Yours to run.** Open source, self-hosted with one Docker Compose file, and never held hostage: unlock, export, read and write never depend on a plan, a bill or a licence check.
+🏠 **Yours to run.** Open source, self-hosted with one Docker Compose file, and never held hostage: on your own server, unlock, export, read and write never depend on a plan, a bill or a licence check.
 
 ## Post-quantum, today, not someday
 
@@ -222,7 +222,7 @@ The documentation is at **[docs.withlocksmith.com](https://docs.withlocksmith.co
   - **Prevention**: the secret never reaches the agent (relays, signing, injection).
   - **Containment**: a leaked token is scoped, short-lived and revocable.
   - **Detection**: redaction and the tamper-evident audit log show what happened.
-- Unlock, export, read and write never depend on a plan, a bill or a licence check.
+- Unlock, export and read never depend on a plan, a bill or a licence check. Writing doesn't either on your own server; in Locksmith Cloud, an unpaid renewal stops it until you pay.
 - The backend, the CLI and everything that touches a secret are written in Rust; secrets live only in `secrecy`/`zeroize` types and are never printed, logged or serialised.
 - Scripted extraction attempts run against the gateway on every pull request, and live-agent attempts nightly.
 

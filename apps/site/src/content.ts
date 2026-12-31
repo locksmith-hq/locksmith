@@ -495,7 +495,7 @@ export const PRICING = {
   ],
   never: {
     name: "Never behind a plan",
-    text: "No plan, bill or failed update can stop you unlocking, exporting, reading or writing your secrets. They stay yours.",
+    text: "No plan or failed update can stop you unlocking, exporting, reading or writing your secrets, and no bill can stop you unlocking, exporting or reading them. In Locksmith Cloud, an unpaid renewal stops writing until you pay.",
     items: ["Unlock", "Export", "Read", "Write"],
   },
 } as const;
@@ -584,7 +584,7 @@ export const QUESTIONS = {
     },
     {
       q: "Can a billing problem lock me out of Locksmith?",
-      a: "No. Unlocking, reading, writing and exporting your secrets never depends on a subscription.",
+      a: "No. Unlocking, reading and exporting your secrets never depends on a bill. In Locksmith Cloud, an unpaid renewal stops changes, such as saving a secret, and your agents until you pay. On your own server, no bill can stop them.",
     },
     {
       q: "What is the price?",

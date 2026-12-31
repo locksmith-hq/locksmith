@@ -37,7 +37,8 @@ protection is labelled honestly as prevention, containment or detection.
 
 - Values are sealed in the browser or on the user's machine before they are sent. The API and the database hold ciphertext
   only.
-- Unlock, export, read and write never depend on a plan, a bill or a licence check.
+- Unlock, export and read never depend on a plan, a bill or a licence check. Writing doesn't either on your own server; in
+  Locksmith Cloud, an unpaid renewal stops it until you pay.
 - Every web UI is built from the design system (`design-system/`). The rules are in [AGENTS.md](AGENTS.md#ui-rules).
 
 ## Brand Commitments

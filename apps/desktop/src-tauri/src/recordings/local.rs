@@ -10,6 +10,7 @@ use super::Looking;
 use super::names::{FAILED, FILE, Found, KINDS, SENT, SITE, found, was_read};
 use super::temporary::Temporary;
 use crate::error::{Kind, Result, err};
+use ls_agents::at_work::AtWork;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -385,9 +386,13 @@ pub fn list(
     most: usize,
     looking: &Looking,
 ) -> Result<Vec<Value>> {
-    let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
-    let all = all.get_or_insert_default();
-    list_at(Path::new(SOCKET), all, computer, before, most, looking)
+    let mut rows = {
+        let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
+        let all = all.get_or_insert_default();
+        list_at(Path::new(SOCKET), all, computer, before, most, looking)?
+    };
+    say(&mut rows, &at_work());
+    Ok(rows)
 }
 
 fn list_at(
@@ -484,8 +489,69 @@ pub fn names() -> Result<HashSet<String>> {
 
 /// The recordings that are not over, in the words of the list. None when nothing records here.
 pub fn working() -> Result<Option<Vec<Value>>> {
-    let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
-    working_at(Path::new(SOCKET), all.get_or_insert_default())
+    let mut rows = {
+        let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
+        working_at(Path::new(SOCKET), all.get_or_insert_default())?
+    };
+    if let Some(rows) = &mut rows {
+        let said = at_work();
+        let new = unheard(rows, &said).into_iter().filter(AtWork::runs);
+        let new: Vec<_> = new.map(|a| new_one(&a)).collect();
+        say(rows, &said);
+        rows.extend(new);
+    }
+    Ok(rows)
+}
+
+/// The agent of the recorder that says itself whether it works.
+const SAYS: &str = "Claude Code";
+
+fn at_work() -> Vec<AtWork> {
+    std::env::home_dir().map_or_else(Vec::new, |home| ls_agents::at_work::claude_code(&home))
+}
+
+/// The process of a recording: the end of its name.
+fn process_of(row: &Value) -> Option<u32> {
+    let name = row["name"].as_str()?;
+    let name = name.strip_suffix(END).unwrap_or(name);
+    name.rsplit_once('-')?.1.parse().ok()
+}
+
+/// On a busy Mac the recorder hears minutes later what an agent does. What Claude Code says itself is of now. Without a task
+/// it can still wait for something it started, which only the recorder knows.
+fn say(rows: &mut [Value], said: &[AtWork]) {
+    for r in rows {
+        if r["agent"] != SAYS || r["open"] != true {
+            continue;
+        }
+        let pid = process_of(r);
+        if let Some(a) = said.iter().find(|a| Some(a.pid) == pid) {
+            r["working"] = (a.busy || r["working"] == true).into();
+        }
+    }
+}
+
+/// Those that the recorder has not heard of yet.
+fn unheard(rows: &[Value], said: &[AtWork]) -> Vec<AtWork> {
+    let known: Vec<_> = rows.iter().map(process_of).collect();
+    // A recorder from before it told their names.
+    if known.contains(&None) {
+        return vec![];
+    }
+    let new = said.iter().filter(|a| !known.contains(&Some(a.pid)));
+    new.copied().collect()
+}
+
+fn new_one(a: &AtWork) -> Value {
+    serde_json::json!({
+        "agent": SAYS,
+        "ended": false,
+        "changed_at": null,
+        "cut_at": null,
+        "last_at": stamp(a.since * 1_000_000),
+        "open": true,
+        "working": a.busy,
+    })
 }
 
 fn working_at(at: &Path, all: &mut All) -> Result<Option<Vec<Value>>> {
@@ -1559,6 +1625,63 @@ pub mod tests {
             }
         });
         at
+    }
+
+    #[test]
+    fn what_claude_code_says_of_itself_comes_before_what_the_recorder_heard() {
+        let row = |pid: u32, more: Value| {
+            let mut r = json!({ "name": format!("2026-12-31T072827-claude-code-{pid}.jsonl"), "agent": SAYS, "open": true });
+            r.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            r
+        };
+        let mut rows = vec![
+            row(1, json!({ "working": null })),
+            row(2, json!({ "working": null })),
+            // It gave its last answer, and a command that it started still runs.
+            row(3, json!({ "working": true })),
+            row(4, json!({ "working": false })),
+            // Nothing is known of this one, another agent has that number, and one is over.
+            row(5, json!({ "working": null })),
+            row(1, json!({ "working": false, "agent": "Codex" })),
+            row(1, json!({ "working": false, "open": false })),
+        ];
+        let one = |pid, busy| AtWork {
+            pid,
+            busy,
+            since: 1_767_225_600_000,
+        };
+        let said = [
+            one(1, true),
+            one(2, false),
+            one(3, false),
+            one(4, true),
+            one(9, true),
+        ];
+        let new = unheard(&rows, &said);
+        assert_eq!(new, [one(9, true)]);
+        let new = new_one(&new[0]);
+        assert_eq!(
+            (&new["working"], &new["last_at"]),
+            (&json!(true), &json!("2026-01-01T00:00:00.000Z"))
+        );
+        say(&mut rows, &said);
+        let working: Vec<_> = rows.iter().map(|r| r["working"].clone()).collect();
+        assert_eq!(
+            working,
+            [
+                json!(true),
+                json!(false),
+                json!(true),
+                json!(true),
+                Value::Null,
+                json!(false),
+                json!(false)
+            ]
+        );
+        // An older recorder tells no names, so nobody knows which are new.
+        assert!(unheard(&[json!({ "agent": SAYS })], &said).is_empty());
     }
 
     #[test]

@@ -32,6 +32,8 @@ interface Of {
   open?: boolean | null;
   /** Whether the agent works on what the user asked, by what it says itself. Not every agent does. */
   working?: boolean | null;
+  /** Up to when all it did is told. A busy Mac tells of it minutes later. */
+  told_until?: string | null;
   secret_reads: string[];
   secret_tries: string[];
   secret_blocks: string[];
@@ -60,7 +62,7 @@ const STUCK = 30 * 60_000;
 
 /** `now` in seconds. */
 export function stateOf(
-  r: Pick<Of, "ended" | "changed_at" | "cut_at" | "last_at" | "open" | "working">,
+  r: Pick<Of, "ended" | "changed_at" | "cut_at" | "last_at" | "open" | "working" | "told_until">,
   now = Date.now() / 1000,
 ): State {
   if (r.changed_at) return "changed";
@@ -69,15 +71,18 @@ export function stateOf(
   const quiet = now * 1000 - Date.parse(r.last_at);
   const open = r.open ?? quiet < QUIET;
   if (!open) return "cut";
-  return r.working !== false && quiet < (r.working ? STUCK : STILL) ? "recording" : "idle";
+  if (typeof r.working === "boolean") return r.working && quiet < STUCK ? "recording" : "idle";
+  // What it did since then is not known yet, so that time was not quiet.
+  const until = Math.min(now * 1000, r.told_until ? Date.parse(r.told_until) : Infinity);
+  return until - Date.parse(r.last_at) < STILL ? "recording" : "idle";
 }
 
-/** A short start and nothing else: no question, no tool, no file, no secret. */
-export const isIdle = (r: Of & { calls?: number; files: number; worked: number }) =>
+/** An agent that was only opened: no question, no tool, no file, no secret. One that is open still can wait for its first
+ * question for hours. */
+export const isIdle = (r: Of & { calls?: number; files: number; worked: number; conversation?: object | null }) =>
   r.calls === 0 &&
   r.files === 0 &&
-  r.worked < 60_000 &&
-  !["recording", "idle"].includes(stateOf(r)) &&
+  (stateOf(r) === "idle" ? !r.conversation : stateOf(r) !== "recording" && r.worked < 60_000) &&
   secretsOf(r).length === 0;
 
 export const STATUS: Record<State, { label: string; variant: "default" | "destructive" | "secondary" | "outline" }> = {

@@ -4,7 +4,7 @@
 //!
 //! An answer is `ok LEFT`, how many recordings are not in the index to their end yet, and then a line of JSON for each thing.
 //! `no` is said when there is no index, as in a recorder from before it.
-use crate::index::{left, reader};
+use crate::index::{handled_to, left, reader};
 use agent_audit_core::names::{FAILED, FILE, KINDS, SENT, SITE};
 use agent_audit_core::store::in_use;
 use rusqlite::functions::FunctionFlags;
@@ -162,6 +162,11 @@ impl Part {
         self.name.strip_suffix(END).unwrap_or(&self.name)
     }
 
+    /// Up to when all that this agent did is told, while it is open.
+    fn told_until(&self) -> Option<String> {
+        handled_to().filter(|_| !self.ended && self.now).map(stamp)
+    }
+
     fn open(&self, folder: &Path) -> bool {
         !self.ended && self.now && in_use(&folder.join(&self.name))
     }
@@ -285,6 +290,7 @@ fn row(
         "ended": part.ended || !part.now,
         "open": part.open(folder),
         "working": part.working,
+        "told_until": part.told_until(),
         "changed_at": null,
         "cut_at": null,
         "began_at": stamp(part.began),
@@ -411,13 +417,17 @@ fn working(db: &Connection, folder: &Path, who: &str) -> Answer {
     list(db, &sql, [who], |r| {
         let part = Part::of(r)?;
         Ok(json!({
+            "name": part.name,
             "agent": part.agent,
+            // The Claude app keeps some open that nobody wrote to.
+            "used": !part.conversation.is_empty() || part.asked > 0,
             "ended": false,
             "changed_at": null,
             "cut_at": null,
             "last_at": stamp(part.last),
             "open": part.open(folder),
             "working": part.working,
+            "told_until": part.told_until(),
         }))
     })
 }
@@ -829,6 +839,20 @@ mod tests {
         assert_eq!(now(&[tool(8, "call", "4"), turn(9, false)]), false);
         assert_eq!(now(&[tool(8, "call", "4")]), false);
         assert_eq!(now(&[turn(10, true)]), true);
+    }
+
+    #[test]
+    fn an_agent_that_was_opened_and_left_alone_says_that_nobody_wrote_to_it() {
+        let f = Fake::new();
+        f.write(A, &[begun("Codex", "/p")]);
+        let here = f.ask("working", json!({}));
+        assert_eq!(here[0]["used"], false);
+        assert_eq!(here[0]["name"], format!("{A}.jsonl"));
+        f.write(
+            A,
+            &[json!({ "t": T + 1, "do": "session", "agent": "codex", "session": "a" })],
+        );
+        assert_eq!(f.ask("working", json!({}))[0]["used"], true);
     }
 
     #[test]

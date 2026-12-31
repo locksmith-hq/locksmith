@@ -11,6 +11,7 @@
 
 mod agents;
 #[cfg(unix)]
+pub mod at_work;
 pub mod computer;
 pub mod find;
 #[cfg(unix)]

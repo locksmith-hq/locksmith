@@ -1037,7 +1037,7 @@ export function Page({ go }: { go: (page: string) => void }) {
   }, [typed, words]);
   const plan = useRead(entitled, [], PLAN_NOW);
   const here = useHere();
-  const { data: all, known, error, again, fresh, current, more, loading, failed, loadMore } = useRecordings(query);
+  const { data: all, known, error, again, fresh, more, loading, failed, loadMore } = useRecordings(query);
   // The server tells which have to do with secrets, not what became of them.
   const found = useMemo(
     () => all && conversationsOf(all).filter((r) => !picks.secrets?.length || isAmong(r, picks.secrets)),
@@ -1121,7 +1121,6 @@ export function Page({ go }: { go: (page: string) => void }) {
           rows={data}
           at={at}
           onAt={setAt}
-          sure={current}
           when={(ms) => <TimeStamp at={ms} />}
           open={(r) => {
             const looking = lookingIn(r, { did: didOf(picks.did), words });

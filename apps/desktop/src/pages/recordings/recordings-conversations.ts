@@ -242,7 +242,7 @@ export async function readOn(
 /** What is loaded grows to this while an agent goes on, in characters. The first read can end a page above `AT_ONCE`. */
 const TOO_MUCH = AT_ONCE * 1.5;
 
-/** What is loaded, without its oldest actions once it is too much: each news tells all of it again. "Load more" reads on
+/** What is loaded, without its oldest actions once it is too much for the memory and for what is drawn. "Load more" reads on
  * from the end of the list, so nothing may be missing before that. */
 function bounded(read: Read): Read {
   const sizes = (l: Loaded) => l.pages.reduce((sum, p) => sum + p.size, 0);

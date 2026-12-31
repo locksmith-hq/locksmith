@@ -106,6 +106,7 @@ the filters and the page of the list as they left them.
 Its Secrets column has an icon and a number for each kind, and its tooltip (`recordings-tip.tsx`) lists the secrets, with
 the sites they were sent to: files with secrets the agent read, how many of them were
 temporary (a secret was copied into one, and it was deleted), files whose secrets were sent out, and what was blocked.
+Each file is on one line: a long path keeps its last folders, and a long name its beginning and its end.
 What an app read that the agent installed is told apart and never in the number.
 Its Activity column counts the commands the agent called a tool for (`Called` in `recordings/local.rs`), not the programs
 that those started: one build starts thousands.

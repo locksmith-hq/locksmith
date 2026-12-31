@@ -1725,7 +1725,7 @@ impl Sink {
     }
 
     /// Deletes finished recordings that are too old, then the oldest while they take too much room. Of those, the ones that
-    /// the server does not have to their end go last.
+    /// the server has go first, then the ones that are only here, and last the ones it is still to get.
     fn tidy(&mut self, now: u64) -> std::io::Result<()> {
         const HOUR: u64 = 3_600_000_000_000;
         if self.packing.as_ref().is_some_and(|p| !p.is_finished()) {
@@ -1761,14 +1761,14 @@ impl Sink {
                 let t = m.modified()?.duration_since(std::time::UNIX_EPOCH);
                 let t = t.map_or(0, |t| t.as_nanos() as u64);
                 let old = now.saturating_sub(t) > self.keep.days * 24 * HOUR;
-                let waits = send::waits(server.as_ref(), &path, m.len());
-                all.push((!old, waits, t, pack::room(&m), path));
+                let copy = send::copy(server.as_ref(), &path, m.len());
+                all.push((!old, copy, t, pack::room(&m), path));
             }
         }
         all.sort();
         #[cfg(target_os = "macos")]
         if self.packs && !packed {
-            let loose = |f: &&(bool, bool, u64, u64, PathBuf)| {
+            let loose = |f: &&(bool, send::Copy, u64, u64, PathBuf)| {
                 let m = std::fs::metadata(&f.4);
                 f.0 && now.saturating_sub(f.2) > HOUR && m.is_ok_and(|m| !pack::is_packed(&m))
             };
@@ -1792,12 +1792,12 @@ impl Sink {
         for (agent, size) in open.chain(all.iter().map(|f| (agent_in(&f.4), f.3))) {
             *of_agent.entry(agent).or_default() += size;
         }
-        while let Some((recent, waits, ..)) = all.first() {
+        while let Some((recent, copy, ..)) = all.first() {
             if *recent && (unknown || room <= most) {
                 break;
             }
             // Of those that can go now, which are sorted by age.
-            let alike = all.iter().take_while(|f| (&f.0, &f.1) == (recent, waits));
+            let alike = all.iter().take_while(|f| (&f.0, &f.1) == (recent, copy));
             let large = alike
                 .enumerate()
                 .map(|(at, f)| (of_agent[&agent_in(&f.4)], std::cmp::Reverse(at)))
@@ -4012,13 +4012,14 @@ mod tests {
         let d = folder();
         let conf = "# https://a.test 2020-01-01\n";
         std::fs::write(d.path().join("server.conf"), conf).unwrap();
-        // The older one waits for the server, which has the newer one.
+        // The oldest is still to be sent, the server has the newest, and the one between them stays here.
         let at = |n: &str| d.path().join(n);
-        let (waits, has) = (
+        let (waits, stays, has) = (
             at("2020-01-02T000000-x-1.jsonl"),
             at("2020-01-03T000000-x-1.jsonl"),
+            at("2020-01-04T000000-x-1.jsonl"),
         );
-        for (p, days) in [(&waits, 3), (&has, 2)] {
+        for (p, days) in [(&waits, 3), (&stays, 2), (&has, 1)] {
             std::fs::write(p, vec![b'x'; 700 << 10]).unwrap();
             let f = std::fs::File::options().write(true).open(p).unwrap();
             let age = std::time::Duration::from_secs(days * 86_400);
@@ -4032,12 +4033,21 @@ mod tests {
         let t = now();
         s.tidy(t).unwrap();
         assert!(
-            waits.exists() && has.exists(),
+            waits.exists() && stays.exists() && has.exists(),
             "nobody asked the server yet"
         );
-        send::has(&has, 700 << 10);
+        send::knows_of(&has, 700 << 10, send::Copy::There);
+        send::knows_of(&stays, 700 << 10, send::Copy::None);
         s.tidy(t + 61_000_000_000).unwrap();
-        assert!(waits.exists() && !has.exists());
+        assert!(waits.exists() && !stays.exists() && !has.exists());
+        // With room for two, only the one that can be read at the server goes.
+        std::fs::write(&stays, vec![b'x'; 200 << 10]).unwrap();
+        std::fs::write(&has, vec![b'x'; 200 << 10]).unwrap();
+        send::knows_of(&has, 200 << 10, send::Copy::There);
+        send::knows_of(&stays, 200 << 10, send::Copy::None);
+        s.tidied = 0;
+        s.tidy(now()).unwrap();
+        assert!(waits.exists() && stays.exists() && !has.exists());
     }
 
     #[test]

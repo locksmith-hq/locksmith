@@ -400,7 +400,8 @@ export const PRODUCTS = {
 
 /**
  * The plans, from crates/ls-entitlements: Free is the whole open core with no caps, self-hosted, in public beta
- * (the releases on GitHub). Locksmith Cloud, the hosted service, is in development behind the waiting list. The paid
+ * (the releases on GitHub). Locksmith Cloud, the hosted service, is in development behind the waiting list; its own
+ * Free plan has limits (owner, 2026-12-31: 1 project, 2 environments, 3 users). The paid
  * plans add the features in its `Feature` enum, none shipped yet and no price set. Core operations are never behind
  * a plan. `state` is the pill: Beta (can be used today), In development, Planned.
  */
@@ -427,6 +428,7 @@ export const PRICING = {
       note: "The same product, run by us.",
       items: [
         "Nothing to install or keep up",
+        "Free for one project, two environments and up to three users",
         "Values sealed in your browser, as on your servers",
         "One email when it opens",
       ],

@@ -169,11 +169,12 @@ pub async fn check(
             if !production {
                 let tool = tool.to_owned();
                 let args = args.as_object().cloned();
+                let org_id = conn.org_id;
                 production = state
                     .db()
-                    .with_org(conn.org_id, move |c| {
+                    .with_org(org_id, move |c| {
                         Box::pin(async move {
-                            crate::hub_limits::production_of(c, &tool, args.as_ref()).await
+                            crate::hub_limits::production_of(c, org_id, &tool, args.as_ref()).await
                         })
                     })
                     .await

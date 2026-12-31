@@ -16,8 +16,9 @@ default environments. Rename it later from the project's settings; the rename is
 
 ## Default environments
 
-The workspace keeps a list of default environments, which starts as development, staging and production. A new
-project copies the list when it is created. Changing the list later does not change projects that already exist.
+The workspace keeps a list of default environments, which starts as development, staging and production. In Locksmith
+Cloud's Free plan, where a project has two environments, it starts as development and production. A new project copies
+the list when it is created. Changing the list later does not change projects that already exist.
 
 ## Production
 

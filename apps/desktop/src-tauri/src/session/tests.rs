@@ -147,6 +147,7 @@ impl Server {
             client_id: CLIENT_ID.into(),
             resource: None,
             workspace: None,
+            providers: Vec::new(),
         }
     }
 
@@ -306,6 +307,47 @@ fn a_refused_or_forged_answer_signs_nobody_in() {
         assert!(!session.view().unwrap().signed_in);
     }
     assert!(server.all("/token").is_empty(), "no code was exchanged");
+}
+
+#[test]
+fn an_address_the_closed_cloud_does_not_let_in_is_told_to_use_the_invited_one() {
+    let server = Server::start();
+    let e = Session::new(Mem::default())
+        .sign_in_within(
+            &server.url,
+            Some(&Way::Google),
+            &back("error=invalid_request&error_description=PreSignUp+failed+with+error+Sign-in+is+not+allowed+for+this+account.+&state={state}"),
+            SOON,
+        )
+        .unwrap_err();
+    assert_eq!(e.kind, Kind::Denied);
+    assert!(
+        e.message.contains("the invite was sent to"),
+        "{}",
+        e.message
+    );
+}
+
+#[test]
+fn a_way_the_console_does_not_offer_opens_no_browser() {
+    let server = Server::start();
+    let config = serde_json::json!({
+        "apiUrl": "/", "oidcIssuer": format!("{}/realm", server.url), "oidcProviders": "google,email",
+    });
+    server.answer("/config.json", &[(200, &config.to_string())]);
+    let session = Session::new(Mem::default());
+    let browser = back("code=c&state={state}");
+    let e = session
+        .sign_in_within(&server.url, Some(&Way::Github), &browser, SOON)
+        .unwrap_err();
+    assert_eq!(
+        e.message,
+        "Signing in with GitHub is not available yet. Continue with Google or email instead."
+    );
+    assert!(browser.1.lock().unwrap().is_none());
+    session
+        .sign_in_within(&server.url, Some(&Way::Google), &browser, SOON)
+        .unwrap();
 }
 
 #[test]
@@ -657,6 +699,7 @@ fn sign_in_at(workspace: Option<&str>) -> About {
         client_id: default_client(),
         resource: None,
         workspace: workspace.map(str::to_owned),
+        providers: Vec::new(),
     }
 }
 

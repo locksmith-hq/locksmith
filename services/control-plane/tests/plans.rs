@@ -203,6 +203,57 @@ async fn environments_per_project_are_limited_and_a_new_project_gets_only_that_m
 }
 
 #[tokio::test]
+async fn a_new_project_with_room_for_two_environments_gets_development_and_production() {
+    let w = World::start().await;
+    let a = org(&w, "A").await;
+    let before = id(&project(&w, a, "before")
+        .await
+        .expect(StatusCode::CREATED)
+        .body);
+    let made = async |project: &Uuid| {
+        let path = format!("/v1/projects/{project}/environments");
+        let envs = w.anonymous().dev(a).get(&path).await.expect(StatusCode::OK);
+        let marked = envs.body["items"].as_array().unwrap().iter();
+        marked
+            .map(|e| {
+                (
+                    e["name"].as_str().unwrap().to_owned(),
+                    e["production"] == true,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let two = [
+        ("development".to_owned(), false),
+        ("production".to_owned(), true),
+    ];
+
+    w.exec(
+        r#"UPDATE plans SET limits = '{"environments_per_project": 2}' WHERE id = 'free'"#,
+        &[],
+    )
+    .await;
+    let p = id(&project(&w, a, "b").await.expect(StatusCode::CREATED).body);
+    assert_eq!(made(&p).await, two);
+    assert_eq!(made(&before).await.len(), 3, "what is there already stays");
+    // The settings show what a new project gets, and can save it as it is.
+    let shown = w.anonymous().dev(a).get(DEFAULTS).await;
+    let shown = shown.expect(StatusCode::OK).body.clone();
+    assert_eq!(names(&shown), ["development", "production"]);
+    let saved = w.anonymous().dev(a).put(DEFAULTS, shown).await;
+    saved.expect(StatusCode::OK);
+
+    // Room for one is the first of the list, as it says.
+    w.exec(
+        r#"UPDATE plans SET limits = '{"environments_per_project": 1}' WHERE id = 'free'"#,
+        &[],
+    )
+    .await;
+    let q = id(&project(&w, a, "c").await.expect(StatusCode::CREATED).body);
+    assert_eq!(made(&q).await, two[..1]);
+}
+
+#[tokio::test]
 async fn agents_workload_identities_and_users_are_limited() {
     let w = World::start().await;
     let a = org(&w, "A").await;

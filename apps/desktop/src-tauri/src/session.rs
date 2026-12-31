@@ -78,6 +78,9 @@ pub struct About {
     pub resource: Option<String>,
     #[serde(default)]
     pub workspace: Option<String>,
+    /// The ways to sign in the server's console offers; empty when it names none. Read at each sign-in, never stored.
+    #[serde(skip)]
+    pub providers: Vec<String>,
 }
 
 /// Where the sign-in persists. The real one is the OS keystore; tests use one in memory.
@@ -353,6 +356,7 @@ impl Session {
         let stopped = || self.attempt.load(Ordering::SeqCst) != mine;
         let http = Http::new()?;
         let mut about = settings(&http, address)?;
+        way.map_or(Ok(()), |w| offered(&about.providers, w))?;
         let hints = way.map_or(Ok(Vec::new()), |w| {
             hints(&Http::api()?, &about, w, &stopped)
         })?;
@@ -601,7 +605,42 @@ fn settings(http: &Http, raw: &str) -> Result<About> {
         client_id: text("desktopClientId").map_or_else(default_client, str::to_owned),
         resource: text("oidcResource").map(str::to_owned),
         workspace: None,
+        providers: text("oidcProviders")
+            .map(|p| p.split(',').map(|p| p.trim().to_owned()).collect())
+            .unwrap_or_default(),
     })
+}
+
+/// Refuses a way to sign in that the server's console does not offer, before the browser opens on an error page. A
+/// server that names none offers all of them; single sign-on is found by the address.
+fn offered(providers: &[String], way: &Way) -> Result<()> {
+    let names = [
+        ("github", "GitHub"),
+        ("google", "Google"),
+        ("email", "email"),
+    ];
+    let chosen = match way {
+        Way::Github => names[0],
+        Way::Google => names[1],
+        Way::Email => names[2],
+        Way::Sso(_) => return Ok(()),
+    };
+    if providers.is_empty() || providers.iter().any(|p| p == chosen.0) {
+        return Ok(());
+    }
+    let others: Vec<_> = names
+        .iter()
+        .filter(|(id, _)| providers.iter().any(|p| p == id))
+        .map(|(_, name)| *name)
+        .collect();
+    Err(err(
+        Kind::BadRequest,
+        format!(
+            "Signing in with {} is not available yet. Continue with {} instead.",
+            chosen.1,
+            others.join(" or ")
+        ),
+    ))
 }
 
 struct Endpoints {
@@ -751,8 +790,19 @@ fn authorize(
                 "That sign-in did not start here. Try again.",
             ));
         }
-        Callback::Failed { denied: true } => {
+        Callback::Failed {
+            why: Failure::Denied,
+        } => {
             return Err(cancelled());
+        }
+        Callback::Failed {
+            why: Failure::NotLetIn,
+        } => {
+            return Err(err(
+                Kind::Denied,
+                "Locksmith Cloud is not open to new accounts yet. If you were invited to a workspace, sign in with the \
+                 email address the invite was sent to.",
+            ));
         }
         Callback::Failed { .. } => {
             return Err(err(
@@ -778,8 +828,20 @@ fn cancelled() -> Error {
 /// The redirect back to the loopback listener. No Debug: it holds the code.
 enum Callback {
     Code { code: String, state: String },
-    Failed { denied: bool },
+    Failed { why: Failure },
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Failure {
+    /// The user said no in the browser.
+    Denied,
+    /// The sign-in service takes no account for this address while sign-up is closed.
+    NotLetIn,
+    Other,
+}
+
+/// What the cloud's sign-in service answers for an address it does not let in, inside its own sentence.
+const NOT_LET_IN: &str = "Sign-in is not allowed for this account";
 
 /// `None` for anything that is not `GET /callback?...` (a favicon request, say).
 fn parse_callback(request: &str) -> Option<Callback> {
@@ -798,7 +860,13 @@ fn parse_callback(request: &str) -> Option<Callback> {
     };
     if let Some(e) = get("error") {
         return Some(Callback::Failed {
-            denied: e == "access_denied",
+            why: if get("error_description").is_some_and(|d| d.contains(NOT_LET_IN)) {
+                Failure::NotLetIn
+            } else if e == "access_denied" {
+                Failure::Denied
+            } else {
+                Failure::Other
+            },
         });
     }
     Some(Callback::Code {

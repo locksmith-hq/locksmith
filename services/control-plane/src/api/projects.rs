@@ -119,23 +119,18 @@ pub async fn create(
                 // Every project starts with the workspace's environments, unless the caller said not to, in the same
                 // transaction, so it can hold a secret at once. One insert each, in list order:
                 // uuidv7 ids keep that order, which is the order the console shows them in.
-                // Only as many as the plan allows in one project: the first ones of the list.
-                let most = plans::read(c, org.org_id)
-                    .await?
-                    .limits
-                    .environments_per_project
-                    .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
+                // Only as many as the plan allows in one project.
                 let event = audit::project_created(org.actor(), org.org_id, project.id);
                 audit::append(c, org.org_id, &event).await?;
                 let defaults = if input.with_default_environments {
-                    default_environments::current(c).await?
+                    default_environments::current(c, org.org_id).await?
                 } else {
                     Vec::new()
                 };
                 // Users' agents ask before they change anything in production (AP-1). Agent identities don't: nobody
                 // may be there to answer.
                 let asks_first = limits_json(Some(&Limits::ask_before_changes()))?;
-                for env in defaults.into_iter().take(most) {
+                for env in defaults {
                     let environment_id: Uuid = sql::query_scalar(
                         "INSERT INTO environments (org_id, project_id, name, production, agent_limits, \
                            agent_limits_identities) \

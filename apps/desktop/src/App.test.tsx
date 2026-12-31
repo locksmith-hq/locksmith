@@ -263,6 +263,7 @@ test("a user with no workspace is told what to do, and a failed read says why", 
   orgs = { status: 200, body: { items: [] } };
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("No workspace")).toBeVisible();
+  expect(screen.getByText(/If someone invited you, open the link in their email first/)).toBeVisible();
 });
 
 test("every page opens from the sidebar under its own name", async () => {

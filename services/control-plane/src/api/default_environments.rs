@@ -8,6 +8,7 @@ use axum::extract::State;
 use serde::{Deserialize, Serialize};
 use sqlx_postgres::PgConnection;
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 use super::extract::ApiJson;
 use super::responses::{ReadErrors, WriteErrors};
@@ -64,8 +65,41 @@ fn first_environments() -> Vec<DefaultEnvironment> {
     .collect()
 }
 
+/// What a new project in workspace `org_id` (the bound one) starts with: its list, as far as its plan allows.
+pub(crate) async fn current(
+    c: &mut PgConnection,
+    org_id: Uuid,
+) -> Result<Vec<DefaultEnvironment>, ApiError> {
+    let max = plans::read(c, org_id)
+        .await?
+        .limits
+        .environments_per_project;
+    let list = listed(c).await?;
+    Ok(match max {
+        Some(max) => fitted(list, usize::try_from(max).unwrap_or(0)),
+        None => list,
+    })
+}
+
+/// The first `max` of `list`. When those leave out every production environment it has, its first one takes the last
+/// place: development, staging and production become development and production.
+fn fitted(mut list: Vec<DefaultEnvironment>, max: usize) -> Vec<DefaultEnvironment> {
+    if list.len() <= max {
+        return list;
+    }
+    let cut = list.split_off(max);
+    if max > 1
+        && !list.iter().any(|e| e.production)
+        && let Some(production) = cut.into_iter().find(|e| e.production)
+    {
+        list.truncate(max - 1);
+        list.push(production);
+    }
+    list
+}
+
 /// The bound workspace's list, or the built-in one when it has not set its own.
-pub(crate) async fn current(c: &mut PgConnection) -> Result<Vec<DefaultEnvironment>, ApiError> {
+async fn listed(c: &mut PgConnection) -> Result<Vec<DefaultEnvironment>, ApiError> {
     let rows = sql::query("SELECT name, production FROM default_environments ORDER BY position")
         .fetch_all(c)
         .await?;
@@ -101,7 +135,7 @@ pub async fn get(
 ) -> Result<Json<DefaultEnvironments>, ApiError> {
     let items = state
         .db()
-        .with_org(org, move |c| Box::pin(current(c)))
+        .with_org(org, move |c| Box::pin(current(c, org.org_id)))
         .await?;
     Ok(Json(DefaultEnvironments { items }))
 }

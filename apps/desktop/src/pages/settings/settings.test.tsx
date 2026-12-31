@@ -58,8 +58,8 @@ const FREE = {
   source: "default",
   seats: null,
   ends_at: null as string | null,
-  limits: { users: 5, projects: 3, agents: null },
-  usage: { users: 2, projects: 3, agents: 4 },
+  limits: { users: 3, projects: 1, agents: null },
+  usage: { users: 2, projects: 1, agents: 4 },
 };
 
 /** The page of a user with `role` in the open workspace; answers how often the bill was opened. */
@@ -105,7 +105,7 @@ function planned(plan: object | null, { role = "owner", billed = true, unknown =
 test("an owner sees the plan with what is used of its limits, and upgrades in the browser", async () => {
   const opened = planned(FREE);
   expect(await screen.findByText("Free plan")).toBeVisible();
-  expect(screen.getByText("2 of 5 users, 3 of 3 projects")).toBeVisible();
+  expect(screen.getByText("2 of 3 users, 1 of 1 project")).toBeVisible();
   await userEvent.click(await screen.findByRole("button", { name: "Upgrade" }));
   expect(opened).toHaveBeenCalledOnce();
 });
@@ -144,7 +144,7 @@ test("says why when the plan can't be read or the browser does not open", async 
   cleanup();
   // An owner without the button is told what is missing.
   planned(FREE, { unknown: true });
-  expect(await screen.findByText(/3 of 3 projects\. Could not reach Locksmith/)).toBeVisible();
+  expect(await screen.findByText(/1 of 1 project\. Could not reach Locksmith/)).toBeVisible();
   cleanup();
   planned(FREE, { broken: true });
   await userEvent.click(await screen.findByRole("button", { name: "Upgrade" }));

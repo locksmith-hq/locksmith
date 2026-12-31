@@ -11,7 +11,7 @@ use super::mirror;
 use super::names::{FAILED, FILE, Found, KINDS, SENT, SITE, found, was_read};
 use super::temporary::Temporary;
 use crate::error::{Kind, Result, err};
-use ls_agents::at_work::AtWork;
+use ls_agents::at_work::{AtWork, Doing};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -546,7 +546,8 @@ fn process_of(row: &Value) -> Option<u32> {
 }
 
 /// On a busy Mac the recorder hears minutes later what an agent does. What Claude Code says itself is of now. Without a task
-/// it can still wait for something it started, which only the recorder knows.
+/// it can still wait for something it started, which only the recorder knows. While it asks the user, the recorder sees a tool
+/// call without an end and takes it for work.
 fn say(rows: &mut [Value], said: &[AtWork]) {
     for r in rows {
         if r["agent"] != SAYS || r["open"] != true {
@@ -554,10 +555,14 @@ fn say(rows: &mut [Value], said: &[AtWork]) {
         }
         let pid = process_of(r);
         if let Some(a) = said.iter().find(|a| Some(a.pid) == pid) {
-            r["working"] = (a.busy || r["working"] == true).into();
+            r["working"] = match a.doing {
+                Doing::Works => true.into(),
+                Doing::Rests => (r["working"] == true).into(),
+                Doing::Asks => false.into(),
+            };
             // It began to after the last thing that the recorder heard of, which can be long ago.
             let since = stamp(a.since * 1_000_000);
-            if a.busy
+            if a.doing == Doing::Works
                 && r["last_at"]
                     .as_str()
                     .is_some_and(|last| last < since.as_str())
@@ -587,7 +592,7 @@ fn new_one(a: &AtWork) -> Value {
         "cut_at": null,
         "last_at": stamp(a.since * 1_000_000),
         "open": true,
-        "working": a.busy,
+        "working": a.doing == Doing::Works,
     })
 }
 
@@ -1698,21 +1703,24 @@ pub mod tests {
             row(5, json!({ "working": null })),
             row(1, json!({ "working": false, "agent": "Codex" })),
             row(1, json!({ "working": false, "open": false })),
+            // It asks to be allowed a command, which the recorder takes for one that runs.
+            row(6, json!({ "working": true })),
         ];
-        let one = |pid, busy| AtWork {
+        let one = |pid, doing| AtWork {
             pid,
-            busy,
+            doing,
             since: 1_767_225_600_000,
         };
         let said = [
-            one(1, true),
-            one(2, false),
-            one(3, false),
-            one(4, true),
-            one(9, true),
+            one(1, Doing::Works),
+            one(2, Doing::Rests),
+            one(3, Doing::Rests),
+            one(4, Doing::Works),
+            one(6, Doing::Asks),
+            one(9, Doing::Works),
         ];
         let new = unheard(&rows, &said);
-        assert_eq!(new, [one(9, true)]);
+        assert_eq!(new, [one(9, Doing::Works)]);
         let new = new_one(&new[0]);
         assert_eq!(
             (&new["working"], &new["last_at"]),
@@ -1735,6 +1743,7 @@ pub mod tests {
                 json!(true),
                 json!(true),
                 Value::Null,
+                json!(false),
                 json!(false),
                 json!(false)
             ]

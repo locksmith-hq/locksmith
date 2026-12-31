@@ -349,6 +349,9 @@ admins get an alert; the recorder calls once a day also when no agent works.
   program.
 - Recording that ends at Quit (`after-quit stop`): an agent that makes another program press Quit in the app, such as one that
   may control the screen, is not told apart from the user. An agent that stays open keeps the recorder running after Quit.
+  On Linux nothing signs the app. An app that has code from files that are not root's, sees other files than the computer's or
+  is held by a debugger is refused, and an agent that gets its code into the app in another way is not noticed. Some graphics
+  drivers put such code there too, and then the recorder goes on after Quit.
 - What Locksmith's own hook (`smith hook`) refuses is marked as blocked on every system. The hook writes it to `blocked.jsonl`
   beside the tool calls: names only, and the agent could write there too, so it is a note and no proof.
 - Session files were tried of the five agents in `tests/real-agents`. That of Cursor is read after samples of it, without the

@@ -235,7 +235,9 @@ pub fn opened(pid: u32) -> Option<u64> {
 }
 
 pub fn quits(id: u64) -> bool {
-    apps().quits(id)
+    let pid = apps().open.iter().find(|a| a.id == id).map(|a| a.pid);
+    // Once more: it may have been given other code since it opened.
+    pid.is_some_and(is_app) && apps().quits(id)
 }
 
 pub fn gone(id: u64) {
@@ -286,11 +288,54 @@ fn stays(folder: &Path, most: Duration, open: impl Fn() -> bool) -> bool {
     }
 }
 
-/// The app's program, where the package puts it. Only root can write there.
+/// The app's program, where the package puts it. Only root can write there, and a package that was updated leaves the open
+/// one as `(deleted)`. An agent can start that program too, away from itself and with code of its own in it, so:
+/// - it must see the computer's own files (an account can put another program in its place for itself),
+/// - all code it has from files must be of files that belong to root,
+/// - and no debugger may hold it.
 #[cfg(target_os = "linux")]
 fn is_app(pid: u32) -> bool {
-    std::fs::read_link(format!("/proc/{pid}/exe"))
-        .is_ok_and(|p| p == Path::new("/usr/bin/locksmith-desktop"))
+    use std::os::unix::fs::MetadataExt;
+    let of = |name: &str| format!("/proc/{pid}/{name}");
+    let named = std::fs::read_link(of("exe")).is_ok_and(|p| {
+        let p = p.to_string_lossy();
+        p.strip_suffix(" (deleted)").unwrap_or(&p) == "/usr/bin/locksmith-desktop"
+    });
+    let files = |p: String| std::fs::read_link(p).ok();
+    let here = files(of("ns/mnt"));
+    named
+        && here.is_some()
+        && here == files("/proc/1/ns/mnt".into())
+        && std::fs::read_to_string(of("status"))
+            .is_ok_and(|s| s.lines().any(|l| l == "TracerPid:\t0"))
+        && std::fs::read_to_string(of("maps")).is_ok_and(|maps| {
+            // The link leads to the file itself, also when it has no name any more.
+            only_roots(&maps, |range| {
+                let m = std::fs::metadata(of(&format!("map_files/{range}")));
+                m.is_ok_and(|m| m.uid() == 0)
+            })
+        })
+}
+
+/// Whether all code in these mappings of a process is of files that `is_roots` says are root's.
+#[cfg(target_os = "linux")]
+fn only_roots(maps: &str, is_roots: impl Fn(&str) -> bool) -> bool {
+    let mut some = false;
+    for l in maps.lines() {
+        let mut w = l.split_whitespace();
+        let (Some(range), Some(may)) = (w.next(), w.next()) else {
+            continue;
+        };
+        // Its offset, disk and inode, and the name. Memory without a file has none, or one like [vdso].
+        if !may.contains('x') || w.nth(3).is_none_or(|name| !name.starts_with('/')) {
+            continue;
+        }
+        some = true;
+        if !is_roots(range) {
+            return false;
+        }
+    }
+    some
 }
 
 /// The program of the app this recorder came with. The user can write there, agents too, so it must also run code that is
@@ -388,6 +433,20 @@ mod tests {
             assert!(a.opened(pid as u32, false, 40).is_some());
         }
         assert!(a.opened(1, true, 40).is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_app_with_code_that_is_not_roots_is_not_the_app() {
+        let maps = "5500-5600 r-xp 00000000 fd:00 11 /usr/bin/locksmith-desktop\n\
+                    7000-7100 rw-p 00000000 fd:00 13 /home/dana/data\n\
+                    7100-7200 rwxp 00000000 00:00 0 \n\
+                    7200-7300 r-xp 00000000 fd:00 12 /usr/lib/with a space.so (deleted)\n\
+                    7ff0-7ff1 r-xp 00000000 00:00 0 [vdso]\n";
+        assert!(only_roots(maps, |r| r == "5500-5600" || r == "7200-7300"));
+        assert!(!only_roots(maps, |r| r == "5500-5600"));
+        assert!(!only_roots("", |_| true), "it is gone");
+        assert!(!is_app(std::process::id()));
     }
 
     #[test]

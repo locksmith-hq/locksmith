@@ -101,7 +101,11 @@ pub enum State {
 /// Said by the recorder before it ends because the user quit the app.
 #[cfg(unix)]
 pub fn say_paused() {
-    let _ = std::fs::write(if HERE == System::MacOs { SAYS } else { PAUSED }, "paused");
+    use std::os::unix::fs::PermissionsExt;
+    let at = if HERE == System::MacOs { SAYS } else { PAUSED };
+    let _ = std::fs::write(at, "paused");
+    // Everybody may ask, and what the service writes is only root's otherwise.
+    let _ = std::fs::set_permissions(at, PermissionsExt::from_mode(0o644));
 }
 
 /// Said by the recorder: it records, or why it cannot.

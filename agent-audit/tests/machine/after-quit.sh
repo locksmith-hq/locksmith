@@ -138,7 +138,7 @@ opens second
 sleep 3
 until_is on 1 && runs || fail "it ended while an agent worked"
 wait "$agent"
-until_is paused 60 || fail "it did not end after Quit"
+until_is paused 30 || fail "it did not end after Quit"
 for _ in $(seq 20); do runs || break; sleep 0.5; done
 ! runs || fail "its process is still there"
 sudo grep -rq until-the-end.txt "$kept" || fail "what the agent did after Quit is not recorded"
@@ -154,12 +154,12 @@ ask pauses | tail -n 1 | python3 -I -c 'import json,sys; p=json.load(sys.stdin);
 for _ in $(seq 30); do sudo grep -rq after-the-pause.txt "$kept" && break; sleep 1; done
 sudo grep -rq after-the-pause.txt "$kept" || fail "an agent is not recorded after the pause"
 [ "$(quits third)" = ok ] || fail "the recorder did not hear the user quit the second time"
-until_is paused 60 || fail "it did not end after the second Quit"
+until_is paused 30 || fail "it did not end after the second Quit"
 echo "it starts when the app opens, tells the pause, and ends again"
 
 # Something else that asks wakes it, for a moment only.
 ask after-quit >/dev/null
-until_is paused 60; sleep 14
+until_is paused 30; sleep 14
 ! runs && [ "$(state)" = paused ] || fail "a question kept it running"
 
 # To record more needs no password.
@@ -173,7 +173,7 @@ echo "turned back without a password, it goes on after Quit"
 
 # A server gets the recordings: the choice of before counts no more.
 sudo "$recorder" after-quit stop
-until_is paused 60 || fail "the user quit it and chose that it ends then"
+until_is paused 30 || fail "the user quit it and chose that it ends then"
 opens again; kill -9 "$pid"
 until_is on || fail "not on after the second choice"
 sudo sh -c "printf '# http://127.0.0.1:9 2026\nheader = \"Authorization: Bearer x\"\n' >'$kept/server.conf'"
@@ -187,7 +187,7 @@ echo "a computer that sends its recordings goes on"
 if [ -n "$mac" ]; then
   # The app is removed while nothing runs. The recorder leaves too, after the time an update of the app may take.
   opens sixth; [ "$(quits sixth)" = ok ] || fail "the recorder did not hear the user quit"
-  until_is paused 60 || fail "it did not end after the last Quit"
+  until_is paused 30 || fail "it did not end after the last Quit"
   recorder="$work/again"
   rm -rf Locksmith.app
   until_is off 240 || fail "the app is gone and the recorder is still installed"

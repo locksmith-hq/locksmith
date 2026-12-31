@@ -663,12 +663,17 @@ const ALERT_RULES: &[&str] = &[
     crate::audit::LEAKED_KEY.as_str(),
     "permission_refusals",
     "sign_in_failures",
+    // Not sent any more: reads and refused tries are in the activity log and the recordings. Older ones still show.
     "secret_read",
     "secret_refused",
+    SECRET_SENT,
     "recording_changed",
     "recording_cut",
     "recorder_quiet",
 ];
+
+/// An agent sent a secret from a file of its computer to another site.
+pub(super) const SECRET_SENT: &str = "secret_sent";
 
 fn of_access_request(kind: Kind) -> bool {
     matches!(
@@ -684,6 +689,7 @@ pub(super) fn of_a_computer(rule: Option<&str>) -> bool {
         Some(
             "secret_read"
                 | "secret_refused"
+                | SECRET_SENT
                 | "recording_changed"
                 | "recording_cut"
                 | "recorder_quiet"
@@ -814,6 +820,15 @@ pub(super) async fn payload(
         Some((kind, id)) => self::actor(&mut *c, org_id, &kind, id, users).await?,
         None => None,
     };
+    // The agent of a recording signs in nowhere, so its name is all there is of it.
+    if kind == Kind::SecurityAlert
+        && code_attr(ev.try_get("attrs")?, "rule").as_deref() == Some(SECRET_SENT)
+        && let Some(name) = text_attr(ev.try_get("attrs")?, "agent").filter(|n| !n.is_empty())
+        && let Some(who) = &mut actor
+    {
+        who.kind = ActorType::Agent;
+        who.name = name;
+    }
     // Whoever appoints an owner from outside is usually no user here, so their name cannot be read. Say that they are
     // from outside, never "A member".
     if let Some(who) = &mut actor
@@ -1191,7 +1206,13 @@ pub(super) async fn payload(
         // The rule, as a code the words switch on.
         let rule =
             code_attr(ev.try_get("attrs")?, "rule").filter(|r| ALERT_RULES.contains(&r.as_str()));
-        (None, None, rule)
+        if rule.as_deref() == Some(SECRET_SENT) {
+            // The file the secret came from and the site it went to.
+            let attrs: &str = ev.try_get("attrs")?;
+            (text_attr(attrs, "file"), host_attr(attrs, "host"), rule)
+        } else {
+            (None, None, rule)
+        }
     } else {
         (None, None, None)
     };

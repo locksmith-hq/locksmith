@@ -638,9 +638,32 @@ pub(super) fn object_label(p: &Payload) -> &'static str {
     }
 }
 
+fn of_a_sent_secret(p: &Payload) -> bool {
+    p.reason.as_deref() == Some(super::fanout::SECRET_SENT)
+}
+
+/// How the row of `secret_name` is labelled. An alert about a sent secret names the file it was in, never the secret.
+pub(super) fn secret_label(p: &Payload) -> &'static str {
+    if of_a_sent_secret(p) {
+        "File"
+    } else {
+        "Secret"
+    }
+}
+
+/// How the row of `host` is labelled.
+pub(super) fn host_label(p: &Payload) -> &'static str {
+    if of_a_sent_secret(p) {
+        "Sent to"
+    } else {
+        "Host"
+    }
+}
+
 /// What the button of a notification's email says.
-pub(super) fn button(kind: Kind) -> &'static str {
-    match kind {
+pub(super) fn button(p: &Payload) -> &'static str {
+    match p.kind {
+        Kind::SecurityAlert if of_a_sent_secret(p) => "Open the recording",
         Kind::SignInRulesChanged | Kind::SignInRulesReset | Kind::SsoSettingsChanged => {
             "Review the rules"
         }
@@ -764,7 +787,8 @@ fn message_for(
         .into_iter()
         .collect();
     if let Some(by) = by {
-        rows.push(("By".to_owned(), by.to_owned()));
+        let label = if of_a_sent_secret(p) { "Agent" } else { "By" };
+        rows.push((label.to_owned(), by.to_owned()));
     }
     if let Some(name) = &p.object_name {
         rows.push((object_label(p).to_owned(), name.clone()));
@@ -782,10 +806,10 @@ fn message_for(
         rows.push((label.to_owned(), count.to_string()));
     }
     if let Some(secret) = &p.secret_name {
-        rows.push(("Secret".to_owned(), secret.clone()));
+        rows.push((secret_label(p).to_owned(), secret.clone()));
     }
     if let Some(host) = &p.host {
-        rows.push(("Host".to_owned(), host.clone()));
+        rows.push((host_label(p).to_owned(), host.clone()));
     }
     rows.push(("When".to_owned(), when));
 
@@ -815,7 +839,7 @@ fn message_for(
     Message {
         subject,
         content,
-        button: button(p.kind),
+        button: button(p),
         code: None,
         failed,
         steps: false,

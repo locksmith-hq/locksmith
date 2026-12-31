@@ -320,12 +320,12 @@ fn sample(kind: Kind) -> (&'static str, &'static str, &'static str, Sent, Vec<Ca
                     .reason("leaked_key")
                     .object("acme/billing")
                     .count(3),
-                case("An agent read a file with secrets")
-                    .reason("secret_read")
-                    .object("dana-laptop"),
-                case("An agent was refused a file with secrets")
-                    .reason("secret_refused")
-                    .object("dana-laptop"),
+                case("An agent sent a secret out")
+                    .by(Agent)
+                    .reason("secret_sent")
+                    .object("dana-laptop")
+                    .secret("/home/dana/invoices/.env")
+                    .host("paste.example.com"),
                 case("A recording changed on its computer")
                     .reason("recording_changed")
                     .object("dana-laptop"),
@@ -1161,8 +1161,10 @@ fn email_catalog_samples_hold_only_what_the_fan_out_fills() {
         );
         for c in sample(kind).4 {
             let at = format!("{kind:?}, {}", c.when);
-            assert!(secret || c.secret.is_none(), "{at}: a secret");
-            assert!(host || c.host.is_none(), "{at}: a host");
+            // Of the security alerts, only this one names a file and a site.
+            let sent = c.reason == Some("secret_sent");
+            assert!(secret || sent || c.secret.is_none(), "{at}: a secret");
+            assert!(host || sent || c.host.is_none(), "{at}: a host");
             assert!(count || c.count.is_none(), "{at}: a count");
         }
     }

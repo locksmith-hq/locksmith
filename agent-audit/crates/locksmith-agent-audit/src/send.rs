@@ -407,6 +407,13 @@ struct Far {
     seen: Option<u64>,
 }
 
+/// How a recording that stays here was found.
+enum Looked {
+    Whole,
+    /// Shorter than it was.
+    Cut,
+}
+
 /// Whether a secret left the computer in what this line tells, or may have left it (see `agent_audit_core::maybe`).
 fn left_in(line: &str) -> bool {
     // Hardly any line does, and taking each one apart takes long.
@@ -668,12 +675,24 @@ impl Sender {
                 }
                 if !far.goes {
                     did = true;
-                    if let Err(e) = far.look(&self.folder.join(name), self.matters) {
-                        // The others are still looked at.
-                        if self.odd.insert(name.clone()) {
-                            eprintln!("{name}: not looked at: {e}");
+                    match far.look(&self.folder.join(name), self.matters) {
+                        Ok(Looked::Whole) => {}
+                        // As one that was sent and is shorter now: the server marks it.
+                        Ok(Looked::Cut) => {
+                            match far.send(name, GONE, &mut self.packs, ask)? {
+                                Took::Yes => far.over = true,
+                                Took::Another => return self.ask_again(name, since, sent, ask),
+                                Took::Held => {}
+                            }
+                            continue;
                         }
-                        continue;
+                        Err(e) => {
+                            // The others are still looked at.
+                            if self.odd.insert(name.clone()) {
+                                eprintln!("{name}: not looked at: {e}");
+                            }
+                            continue;
+                        }
                     }
                     if !far.goes {
                         continue;
@@ -746,7 +765,8 @@ impl Sender {
     fn arrived(&self, files: &BTreeMap<String, (u64, Option<SystemTime>)>) {
         let done = files.iter().filter_map(|(name, (size, _))| {
             let far = self.far.get(name)?;
-            let copy = if far.over || far.goes {
+            // Of one that stayed here and was changed, the server has only the name.
+            let copy = if far.lines > 0 {
                 Copy::There
             } else {
                 Copy::None
@@ -797,11 +817,12 @@ impl Far {
     }
 
     /// Looks through what is new in one that stayed here so far, up to a line with which it goes.
-    fn look(&mut self, path: &Path, matters: fn(&str) -> bool) -> std::io::Result<()> {
+    fn look(&mut self, path: &Path, matters: fn(&str) -> bool) -> std::io::Result<Looked> {
         let mut f = BufReader::with_capacity(PART as usize, safe::open(path)?);
         let size = f.get_ref().metadata()?.len();
         if self.looked > size {
-            self.looked = 0;
+            // The recorder only adds, so somebody else did this.
+            return Ok(Looked::Cut);
         }
         f.seek(SeekFrom::Start(self.looked))?;
         let mut line = Vec::new();
@@ -811,13 +832,13 @@ impl Far {
             // The end of a line that is still being written waits.
             if line.last() != Some(&b'\n') {
                 self.seen = Some(size);
-                return Ok(());
+                return Ok(Looked::Whole);
             }
             self.looked += line.len() as u64;
             let text = String::from_utf8_lossy(&line);
             if matters(&text) {
                 self.goes = true;
-                return Ok(());
+                return Ok(Looked::Whole);
             }
             // As the server says of the others: one that is over may go away.
             self.ended = line.len() < 1000 && text.contains("\"do\":\"summary\"");
@@ -2326,6 +2347,32 @@ mod tests {
             .collect();
         assert_eq!(told, [(gone.as_str(), ""), (forged.as_str(), "")]);
         assert!(!s.news("2026-12-25"));
+    }
+
+    #[test]
+    fn one_that_stays_here_and_is_cut_short_is_told_and_its_file_is_not_the_first_to_go() {
+        let d = tempfile::tempdir().unwrap();
+        let name = "2026-12-25T100001-stays-1.jsonl";
+        let path = d.path().join(name);
+        std::fs::write(&path, format!("{READ}{READ}{END}")).unwrap();
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        round(&mut s, &mut f).unwrap();
+        assert!(f.kept.is_empty());
+        std::fs::write(&path, format!("{READ}{END}")).unwrap();
+        assert!(s.news("2026-12-25"));
+        round(&mut s, &mut f).unwrap();
+        // Its name, and no line.
+        let told: Vec<_> = f.kept.iter().collect();
+        assert_eq!(told, [(&name.to_owned(), &String::new())]);
+        assert!(!s.news("2026-12-25"));
+        // This computer has the only copy.
+        let server = Server {
+            url: String::new(),
+            since: "2026-12-25".into(),
+            file: d.path().join(FILE),
+        };
+        let size = std::fs::metadata(&path).unwrap().len();
+        assert_eq!(copy(Some(&server), &path, size), Copy::None);
     }
 
     #[test]

@@ -290,6 +290,8 @@ admins get an alert; the recorder calls once a day also when no agent works.
 
 - Whoever has administrator rights can stop the recorder. The recording then has no end line, and `check` says so. With
   the copy on the server, what arrived before that stays; the last seconds and everything after are not recorded.
+- The server does not know of a recording that stays on the computer. Whoever has administrator rights can stop the recorder,
+  and then delete or shorten such a recording before the recorder runs again, and nobody is told.
 - In a cloud sandbox the agent usually has administrator rights itself. The copy on the server is then what counts.
 - Where only system calls can be watched (such as Claude Code on the web), what a program does through `io_uring` or with
   32-bit calls is not seen; the use of `io_uring` is reported as missing events. In that sandbox 29 of the 33 actions were

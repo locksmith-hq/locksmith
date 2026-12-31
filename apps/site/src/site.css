@@ -392,6 +392,29 @@
   }
   @keyframes app-revoke { 0% { box-shadow: 0 0 0 0 var(--destructive-weak), var(--shadow-md); } 30% { box-shadow: 0 0 0 10px var(--destructive-weak), var(--shadow-md); } 100% { box-shadow: 0 0 0 0 transparent, var(--shadow-md); } }
   .app-open { display: grid; align-content: start; gap: 12px; padding: 20px; }
+  /* The product: the list of what people do, beside the console page of the line that is pressed (Walkthrough.tsx). */
+  .walk { display: grid; gap: 24px; }
+  .walk-list { display: grid; align-content: start; border-top: 1px solid var(--border); }
+  .walk-list li { border-bottom: 1px solid var(--border); }
+  .walk-list button { display: block; width: 100%; min-height: 52px; padding: 14px 0; color: var(--ink-soft); text-align: left; cursor: pointer; transition: color var(--duration-fast) var(--ease-out); }
+  .walk-list button:hover { color: var(--foreground); }
+  .walk-list button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+  .walk-list strong { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 18px; line-height: 24px; font-weight: 500; }
+  .walk-list [aria-pressed="true"] strong { color: var(--brand-text); }
+  .walk-text { display: none; margin-top: 8px; font-size: 16px; line-height: 24px; text-wrap: pretty; }
+  .walk-list [aria-pressed="true"] .walk-text { display: block; }
+  .walk-view { order: -1; min-width: 0; }
+  .walk-window { position: relative; overflow: hidden; height: 440px; border: 1px solid var(--input); border-radius: 8px; background: var(--background); box-shadow: var(--shadow-md); }
+  .walk-shot { position: absolute; inset: 0; opacity: 0; transition: opacity 0.2s var(--ease-out); }
+  .walk-shot[data-shown] { opacity: 1; }
+  .walk-shot iframe { display: block; border: 0; transform-origin: 0 0; pointer-events: none; }
+  .walk-note { margin-top: 12px; font-size: 14px; line-height: 20px; color: var(--ink-soft); }
+  @media (prefers-reduced-motion: reduce) { .walk-shot { transition: none; } }
+  @media (min-width: 1024px) {
+    .walk { grid-template-columns: minmax(0, 4fr) minmax(0, 9fr); gap: 40px; }
+    .walk-view { order: 0; }
+    .walk-window { height: clamp(460px, 100svh - 330px, 600px); }
+  }
   @media (min-width: 1024px) { #product .head { margin-bottom: 24px; } #product .head p { margin-top: 8px; } }
   .app-open-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
   .app-open > * { min-width: 0; }
@@ -872,8 +895,8 @@
   @media (max-width: 639px) {
     .hero-agents { gap: 14px; }
     /* A section on a phone is two screens at most: the cards and lists close up. */
-    /* The four longest stand on two screens (Why a little under), so the screen after one never starts mid-section. */
-    #mcp, #platform, #open { --h: 2; }
+    /* The longest stand on two screens (Why a little under), so the screen after one never starts mid-section. */
+    #mcp, #open { --h: 2; }
     #why { --h: 1.9; }
     .tiers { gap: 24px; }
     .tiers h3 { font-size: 22px; line-height: 28px; }

@@ -17,8 +17,8 @@ import { path } from "../path";
 // Sections of the home page, then the pages of their own. Every link starts at the root so it works from any page.
 const LINKS = [
   ["Why", "/#why"],
+  ["Console", "/#console"],
   ["How agents act", "/#ways"],
-  ["Platform", "/#platform"],
   ["Security", "/#security"],
   ["Open source", "/#open"],
   ["Products", "/products/"],

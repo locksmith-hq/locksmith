@@ -67,10 +67,11 @@ test("a team organization: create, invite and accept, rename, remove a member, d
 
   // Bob is signed in when he opens a second invite: it asks him first instead of joining at once.
   const again = await inviteBob();
-  await bobPage.goto("about:blank");
-  await bobPage.goto(again);
-  await expect(bobPage.getByRole("button", { name: `Join ${name}` })).toBeVisible();
-  await expect(bobPage.getByRole("button", { name: "Not now" })).toBeVisible();
+  // In a tab of its own: the first one reloads by itself once it finds out that he was removed.
+  const secondTab = await bob.newPage();
+  await secondTab.goto(again);
+  await expect(secondTab.getByRole("button", { name: `Join ${name}` })).toBeVisible();
+  await expect(secondTab.getByRole("button", { name: "Not now" })).toBeVisible();
   await bob.close();
   await reload(page);
 

@@ -7,7 +7,7 @@ import { Button } from "@locksmith-hq/ui/button";
 import { PagerBar } from "@locksmith-hq/ui/pager-bar";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { CircleAlert, CircleDashed, FilePen, Globe, KeyRound, Send, Terminal, type LucideIcon } from "lucide-react";
-import { saidOf, type Pause } from "./pauses";
+import { pausesAbove, saidOf, type Pause } from "./pauses";
 import type { Conversation, Part } from "./recordings-conversations";
 import { plain } from "./recordings-model";
 import { home, nameOf } from "./recordings-moments";
@@ -120,7 +120,7 @@ const SIZES = [10, 25, 50];
 export const FIRST_PAGE: At = { page: 1, size: 25 };
 
 /** The time now, a few times a minute while `on`. */
-function useNow(on: boolean): number {
+export function useNow(on: boolean): number {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!on) return;
@@ -137,10 +137,6 @@ const ROOM = {
   alone: { activity: "@max-[860px]:hidden", duration: "@max-[740px]:hidden" },
 };
 
-/** Those after the last of `r`, and before the last of the `newer` row above it. */
-const pausesBetween = (all: Pause[] | undefined, r: Listed, newer?: Listed) =>
-  (all ?? []).filter((p) => p.from >= Date.parse(r.last_at) && (!newer || p.from < Date.parse(newer.last_at)));
-
 /** Where nothing was recorded, because the user had quit the app. */
 const PausedRow = ({ pauses }: { pauses: Pause[] }) => (
   <TableRow className="bg-muted/50 hover:bg-muted/50">
@@ -156,8 +152,9 @@ const PausedRow = ({ pauses }: { pauses: Pause[] }) => (
 );
 
 export interface RecordingsTableProps<R extends Listed> {
-  /** All that are loaded. The one that was active last comes first. */
+  /** All that are loaded. The one that was active last comes first, unless they are `ordered` already. */
   rows: Conversation<R>[];
+  ordered?: boolean;
   at: At;
   onAt: (at: At) => void;
   /** Opens one. With `href` its name is a link, and this only prepares that. */
@@ -175,12 +172,16 @@ export interface RecordingsTableProps<R extends Listed> {
 
 export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
   const { at, machine, href, noun = "recordings" } = p;
-  const rows = useMemo(() => [...p.rows].sort((a, b) => Date.parse(b.last_at) - Date.parse(a.last_at)), [p.rows]);
+  const rows = useMemo(
+    () => (p.ordered ? p.rows : [...p.rows].sort((a, b) => Date.parse(b.last_at) - Date.parse(a.last_at))),
+    [p.rows, p.ordered],
+  );
   const now = useNow(rows.some((r) => ["recording", "idle"].includes(stateOf(r))));
   const pages = Math.max(1, Math.ceil(rows.length / at.size));
   // A filter can leave fewer pages than the one that was open.
   const page = Math.min(at.page, pages);
   const shown = rows.slice((page - 1) * at.size, page * at.size);
+  const paused = useMemo(() => pausesAbove(rows, p.pauses), [rows, p.pauses]);
   const room = ROOM[machine ? "machine" : "alone"];
   const press = (e: MouseEvent<HTMLElement>, r: Conversation<R>) => {
     // What is in the row does something of its own, and a text that is being selected is no press.
@@ -204,7 +205,7 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {shown.map((r, n) => {
+          {shown.map((r) => {
             const name = calledOf(r);
             const project = plain(projectOf(r));
             const state = stateOf(r, now / 1000);
@@ -227,12 +228,10 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
               r.matches?.[0] && <MatchLine key="match" m={r.matches[0]} />,
             ].filter(Boolean);
             const look = "line-clamp-2 text-left font-medium whitespace-normal wrap-anywhere";
-            const newer = rows[(page - 1) * at.size + n - 1];
-            const paused = pausesBetween(p.pauses, r, newer);
             return (
               <Fragment key={r.key}>
-                {paused.length > 0 && <PausedRow pauses={paused} />}
-                <TableRow className="cursor-pointer" onClick={(e) => press(e, r)}>
+                {paused.has(r.key) && <PausedRow pauses={paused.get(r.key)!} />}
+                <TableRow data-row={r.key} className="cursor-pointer" onClick={(e) => press(e, r)}>
                   <TableCell>
                     <div className={`flex min-w-44 gap-2.5 ${under.length ? "items-start" : "items-center"}`}>
                       <AgentIcon agent={r.agent} />

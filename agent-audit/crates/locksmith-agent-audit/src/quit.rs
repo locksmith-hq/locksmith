@@ -28,6 +28,8 @@ const PAUSES: &str = "pauses.json";
 const MOST_PAUSES: usize = 500;
 /// How long a recorder that the system started waits for the app before it ends again.
 const FOR_THE_APP: Duration = Duration::from_secs(10);
+/// How long the app waits, as it quits, until it is known who started it. It waits a second longer (`open.rs`).
+const TO_LOOK: Duration = Duration::from_secs(4);
 
 /// What a recorder ends with when the user quit the app, so that the system does not start it again by itself.
 pub const ENDED: u8 = if cfg!(target_os = "macos") {
@@ -235,7 +237,16 @@ pub fn opened(pid: u32) -> Option<u64> {
 }
 
 pub fn quits(id: u64) -> bool {
-    let pid = apps().open.iter().find(|a| a.id == id).map(|a| a.pid);
+    let app = |a: &App| (a.id == id).then_some((a.pid, a.by_agent.is_some()));
+    // An app that opened a moment ago: who started it is not told yet, on a busy Mac.
+    let began = Instant::now();
+    let pid = loop {
+        match apps().open.iter().find_map(app) {
+            Some((_, false)) if began.elapsed() < TO_LOOK => {}
+            found => break found.map(|(pid, _)| pid),
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
     // Once more: it may have been given other code since it opened.
     pid.is_some_and(is_app) && apps().quits(id)
 }

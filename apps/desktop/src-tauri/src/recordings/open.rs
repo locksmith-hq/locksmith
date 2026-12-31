@@ -18,8 +18,8 @@ use std::time::Duration;
 /// An update of the recorder ends the connection. How long until the first try to have it back, and how many there are.
 const FIRST_WAIT: Duration = Duration::from_secs(1);
 const TRIES: u32 = 6;
-/// How long the app waits, as it quits, for the recorder to hear it.
-const PATIENCE: Duration = Duration::from_secs(2);
+/// How long the app waits, as it quits, for the recorder to hear it: at once, unless the app was only just opened.
+const PATIENCE: Duration = Duration::from_secs(5);
 const WHY_STOP: &str = "Locksmith wants to stop recording what agents do while it is closed.";
 
 struct Line {

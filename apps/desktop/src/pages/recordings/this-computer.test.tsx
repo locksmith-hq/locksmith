@@ -28,7 +28,7 @@ beforeEach(() => {
   localStorage.clear();
   mockApp((command: string, args?: unknown) => {
     calls.push({ command, args });
-    if (command === "plugin:recordings|recordings_list") return [];
+    if (command === "plugin:recordings|recordings_list") return { token: "1", order: [], rows: {} };
     if (command === "plugin:recordings|recorder_here") return here;
     if (command.startsWith("plugin:recordings|recorder_here_")) {
       if (hereFails) throw { kind: "denied", message: hereFails };

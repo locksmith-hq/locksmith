@@ -7,24 +7,24 @@
 //!
 //! One thread follows the files and writes. [`crate::asked`] answers from it.
 use crate::{Fail, local, safe};
-use agent_audit_core::names::{SENT, names_of, was_read};
+use agent_audit_core::names::{FILE, SENT, SITE, names_of, was_read};
 use agent_audit_core::secret::is_temporary;
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, params};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 const NAME: &str = "index.sqlite";
 /// Another number makes the database anew. Raise it with every change of [`TABLES`] or of what is put in them.
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 /// How much of a recording is put in at once: what a recorder that is killed does again.
 const AT_ONCE: u64 = 32 << 20;
-/// Between two looks while an app follows, and while none does.
+/// What is written within this time is put in together, while an app follows and while none does.
 const SOON: Duration = Duration::from_millis(200);
 const LATER: Duration = Duration::from_secs(5);
 /// Steps of one temporary file, and characters of a command line: an agent's shell gets whole scripts.
@@ -106,8 +106,52 @@ CREATE INDEX step_path ON step (recording, path) WHERE path IS NOT NULL;
 CREATE INDEX step_file ON step (file) WHERE file IS NOT NULL;
 ";
 
+/// What version 3 has more, so that an index of version 2 needs no recording read again.
+/// `talk`: a conversation of an account, which can be in many recordings, with its counts ready: nobody counts them for an
+/// answer. A part without a conversation has one of its own. `by_hook`, `by_log`, `by_model`: calls that ran a command, by
+/// who told of them, and `calls` is how many told of any.
+/// `part.changed`: the `state.revision` with which something last changed that the part's row says. `state.made` tells this
+/// database from another one, whose revisions say nothing here.
+const TALKS: &str = "
+CREATE TABLE talk (
+    id INTEGER PRIMARY KEY, user TEXT NOT NULL, conversation TEXT NOT NULL, files INTEGER NOT NULL DEFAULT 0,
+    files_read INTEGER NOT NULL DEFAULT 0, sites INTEGER NOT NULL DEFAULT 0, by_hook INTEGER NOT NULL DEFAULT 0,
+    by_log INTEGER NOT NULL DEFAULT 0, by_model INTEGER NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE UNIQUE INDEX talk_of ON talk (user, conversation) WHERE conversation <> '';
+ALTER TABLE part ADD COLUMN talk INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE part ADD COLUMN changed INTEGER NOT NULL DEFAULT 1;
+CREATE INDEX part_talk ON part (talk);
+CREATE INDEX part_changed ON part (changed);
+CREATE INDEX file_recording ON file (recording);
+CREATE TABLE state (made TEXT NOT NULL, revision INTEGER NOT NULL) STRICT;
+INSERT INTO state VALUES (lower(hex(randomblob(8))), 1);
+INSERT INTO talk (user, conversation) SELECT DISTINCT r.user, p.conversation
+    FROM part p JOIN recording r ON r.id = p.recording WHERE p.conversation <> '';
+UPDATE part SET talk = (SELECT t.id FROM talk t JOIN recording r ON r.user = t.user
+    WHERE r.id = part.recording AND t.conversation = part.conversation) WHERE conversation <> '';
+INSERT INTO talk (id, user, conversation) SELECT -p.id, r.user, ''
+    FROM part p JOIN recording r ON r.id = p.recording WHERE p.conversation = '';
+UPDATE part SET talk = -id WHERE conversation = '';
+";
+
+/// Counts a conversation anew, over all its parts. Every other change adds what is new.
+const COUNT: &str = "
+UPDATE talk SET
+    files = (SELECT count(DISTINCT s.name) FROM part p JOIN seen s ON s.part = p.id WHERE p.talk = talk.id AND s.kind = 'file'),
+    files_read = (SELECT count(DISTINCT s.name) FROM part p JOIN seen s ON s.part = p.id WHERE p.talk = talk.id AND s.kind = 'read'),
+    sites = (SELECT count(DISTINCT s.name) FROM part p JOIN seen s ON s.part = p.id WHERE p.talk = talk.id AND s.kind = 'site'),
+    (by_hook, by_log, by_model, calls) = (
+        SELECT count(DISTINCT c.id) FILTER (WHERE c.command AND c.source NOT IN ('log', 'model')),
+            count(DISTINCT c.id) FILTER (WHERE c.command AND c.source = 'log'),
+            count(DISTINCT c.id) FILTER (WHERE c.command AND c.source = 'model'), count(*)
+        FROM part p JOIN call c ON c.part = p.id WHERE p.talk = talk.id AND c.source <> 'answer')
+WHERE ?1 IS NULL OR id = ?1";
+
 /// Wakes the thread. None when it does not run, as in `run`.
 static WAKE: Mutex<Option<SyncSender<()>>> = Mutex::new(None);
+/// Whether somebody asked since the last look, who does not wait for more to come.
+static ASKED: AtomicBool = AtomicBool::new(false);
 /// Recordings that it has not read to their end yet.
 static LEFT: AtomicUsize = AtomicUsize::new(0);
 
@@ -133,6 +177,12 @@ pub fn wake() -> bool {
     // It has one waiting already when this is full.
     wake.as_ref()
         .is_some_and(|w| !matches!(w.try_send(()), Err(TrySendError::Disconnected(()))))
+}
+
+/// The same for one who asks: another program of ours may have recorded something, and says nothing here.
+pub fn asked() {
+    ASKED.store(true, Ordering::Relaxed);
+    wake();
 }
 
 /// Something was added to a recording of this account. Who follows hears of it once it is in the database.
@@ -174,16 +224,21 @@ fn follow(folder: &Path, woken: &Receiver<()>) {
             continue;
         }
         wrong = 0;
-        std::thread::sleep(SOON);
-        // Without anybody who follows, now and then is enough. One who begins to wakes this too.
-        let until = Instant::now() + LATER;
-        while !until.saturating_duration_since(Instant::now()).is_zero() {
-            match woken.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                Ok(()) if local::followed() => break,
+        // Nothing is looked for on a timer: who writes, deletes or asks wakes this.
+        if woken.recv().is_err() {
+            return;
+        }
+        let began = Instant::now();
+        loop {
+            let hurry = local::followed() || ASKED.load(Ordering::Relaxed);
+            let left = if hurry { SOON } else { LATER }.saturating_sub(began.elapsed());
+            match woken.recv_timeout(left) {
                 Err(RecvTimeoutError::Disconnected) => return,
-                _ => {}
+                Err(RecvTimeoutError::Timeout) => break,
+                Ok(()) => {}
             }
         }
+        ASKED.store(false, Ordering::Relaxed);
     }
 }
 
@@ -221,6 +276,9 @@ struct Reading<'a> {
     db: &'a Connection,
     id: i64,
     part: i64,
+    /// The `talk` of `part`, and every one that something was added to.
+    talk: i64,
+    touched: BTreeSet<i64>,
     read: u64,
     /// Where the line begins that is put in now.
     begins: u64,
@@ -259,6 +317,13 @@ impl Index {
         if version == 0 {
             let t = db.transaction()?;
             t.execute_batch(TABLES)?;
+            t.execute_batch(TALKS)?;
+            t.pragma_update(None, "user_version", VERSION)?;
+            t.commit()?;
+        } else if version == 2 {
+            let t = db.transaction()?;
+            t.execute_batch(TALKS)?;
+            t.execute(COUNT, [None::<i64>])?;
             t.pragma_update(None, "user_version", VERSION)?;
             t.commit()?;
         } else if version != VERSION {
@@ -294,8 +359,7 @@ impl Index {
         for (id, name, read, user) in &known {
             // One that is shorter than before is another one.
             if names.get(name.as_str()).is_none_or(|size| size < read) {
-                self.db
-                    .execute("DELETE FROM recording WHERE id = ?", [id])?;
+                self.delete(*id)?;
                 fewer.insert(user.clone());
             }
         }
@@ -320,6 +384,24 @@ impl Index {
         Ok(())
     }
 
+    fn delete(&mut self, recording: i64) -> Result<(), Fail> {
+        let t = self.db.transaction()?;
+        let talks: Vec<i64> = t
+            .prepare_cached("SELECT DISTINCT talk FROM part WHERE recording = ?")?
+            .query_map([recording], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        t.execute("DELETE FROM recording WHERE id = ?", [recording])?;
+        for talk in &talks {
+            // Its other recordings count what they have without this one.
+            if !without_parts(&t, *talk)? {
+                t.prepare_cached(COUNT)?.execute([talk])?;
+            }
+        }
+        changed(&t, recording, talks)?;
+        t.commit()?;
+        Ok(())
+    }
+
     /// Puts in the next lines of one recording, `most` bytes and the rest of a line. True when there are more.
     fn add(&mut self, folder: &Path, name: &str, size: u64, most: u64) -> Result<bool, Fail> {
         // It may be deleted by now.
@@ -336,12 +418,15 @@ impl Index {
                     db: &t,
                     id: r.get(0)?,
                     part: r.get(1)?,
+                    talk: 0,
+                    touched: BTreeSet::new(),
                     read: r.get(2)?,
                     begins: 0,
                     lines: r.get(3)?,
                     times: None,
                 })
             })?;
+        r.at_talk()?;
         let from = r.read;
         file.seek(SeekFrom::Start(from))?;
         let mut file = BufReader::with_capacity(1 << 18, file);
@@ -364,6 +449,8 @@ impl Index {
         let done = (r.read, r.lines, r.part, r.id);
         t.prepare_cached("UPDATE recording SET read = ?, lines = ?, now = ? WHERE id = ?")?
             .execute(done)?;
+        let touched = std::mem::take(&mut r.touched);
+        changed(&t, done.3, touched)?;
         t.commit()?;
         Ok(more)
     }
@@ -377,6 +464,7 @@ impl Reading<'_> {
     fn line(&mut self, line: &str) -> rusqlite::Result<()> {
         if self.part == 0 {
             self.part = self.new_part("")?;
+            self.at_talk()?;
         }
         let told = telling(line);
         let step = is_step(line);
@@ -410,9 +498,72 @@ impl Reading<'_> {
 
     fn new_part(&self, conversation: &str) -> rusqlite::Result<i64> {
         let new = "INSERT INTO part (recording, conversation) VALUES (?, ?)";
-        self.db
+        let part = self
+            .db
             .prepare_cached(new)?
-            .insert(params![self.id, conversation])
+            .insert(params![self.id, conversation])?;
+        self.belongs(part)?;
+        Ok(part)
+    }
+
+    /// Puts a part among the others of its conversation and account, once these are known.
+    fn belongs(&self, part: i64) -> rusqlite::Result<()> {
+        let (user, conversation, had): (String, String, i64) = self
+            .db
+            .prepare_cached(
+                "SELECT r.user, p.conversation, p.talk FROM part p JOIN recording r ON r.id = p.recording WHERE p.id = ?",
+            )?
+            .query_row([part], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let of = "SELECT id FROM talk WHERE user = ? AND conversation = ? AND conversation <> ''";
+        let there: Option<i64> = self
+            .db
+            .prepare_cached(of)?
+            .query_row(params![user, conversation], |r| r.get(0))
+            .optional()?;
+        if there == Some(had) {
+            return Ok(());
+        }
+        let alone = "SELECT count(*) = 1 FROM part WHERE talk = ?";
+        let alone = |talk: i64| -> rusqlite::Result<bool> {
+            self.db
+                .prepare_cached(alone)?
+                .query_row([talk], |r| r.get(0))
+        };
+        if there.is_none() && had != 0 && alone(had)? {
+            self.run(
+                "UPDATE talk SET user = ?, conversation = ? WHERE id = ?",
+                params![user, conversation, had],
+            )?;
+            return Ok(());
+        }
+        let talk = match there {
+            Some(talk) => talk,
+            None => self
+                .db
+                .prepare_cached("INSERT INTO talk (user, conversation) VALUES (?, ?)")?
+                .insert(params![user, conversation])?,
+        };
+        self.run("UPDATE part SET talk = ? WHERE id = ?", [talk, part])?;
+        if had != 0 {
+            if !without_parts(self.db, had)? {
+                self.run(COUNT, [had])?;
+            }
+            self.run(COUNT, [talk])?;
+        }
+        Ok(())
+    }
+
+    /// After `part` is another one, or belongs elsewhere.
+    fn at_talk(&mut self) -> rusqlite::Result<()> {
+        let of = "SELECT talk FROM part WHERE id = ?";
+        self.talk = self
+            .db
+            .prepare_cached(of)?
+            .query_row([self.part], |r| r.get(0))
+            .optional()?
+            .unwrap_or_default();
+        self.touched.insert(self.talk);
+        Ok(())
     }
 
     fn keep_times(&mut self) -> rusqlite::Result<()> {
@@ -434,7 +585,8 @@ impl Reading<'_> {
         let named = "UPDATE part SET conversation = ? WHERE recording = ? AND conversation = ''";
         // What the recording has so far is of this one.
         if self.run(named, params![conversation, self.id])? > 0 {
-            return Ok(());
+            self.belongs(self.part)?;
+            return self.at_talk();
         }
         let had = "SELECT id FROM part WHERE recording = ? AND conversation = ?";
         let had = self
@@ -446,14 +598,34 @@ impl Reading<'_> {
             Some(part) => part,
             None => self.new_part(conversation)?,
         };
-        Ok(())
+        self.at_talk()
     }
 
     fn seen(&self, kind: &str, name: &str) -> rusqlite::Result<()> {
-        self.run(
-            "INSERT INTO seen (part, kind, name) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET times = times + 1",
-            params![self.part, kind, name],
-        )?;
+        let new = "INSERT INTO seen (part, kind, name) VALUES (?, ?, ?) ON CONFLICT DO NOTHING";
+        if self.run(new, params![self.part, kind, name])? == 0 {
+            self.run(
+                "UPDATE seen SET times = times + 1 WHERE part = ? AND kind = ? AND name = ?",
+                params![self.part, kind, name],
+            )?;
+            return Ok(());
+        }
+        let count = match kind {
+            FILE => "UPDATE talk SET files = files + 1 WHERE id = ?",
+            "read" => "UPDATE talk SET files_read = files_read + 1 WHERE id = ?",
+            SITE => "UPDATE talk SET sites = sites + 1 WHERE id = ?",
+            _ => return Ok(()),
+        };
+        // Another recording of this conversation may have it.
+        let had = "SELECT EXISTS (SELECT 1 FROM part p JOIN seen s ON s.part = p.id AND s.kind = ? AND s.name = ?
+            WHERE p.talk = ? AND p.id <> ?)";
+        let had: bool = self
+            .db
+            .prepare_cached(had)?
+            .query_row(params![kind, name, self.talk, self.part], |r| r.get(0))?;
+        if !had {
+            self.run(count, [self.talk])?;
+        }
         Ok(())
     }
 
@@ -486,7 +658,7 @@ impl Reading<'_> {
         Ok(Some(name(pid)?.unwrap_or_else(unknown)))
     }
 
-    fn row(&self, row: &Value) -> rusqlite::Result<()> {
+    fn row(&mut self, row: &Value) -> rusqlite::Result<()> {
         let text = |key: &str| row[key].as_str().unwrap_or_default();
         let t = row["t"].as_u64().unwrap_or_default();
         let names = names_of(row);
@@ -502,6 +674,15 @@ impl Reading<'_> {
                     "UPDATE recording SET agent = ?, folder = ?, user = ? WHERE id = ?",
                     params![text("agent"), text("folder"), text("user"), self.id],
                 )?;
+                let parts: Vec<i64> = self
+                    .db
+                    .prepare_cached("SELECT id FROM part WHERE recording = ?")?
+                    .query_map([self.id], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                for part in parts {
+                    self.belongs(part)?;
+                }
+                self.at_talk()?;
             }
             "secret_read" => {
                 let kind = match (row["refused"] == true, text("by").is_empty()) {
@@ -532,6 +713,13 @@ impl Reading<'_> {
                     "INSERT OR REPLACE INTO title (recording, session, t, title) VALUES (?, ?, ?, ?)",
                     params![self.id, text("session"), t, text("title")],
                 )?;
+                let named = "SELECT DISTINCT talk FROM part WHERE conversation = ?";
+                let named = self
+                    .db
+                    .prepare_cached(named)?
+                    .query_map([text("session")], |r| r.get(0))?
+                    .collect::<rusqlite::Result<Vec<i64>>>()?;
+                self.touched.extend(named);
             }
             "call" => self.call(row, t)?,
             "answer" => {
@@ -604,13 +792,49 @@ impl Reading<'_> {
             "" => "hook",
             source => source,
         };
-        self.run(
+        let command = runs_commands(text("tool"));
+        let new = self.run(
             "INSERT INTO call (part, id, source, command, waits) SELECT ?1, ?2, ?3, ?4,
                 ?5 AND NOT EXISTS (SELECT 1 FROM call WHERE part = ?1 AND id = ?2 AND source = 'answer')
                 AND NOT EXISTS (SELECT 1 FROM part WHERE id = ?1 AND NOT turn AND told >= ?6)
              ON CONFLICT DO NOTHING",
-            params![self.part, id, source, runs_commands(text("tool")), waits, t],
+            params![self.part, id, source, command, waits, t],
         )?;
+        if new == 0 || source == "answer" {
+            return Ok(());
+        }
+        self.run(
+            "UPDATE talk SET calls = calls + 1 WHERE id = ?",
+            [self.talk],
+        )?;
+        if !command {
+            return Ok(());
+        }
+        let (count, like) = match source {
+            "log" => (
+                "UPDATE talk SET by_log = by_log + 1 WHERE id = ?",
+                "c.source = 'log'",
+            ),
+            "model" => (
+                "UPDATE talk SET by_model = by_model + 1 WHERE id = ?",
+                "c.source = 'model'",
+            ),
+            _ => (
+                "UPDATE talk SET by_hook = by_hook + 1 WHERE id = ?",
+                "c.source NOT IN ('log', 'model')",
+            ),
+        };
+        let had = format!(
+            "SELECT EXISTS (SELECT 1 FROM part p JOIN call c ON c.part = p.id AND c.id = ?1
+             WHERE p.talk = ?2 AND c.command AND {like} AND (p.id <> ?3 OR c.source <> ?4))"
+        );
+        let had: bool = self
+            .db
+            .prepare_cached(&had)?
+            .query_row(params![id, self.talk, self.part, source], |r| r.get(0))?;
+        if !had {
+            self.run(count, [self.talk])?;
+        }
         Ok(())
     }
 
@@ -890,6 +1114,29 @@ impl Reading<'_> {
         )?;
         Ok(())
     }
+}
+
+/// Takes out a conversation that no recording has any more. True when it did.
+fn without_parts(db: &Connection, talk: i64) -> rusqlite::Result<bool> {
+    let none = "DELETE FROM talk WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM part WHERE talk = ?1)";
+    Ok(db.prepare_cached(none)?.execute([talk])? > 0)
+}
+
+/// Notes that the rows of this recording's parts and of those in these conversations are others now.
+fn changed(
+    db: &Connection,
+    recording: i64,
+    talks: impl IntoIterator<Item = i64>,
+) -> rusqlite::Result<()> {
+    let next = "UPDATE state SET revision = revision + 1 RETURNING revision";
+    let now: i64 = db.prepare_cached(next)?.query_row([], |r| r.get(0))?;
+    db.prepare_cached("UPDATE part SET changed = ? WHERE recording = ?")?
+        .execute([now, recording])?;
+    for talk in talks {
+        db.prepare_cached("UPDATE part SET changed = ? WHERE talk = ?")?
+            .execute([now, talk])?;
+    }
+    Ok(())
 }
 
 /// Whether a line says something for the list or a search. Most of a recording is what files and connections held, and

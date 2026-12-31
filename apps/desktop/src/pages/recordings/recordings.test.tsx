@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { mockApp, tell } from "../../app-mock";
 import { Item, OfAgent, Page, recorded, useCount } from ".";
 import { clock } from "../../lib/clock";
+import { told } from "./sample";
 import type { Others } from "./recordings-state";
 import { isMore, readNew, readOn as goOn, type Part } from "./recordings-conversations";
 import { withOlder } from "./recordings-model";
@@ -75,6 +76,11 @@ let recordings: Array<
 let bodies: Record<string, string[]>;
 let listFails: boolean;
 let olderFails: boolean;
+/** The other runs of a conversation cannot be read. */
+let runsFail: boolean;
+/** What the list answers, when that is not all of `recordings`, and the answer that the page said it has each time. */
+let answer: object | undefined;
+let had: unknown[];
 /** What the computer knows of a secret, by recording. */
 let about: (id: string, secret: object) => unknown;
 /** From where older pages were asked for. */
@@ -111,6 +117,9 @@ beforeEach(() => {
   bodies = {};
   listFails = false;
   olderFails = false;
+  runsFail = false;
+  answer = undefined;
+  had = [];
   about = () => null;
   readBack = [];
   here = null;
@@ -139,13 +148,16 @@ beforeEach(() => {
       free.push((args as { free: boolean }).free);
       news.push((args as { local: boolean }).local);
       if (before) asked.push(before);
+      had.push((args as { had?: string }).had);
+      if (answer) return answer;
       if (looking) {
         looked.push(looking);
-        return found ?? recordings.filter((r) => !looking.agent || looking.agent.split("\n").includes(r.agent));
+        if (looking.conversation && runsFail) throw new Error("the recorder is unreachable");
+        return told(found ?? recordings.filter((r) => !looking.agent || looking.agent.split("\n").includes(r.agent)));
       }
       // Two hundred at a time, as the server.
       const from = before ? recordings.findIndex((r) => r.id === before) + 1 : 0;
-      return recordings.slice(from, from + 200);
+      return told(recordings.slice(from, from + 200));
     }
     if (command === "plugin:recordings|recorder_here") return here;
     if (command === "plugin:recordings|recorder_late") {
@@ -411,6 +423,43 @@ test("a row that goes to the top while the user reads there does not take them a
   await tell("live", ["recordings"]);
   await waitFor(async () => expect((await cards())[0]).toBe(read));
   expect(main.scrollTop).toBe(300);
+});
+
+test("the next answer has only the rows that changed, and the others stay", async () => {
+  recordings = [complete, changed, cut];
+  render(<Window />);
+  await waitFor(async () => expect(await cards()).toHaveLength(3));
+  had = [];
+  // The second one is told anew, the first is gone, and one began.
+  const now = { ...changed, last_at: "2026-12-30T12:00:00Z", files: 77 };
+  answer = {
+    token: "2",
+    order: ["3", "1", "2"],
+    rows: { "1": now, "3": { ...complete, id: "rec_new", name: "new.jsonl" } },
+  };
+  await tell("live", ["recordings"]);
+  await waitFor(() => expect(had).toEqual(["1"]));
+  await waitFor(async () => expect((await cards()).some((c) => c.textContent!.includes("77"))).toBe(true));
+  expect(await cards()).toHaveLength(3);
+  answer = { token: "3", order: ["1", "2"], rows: {} };
+  await tell("live", ["recordings"]);
+  await waitFor(async () => expect(await cards()).toHaveLength(2));
+  expect(had).toEqual(["1", "2"]);
+});
+
+test("the older runs of a conversation are asked for again when they could not be read", async () => {
+  const talk = { conversation: { body: "talk", count: 2 }, computer_id: "rcc_1", user: "dana" };
+  const newest = { ...complete, ...talk };
+  recordings = [newest];
+  runsFail = true;
+  const first = render(<Window at="recordings/rec_1" />);
+  expect(await screen.findByText("Created")).toBeVisible();
+  expect(await screen.findByText("the recorder is unreachable")).toBeVisible();
+  first.unmount();
+  runsFail = false;
+  looked = [];
+  render(<Window at="recordings/rec_1" />);
+  await waitFor(() => expect(looked).toContainEqual({ conversation: "talk" }));
 });
 
 test("a file that a search found is shown by its name", async () => {
@@ -1630,6 +1679,31 @@ test("a recorder from before it could say how late it is shows no note", async (
   render(<Page go={() => {}} />);
   await cards();
   expect(screen.queryByText(/^This computer is overloaded/)).not.toBeInTheDocument();
+});
+
+test("a Hebrew title and request read from right to left, and what is around them does not", async () => {
+  const title = "מיקום Argo תחת pi api";
+  const request = "תבדוק למה ה-build נכשל";
+  recordings = [{ ...complete, title }, changed];
+  bodies = {
+    rec_1: [
+      jsonl([
+        { t: 1, pid: 1, do: "recording", agent: "Codex", platform: "linux", version: "0" },
+        { t: 2, pid: 1, do: "args", args: ["codex", "exec", request] },
+        { t: 1_000_000, pid: 1, do: "start", child: 5 },
+        { t: 1_100_000, pid: 5, do: "args", args: ["make", "build"] },
+      ]),
+    ],
+  };
+  render(<Window />);
+  await cards();
+  expect(screen.getByRole("button", { name: title })).toHaveAttribute("dir", "rtl");
+  expect(within((await cards())[1]!).getAllByRole("button")[0]).toHaveAttribute("dir", "ltr");
+  await userEvent.click(screen.getByRole("button", { name: title }));
+  const heading = await screen.findByRole("heading", { name: title });
+  expect(within(heading).getByText(title)).toHaveAttribute("dir", "rtl");
+  expect(heading.closest("[dir]")).toBeNull();
+  expect((await screen.findByText(request)).closest("[dir]")).toHaveAttribute("dir", "rtl");
 });
 
 test("a recording that cannot be asked for says why", async () => {

@@ -19,7 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Dropdown, Option } from "../Dropdown";
 import { Asked, asker, byGroup, Groups, Mark, ofWhom, Reason as Why, RequestCard, Story } from "./AccessRequestView";
 import { AskForAccess, lasting, LengthPicker, lengthsUpTo, levelLabel, longestIn, Reason } from "./AskForAccess";
-import type { Project, Secret } from "./data";
+import { account, type Project, type Secret } from "./data";
 import { Head, warn } from "./kit";
 import { accessRequests, send } from "./live";
 import { useLive } from "./live-updates";
@@ -77,6 +77,22 @@ export function matching(rows: readonly AccessRequest[], q: string): AccessReque
   });
 }
 
+/** Who was asked before the others, and when those are asked too. */
+function askedFirst(r: AccessRequest): string | null {
+  const name = r.asked_first && r.asked_first_name;
+  if (r.state !== "open" || !name) return null;
+  const me = account.userId;
+  if (!r.others_asked_at)
+    return r.asked_first === me
+      ? "You are their manager. Everyone else who can approve it was asked too"
+      : `Waits for ${name} and everyone else who can approve it`;
+  const who =
+    r.asked_first === me
+      ? "You are asked first, as their manager"
+      : `Waits for ${name}, ${me !== undefined && r.user_id === me ? "your" : "their"} manager`;
+  return `${who}. Everyone else who can approve it is asked ${localDateTime(r.others_asked_at)}`;
+}
+
 /** What the viewer does next, or who does. */
 function nextLine(r: AccessRequest): string | null {
   const nothing = r.state === "draft" || r.state === "open" ? nothingToGive(r) : null;
@@ -87,6 +103,8 @@ function nextLine(r: AccessRequest): string | null {
       : r.can_approve
         ? "Your agent waits for you"
         : "Its user has not sent it yet";
+  const first = askedFirst(r);
+  if (first) return first;
   if (r.state === "open" && !r.can_approve)
     return r.server
       ? "Waits for a steward of the server or an admin of the workspace"

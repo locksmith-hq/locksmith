@@ -53,6 +53,15 @@ export const projectOf = (r: Pick<Found, "folder">) => {
 /** What a recording is called: as its agent calls the conversation, or else by the project. Empty when neither is known. */
 export const titleOf = (r: Pick<Found, "folder" | "title">) => plain(r.title ?? "").trim() || projectOf(r);
 
+const TURNED = /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u;
+
+/** Which way words of the user or of an agent read: a title, a request. From right to left when they begin so, as a browser
+ * has it with `dir="auto"`, and also when most of the words are such: Hebrew about code often begins with an English name. */
+export function readsFrom(text: string): "ltr" | "rtl" {
+  const turned = (text.match(/\p{L}+/gu) ?? []).map((word) => TURNED.test(word));
+  return turned[0] || turned.filter(Boolean).length * 2 > turned.length ? "rtl" : "ltr";
+}
+
 /** "github.com, 2 times" */
 export const timesOf = (n: number) => (n === 1 ? "once" : `${n.toLocaleString("en-US")} times`);
 

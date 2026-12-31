@@ -1069,13 +1069,13 @@ export interface paths {
         };
         /**
          * List requests for access
-         * @description Newest first: the caller's own, their agents', those they answered, and, for a project's admins, an MCP server's stewards and the workspace's owners and admins, those they may answer. An agent's request that its user has not sent on is shown to that user alone.
+         * @description Newest first: the caller's own, their agents', those they answered, and, for a project's admins, an MCP server's stewards, the workspace's owners and admins and a user's manager, those they may answer. An agent's request that its user has not sent on is shown to that user alone.
          */
         get: operations["list_access_requests"];
         put?: never;
         /**
          * Ask for access to secrets, a whole environment or an MCP server, for a while
-         * @description For the caller, and so for the agents that follow them. The project's admins (for an MCP server its stewards) and the workspace's owners and admins are told, and any of them may answer. A request for an MCP server that would open no more tools is refused (`409`). Asking again for what already waits answers the same request (`200`). `404` for a secret or environment the caller does not see, `409` when they have the access already or were denied it in the last hour, `429` with 20 requests waiting.
+         * @description For the caller, and so for the agents that follow them. The project's admins (for an MCP server its stewards) and the workspace's owners and admins may answer. Where the workspace knows who the caller's manager is and they may use it themselves (never production, a restricted secret or `destructive`), the manager may too and is asked first, the others after four hours; otherwise everyone who may answer is asked at once. A request for an MCP server that would open no more tools is refused (`409`). Asking again for what already waits answers the same request (`200`). `404` for a secret or environment the caller does not see, `409` when they have the access already or were denied it in the last hour, `429` with 20 requests waiting.
          */
         post: operations["create_access_request"];
         delete?: never;
@@ -1112,7 +1112,7 @@ export interface paths {
         put?: never;
         /**
          * Approve or deny a request for access
-         * @description By a project's admin (for an MCP server one of its stewards) or a workspace owner or admin, and never by the user it is for; an agent's own user approves it when they have the access themselves. The access starts at once, is for exactly what was asked, and ends after `minutes`, or the time asked for. Approving access to production, or to an MCP server's `destructive` tools, takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). `409` when it was answered already.
+         * @description By a project's admin (for an MCP server one of its stewards), a workspace owner or admin, or the manager of the user it is for where they may use it themselves outside production, and never by the user it is for; an agent's own user approves it when they have the access themselves. The access starts at once, is for exactly what was asked, and ends after `minutes`, or the time asked for. Approving access to production, or to an MCP server's `destructive` tools, takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). `409` when it was answered already.
          */
         post: operations["decide_access_request"];
         delete?: never;
@@ -5811,7 +5811,10 @@ export interface components {
             /** @description The agent that asked. The access is this agent's alone. */
             agent_id?: string | null;
             agent_name?: string | null;
-            /** @description Why whoever approved it was allowed to: `own_agent`, `project_admin`, `steward` (of the MCP server) or `owner`. */
+            /** @description Public id of the user's manager, when they were asked before the others who may answer. Only while the request waits. */
+            asked_first?: string | null;
+            asked_first_name?: string | null;
+            /** @description Why whoever approved it was allowed to: `own_agent`, `manager` (of the user it is for), `project_admin`, `steward` (of the MCP server) or `owner`. */
             basis?: string | null;
             /** @description Whether the caller may approve it now. */
             can_approve: boolean;
@@ -5870,6 +5873,11 @@ export interface components {
             needs_code: boolean;
             /** @description What they wrote with the answer. */
             note: string;
+            /**
+             * Format: date-time
+             * @description When the others are asked too; unset when they were already. Only while the request waits.
+             */
+            others_asked_at?: string | null;
             /** @description The environment is production now. */
             production: boolean;
             /** @description Where the secrets are; unset for an MCP server. */
@@ -10492,7 +10500,10 @@ export interface components {
                 /** @description The agent that asked. The access is this agent's alone. */
                 agent_id?: string | null;
                 agent_name?: string | null;
-                /** @description Why whoever approved it was allowed to: `own_agent`, `project_admin`, `steward` (of the MCP server) or `owner`. */
+                /** @description Public id of the user's manager, when they were asked before the others who may answer. Only while the request waits. */
+                asked_first?: string | null;
+                asked_first_name?: string | null;
+                /** @description Why whoever approved it was allowed to: `own_agent`, `manager` (of the user it is for), `project_admin`, `steward` (of the MCP server) or `owner`. */
                 basis?: string | null;
                 /** @description Whether the caller may approve it now. */
                 can_approve: boolean;
@@ -10551,6 +10562,11 @@ export interface components {
                 needs_code: boolean;
                 /** @description What they wrote with the answer. */
                 note: string;
+                /**
+                 * Format: date-time
+                 * @description When the others are asked too; unset when they were already. Only while the request waits.
+                 */
+                others_asked_at?: string | null;
                 /** @description The environment is production now. */
                 production: boolean;
                 /** @description Where the secrets are; unset for an MCP server. */

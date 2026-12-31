@@ -67,6 +67,8 @@ export interface Paid {
   inviteGroups?: () => Promise<{ id: string; name: string }[]>;
   /** Roles this build adds to owner, admin and member: the Users list shows who holds one and offers them. */
   memberRoles?: MemberRoles;
+  /** Who a user reports to, on their page under User Management (`userId` is their public id; unset on sample data). */
+  UserManager?: ComponentType<{ email: string; name: string; userId?: string }>;
   /**
    * Moves the workspace on screen to a plan through the API and answers its new entitlements. A dev build registers it
    * while no billing is connected; without it a real workspace's plan cannot be changed from the open console.
@@ -156,6 +158,7 @@ export function registerPaid(more: Partial<Paid>) {
   if (more.projectAccess) paid.projectAccess = more.projectAccess;
   if (more.inviteGroups) paid.inviteGroups = more.inviteGroups;
   if (more.memberRoles) paid.memberRoles = more.memberRoles;
+  if (more.UserManager) paid.UserManager = more.UserManager;
   if (more.changePlan) paid.changePlan = more.changePlan;
   if (more.Banner) paid.Banner = more.Banner;
   if (more.Gate) paid.Gate = more.Gate;

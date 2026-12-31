@@ -53,7 +53,9 @@ never what. It also hears when the Mac begins to tell events late, as one with t
 Beside the recordings is `index.sqlite` (`src/index.rs`), which the recorder writes from their lines: names of files and sites,
 commands, times, what was done with each temporary file that held a secret, and where in a recording each secret was last told
 of, never what a file or a connection held. The app asks it (`src/asked.rs`) for its list, a search, what became of secrets and
-the story of a temporary file, so that nobody reads whole recordings for that. The
+the story of a temporary file, so that nobody reads whole recordings for that. How many files, sites and commands a
+conversation has is counted while its lines are read, never when somebody asks, and `changes` answers with only the recordings
+that are other than before. The recorder looks at a recording when it wrote to one, never on a timer. The
 recordings stay the truth: they are what `check` and the server look at, and a missing or broken index is made from them again.
 
 When the server says that the plan has no recordings, nothing more is sent, and what is recorded until it has them again never

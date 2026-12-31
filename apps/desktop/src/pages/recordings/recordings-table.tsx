@@ -10,7 +10,7 @@ import { CircleAlert, FilePen, Globe, KeyRound, Send, Terminal, type LucideIcon 
 import type { Conversation, Part } from "./recordings-conversations";
 import { plain } from "./recordings-model";
 import { home, nameOf } from "./recordings-moments";
-import { projectOf, timesOf, titleOf, type Did, type Match } from "./recordings-search";
+import { projectOf, readsFrom, timesOf, titleOf, type Did, type Match } from "./recordings-search";
 import { STATUS, activityOf, secretsOf, stateOf } from "./recordings-state";
 import { Amount, Amounts } from "./secret-amount";
 
@@ -213,13 +213,14 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
                     <AgentIcon agent={r.agent} />
                     <div className="min-w-0">
                       {href ? (
-                        <a className={look} title={name} href={href(r)} onClick={() => p.open(r)}>
+                        <a className={look} dir={readsFrom(name)} title={name} href={href(r)} onClick={() => p.open(r)}>
                           {name}
                         </a>
                       ) : (
                         <button
                           type="button"
                           className={`${look} cursor-pointer rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50`}
+                          dir={readsFrom(name)}
                           title={name}
                           onClick={() => p.open(r)}
                         >

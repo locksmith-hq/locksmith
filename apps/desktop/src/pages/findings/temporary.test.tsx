@@ -212,6 +212,15 @@ test("its page tells all that was recorded of the file, and never the secret", a
   expect(saved![0]!.dismissed).toBe(true);
 });
 
+test("a Hebrew title reads from right to left on its page, and a path with Hebrew folders does not", async () => {
+  const file = "~/מסמכים/סודות/.env";
+  saved = [{ ...STRIPE, title: "תיקון החנות", from: file }];
+  findings = [{ ...FINDING, file }];
+  render(<Item go={go} item="temporary-k1" />);
+  expect(await screen.findByRole("button", { name: "תיקון החנות" })).toHaveAttribute("dir", "rtl");
+  expect(await screen.findByRole("button", { name: file })).not.toHaveAttribute("dir");
+});
+
 test("the page of a file that is still there, was moved, or was dismissed", async () => {
   about = { size: 2048, text: null, events: [] };
   render(<Item item="temporary-k2" go={go} />);

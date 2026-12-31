@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import type { AccessRequest } from "@locksmith/control-plane-client";
 import { AccessRequests, matching, whatLine } from "./AccessRequests";
 import { lasting, lengthsUpTo } from "./AskForAccess";
-import { projects, secrets } from "./data";
+import { account, projects, secrets } from "./data";
 import { refreshNow } from "./live-updates";
 import { sampleRequests } from "./sampleRequests";
 
@@ -362,4 +362,37 @@ test("long access shows its date, and only the last day counts down", async () =
   expect(within(long!).getByText("Has access")).toBeVisible();
   expect(within(short!).queryByText("Has access")).toBeNull();
   for (const row of [long!, short!]) expect(within(row).getByText(/^Until /)).toBeVisible();
+});
+
+test("a card says who is asked first and when the others are, to each in their own words", async () => {
+  const asked: AccessRequest = {
+    ...dana,
+    asked_first: "usr_maya",
+    asked_first_name: "Maya Levin",
+    others_asked_at: "2026-12-31T12:48:00Z",
+  };
+  const saved = account.userId;
+  const line = async (viewer: string, r: AccessRequest, said: string | RegExp) => {
+    account.userId = viewer;
+    show([r]);
+    expect(await screen.findByText(said)).toBeVisible();
+    cleanup();
+  };
+  const theirs = { ...asked, can_approve: false, can_deny: false };
+  const later = /Everyone else who can approve it is asked Dec 31, 2026/;
+  try {
+    await line(dana.user_id!, theirs, /^Waits for Maya Levin, your manager\./);
+    await line("usr_maya", asked, /^You are asked first, as their manager\./);
+    await line("usr_admin", asked, /^Waits for Maya Levin, their manager\./);
+    await line("usr_admin", asked, later);
+    // The others were asked, or nobody was asked before them.
+    await line(
+      "usr_admin",
+      { ...asked, others_asked_at: null },
+      "Waits for Maya Levin and everyone else who can approve it",
+    );
+    await line("usr_admin", { ...theirs, asked_first: null, asked_first_name: null }, /Waits for an admin/);
+  } finally {
+    account.userId = saved;
+  }
 });

@@ -120,7 +120,7 @@ beforeEach(() => {
     if (command === "plugin:settings|computer_name") return computer;
     if (command === "plugin:agents|agents") return agents;
     if (command === "plugin:recordings|recorder_here") return recorder;
-    if (command === "plugin:recordings|recordings_list") return [];
+    if (command === "plugin:recordings|recordings_list") return { token: "1", order: [], rows: {} };
     if (command === "plugin:settings|has_billing") return billed;
     if (command === "api" && a.path!.startsWith("/v1/orgs"))
       return { status: orgs.status, body: JSON.stringify(orgs.body) };

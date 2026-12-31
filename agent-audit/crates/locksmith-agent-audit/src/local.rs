@@ -6,7 +6,8 @@
 //! One line is asked, and the answer ends with the connection:
 //! - `list`: `ok`, then a line for each recording: `{"name":…,"size":…,"open":…}`; `open` while it is written
 //! - `read NAME FROM TO`: `ok SIZE`, then those bytes of it
-//! - `recordings {…}`, `working`, `secrets`, `temporary` and `place {…}`: what the index knows (`src/asked.rs`)
+//! - `recordings {…}`, `changes {…}`, `working`, `secrets`, `temporary` and `place {…}`: what the index knows
+//!   (`src/asked.rs`); `changes` has only the recordings that are new or other than in the answer before
 //! - `sends`: `ok yes` or `ok no`, whether this computer also sends its recordings to a server
 //! - `late`: `ok MINUTES`, how late the system tells what happens (`src/late.rs`); `ok 0` when it is on time
 //! - `follow`: `ok`, and the connection stays: a line `written` each time something was added to a recording of this account,

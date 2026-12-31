@@ -68,7 +68,9 @@ Without the server the page goes by the plan it last heard of.
 
 **It is live, without a timer.** `recordings/follow.rs` keeps a connection to the recorder, which says that something was
 written (what was blocked is written too), never what. The part passes that on as the `live` topic `recordings`, at most
-once in two seconds and only while a window can be seen. The list is read again, and an open recording gets only the lines after those it has (`readNew`). What the user looks at does not move.
+once in three seconds and only while a window can be seen. The app keeps the list (`recordings/mirror.rs`) and asks the recorder
+only for the recordings that changed since (`changes`); the page in turn gets only the rows it does not have. An open recording
+gets only the lines after those it has (`readNew`). What the user looks at does not move.
 A recorder from before `follow` says no: then the page reads again when the window comes to the front.
 
 **It says when it is behind.** A Mac with too much to do tells the recorder of events minutes after they happened. Then the

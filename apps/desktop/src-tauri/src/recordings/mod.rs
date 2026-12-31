@@ -12,6 +12,7 @@ mod follow;
 mod guard;
 mod here;
 mod local;
+mod mirror;
 /// What a search finds. This one file of the recorder's crate, without what the rest of it brings.
 #[path = "../../../../../agent-audit/crates/agent-audit-core/src/names.rs"]
 mod names;
@@ -72,6 +73,21 @@ struct Looking {
 }
 
 impl Looking {
+    /// The conversation it asks for, or none for every recording. None when anything else is looked for.
+    fn only_conversation(&self) -> Option<Option<&str>> {
+        let given = |v: &Option<String>| v.as_deref().is_some_and(|v| !v.is_empty());
+        let others = [
+            &self.q,
+            &self.did,
+            &self.agent,
+            &self.project,
+            &self.since,
+            &self.secrets,
+        ];
+        (!others.into_iter().any(given))
+            .then(|| self.conversation.as_deref().filter(|c| !c.is_empty()))
+    }
+
     /// `&q=…&did=…`, encoded, so that nothing in it can become another parameter.
     fn query(&self) -> String {
         let mut url = tauri::Url::parse("https://localhost").expect("a fixed address");
@@ -106,9 +122,9 @@ struct Last {
 /// console. `looking` is what the user searches for; the server checks it.
 ///
 /// `free`: the workspace's plan keeps no recordings, so the server is not asked. Nor is it while this computer is not
-/// connected. `local`: only the recorder here had news. `opened`: the row whose
-/// conversation is asked for.
+/// connected. `local`: only the recorder here had news. `opened`: the row whose conversation is asked for. `had`: the `token` of the answer that the window has, which gets only what is new since.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // They are what the window sends, by name.
 async fn recordings_list<R: Runtime>(
     app: AppHandle<R>,
     session: State<'_, Arc<Session>>,
@@ -117,7 +133,8 @@ async fn recordings_list<R: Runtime>(
     opened: Option<String>,
     free: bool,
     local: bool,
-) -> Result<Value> {
+    had: Option<String>,
+) -> Result<mirror::News> {
     follow::start(&app);
     let looking = looking.unwrap_or_default();
     let this = here::this_one(&app, &session)?;
@@ -134,11 +151,8 @@ async fn recordings_list<R: Runtime>(
         let Some(this) = on_server else {
             // One that sends to somewhere else has its recordings there.
             let ours = free || local::sends() == Some(false);
-            return Ok(Value::Array(if ours {
-                here("here", before)?
-            } else {
-                vec![]
-            }));
+            let rows = if ours { here("here", before)? } else { vec![] };
+            return Ok(mirror::tell(had.as_deref(), rows));
         };
         let query = looking.query();
         let path = format!("/v1/recordings?computer={}{query}", public_id(&this.id)?);
@@ -175,7 +189,7 @@ async fn recordings_list<R: Runtime>(
             &server,
             news,
         )?;
-        Ok(Value::Array(all))
+        Ok(mirror::tell(had.as_deref(), all))
     })
     .await
 }

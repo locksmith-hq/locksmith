@@ -7,6 +7,7 @@
 //! once no such recorder is installed any more.
 
 use super::Looking;
+use super::mirror;
 use super::names::{FAILED, FILE, Found, KINDS, SENT, SITE, found, was_read};
 use super::temporary::Temporary;
 use crate::error::{Kind, Result, err};
@@ -334,7 +335,8 @@ impl Turn {
 
 /// By id. A recording is read once, and then only what was added to it.
 pub type All = HashMap<String, Known>;
-static ALL: Mutex<Option<All>> = Mutex::new(None);
+pub type Kept = Mutex<Option<All>>;
+static ALL: Kept = Mutex::new(None);
 
 #[derive(Deserialize)]
 struct File {
@@ -393,10 +395,23 @@ pub fn list(
     most: usize,
     looking: &Looking,
 ) -> Result<Vec<Value>> {
-    let mut rows = {
-        let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
-        let all = all.get_or_insert_default();
-        list_at(Path::new(SOCKET), all, computer, before, most, looking)?
+    let kept = match looking.only_conversation() {
+        Some(talk) => {
+            if let Some(before) = before {
+                good_id(before)?;
+            }
+            mirror::with(|m| m.list(before, most, talk))?
+        }
+        // A search is the index's.
+        None => None,
+    };
+    let mut rows = match kept {
+        Some(mut rows) => {
+            rows.iter_mut()
+                .for_each(|r| r["computer_id"] = computer.into());
+            rows
+        }
+        None => list_at(Path::new(SOCKET), &ALL, computer, before, most, looking)?,
     };
     say(&mut rows, &at_work());
     Ok(rows)
@@ -404,7 +419,7 @@ pub fn list(
 
 fn list_at(
     at: &Path,
-    all: &mut All,
+    all: &Kept,
     computer: &str,
     before: Option<&str>,
     most: usize,
@@ -422,6 +437,9 @@ fn list_at(
         }
         return Ok(rows);
     }
+    // Only here: one slow answer of the index must not hold up the others.
+    let mut all = all.lock().unwrap_or_else(PoisonError::into_inner);
+    let all = all.get_or_insert_default();
     // Without a recorder there is nothing to show. The page says what it needs.
     let Some(files) = files_at(at, all)? else {
         return Ok(vec![]);
@@ -488,6 +506,9 @@ pub fn titles(all: &All) -> HashMap<&str, (u64, &str)> {
 
 /// The files of all recordings here, also of those that a search does not find.
 pub fn names() -> Result<HashSet<String>> {
+    if let Some(names) = mirror::with(|m| m.names.clone())? {
+        return Ok(names);
+    }
     let Some(answer) = ask(Path::new(SOCKET), "list")? else {
         return Ok(HashSet::new());
     };
@@ -496,9 +517,9 @@ pub fn names() -> Result<HashSet<String>> {
 
 /// The recordings that are not over, in the words of the list. None when nothing records here.
 pub fn working() -> Result<Option<Vec<Value>>> {
-    let mut rows = {
-        let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
-        working_at(Path::new(SOCKET), all.get_or_insert_default())?
+    let mut rows = match mirror::with(|m| m.working())? {
+        Some(rows) => Some(rows),
+        None => working_at(Path::new(SOCKET), &ALL)?,
     };
     if let Some(rows) = &mut rows {
         let said = at_work();
@@ -570,10 +591,12 @@ fn new_one(a: &AtWork) -> Value {
     })
 }
 
-fn working_at(at: &Path, all: &mut All) -> Result<Option<Vec<Value>>> {
+fn working_at(at: &Path, all: &Kept) -> Result<Option<Vec<Value>>> {
     if let Some(rows) = asked(at, "working", &Value::Null)? {
         return Ok(Some(rows));
     }
+    let mut all = all.lock().unwrap_or_else(PoisonError::into_inner);
+    let all = all.get_or_insert_default();
     let Some(files) = files_at(at, all)? else {
         return Ok(None);
     };
@@ -596,14 +619,15 @@ fn working_at(at: &Path, all: &mut All) -> Result<Option<Vec<Value>>> {
 
 /// What every recording says of its agent and of secrets, the newest first. None when nothing records here.
 pub fn recorded() -> Result<Option<Vec<Value>>> {
-    let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
-    recorded_at(Path::new(SOCKET), all.get_or_insert_default())
+    recorded_at(Path::new(SOCKET), &ALL)
 }
 
-fn recorded_at(at: &Path, all: &mut All) -> Result<Option<Vec<Value>>> {
+fn recorded_at(at: &Path, all: &Kept) -> Result<Option<Vec<Value>>> {
     if let Some(rows) = asked(at, "secrets", &Value::Null)? {
         return Ok(Some(rows));
     }
+    let mut all = all.lock().unwrap_or_else(PoisonError::into_inner);
+    let all = all.get_or_insert_default();
     let Some(files) = files_at(at, all)? else {
         return Ok(None);
     };
@@ -1494,7 +1518,7 @@ pub mod tests {
             f.write_all(text.as_bytes()).unwrap();
         }
 
-        fn list(&self, all: &mut All, looking: Value) -> Vec<Value> {
+        fn list(&self, all: &Kept, looking: Value) -> Vec<Value> {
             let looking = serde_json::from_value(looking).unwrap();
             list_at(&self.at(), all, "rcc_1", None, LISTED, &looking).unwrap()
         }
@@ -1554,7 +1578,7 @@ pub mod tests {
     #[test]
     fn a_recording_reads_as_the_server_would_tell_it() {
         let f = two("told");
-        let list = f.list(&mut All::new(), json!({}));
+        let list = f.list(&Kept::default(), json!({}));
         assert_eq!(ids(&list), [B, A]);
         let a = &list[1];
         assert_eq!(a["agent"], "Codex");
@@ -1604,7 +1628,7 @@ pub mod tests {
                 sent("127.0.0.1:80", json!(["/p/other"])),
             ],
         );
-        let row = &f.list(&mut All::new(), json!({}))[0];
+        let row = &f.list(&Kept::default(), json!({}))[0];
         assert_eq!(
             row["secret_reads"],
             json!(["/p/.env", "/tmp/a", "/tmp/stays"])
@@ -1733,7 +1757,7 @@ pub mod tests {
                 ("secrets null", "ok 0\n"),
             ],
         );
-        let all = &mut All::new();
+        let all = &Kept::default();
         let looking = Looking {
             q: Some("x\ny".into()),
             ..Looking::default()
@@ -1804,13 +1828,13 @@ pub mod tests {
                 call("shell", "5", "model"),
             ],
         );
-        let list = f.list(&mut All::new(), json!({}));
+        let list = f.list(&Kept::default(), json!({}));
         assert_eq!((list.len(), &list[0]["commands"]), (2, &json!(3)));
         assert_eq!(list[1]["commands"], 3);
         // An agent that does not say which tools it calls is not made to say none.
         let quiet = two("quiet");
         assert_eq!(
-            quiet.list(&mut All::new(), json!({}))[0]["commands"],
+            quiet.list(&Kept::default(), json!({}))[0]["commands"],
             Value::Null
         );
     }
@@ -1818,11 +1842,11 @@ pub mod tests {
     #[test]
     fn an_agent_works_until_it_says_it_is_done_or_its_tools_answered() {
         let f = Fake::new("works");
-        let mut all = All::new();
-        let mut now = |rows: &[Value]| {
+        let all = Kept::default();
+        let now = |rows: &[Value]| {
             f.write(A, rows);
-            let list = f.list(&mut all, json!({}));
-            let here = working_at(&f.at(), &mut all).unwrap().unwrap();
+            let list = f.list(&all, json!({}));
+            let here = working_at(&f.at(), &all).unwrap().unwrap();
             assert_eq!(here[0]["working"], list[0]["working"]);
             list[0]["working"].clone()
         };
@@ -1853,7 +1877,7 @@ pub mod tests {
         let f = Fake::new("left");
         let says = |t: u64, id: &str| json!({ "t": T + t, "do": "session", "agent": "codex", "session": id });
         f.write(A, &[begun("Codex", "/p"), says(1, "a"), says(2, "b")]);
-        let list = f.list(&mut All::new(), json!({}));
+        let list = f.list(&Kept::default(), json!({}));
         let of = |id: &str| {
             list.iter()
                 .find(|r| r["conversation"]["body"] == id)
@@ -1895,7 +1919,7 @@ pub mod tests {
             rows.map(|r| r + "\n").concat(),
         )
         .unwrap();
-        let all = &mut All::new();
+        let all = &Kept::default();
         let list = f.list(all, json!({ "secrets": "true" }));
         assert_eq!(list[0]["secret_reads"], json!(["/p/.env"]));
         // What the others read is not what the agent read.
@@ -1918,7 +1942,7 @@ pub mod tests {
             .map(|i| json!({ "t": T, "do": "secret_read", "path": format!("/p{i}/.env"), "program": "x" }))
             .collect();
         f.write(A, &rows);
-        let list = f.list(&mut All::new(), json!({}));
+        let list = f.list(&Kept::default(), json!({}));
         assert_eq!(list[0]["secret_reads"].as_array().unwrap().len(), 600);
     }
 
@@ -1948,7 +1972,7 @@ pub mod tests {
             &[says(day, "one"), wrote(day, "/p/c"), wrote(day, "/p/d")],
         );
         f.write("2026-12-25T084640-cline-7", &[begun("Cline", "/p")]);
-        let all = &mut All::new();
+        let all = &Kept::default();
         let list = f.list(all, json!({}));
         assert_eq!(list.iter().filter(|r| r["lost"] == 7).count(), 1);
         let row = |r: &Value| {
@@ -2026,7 +2050,7 @@ pub mod tests {
                 title(3, "two", "Another"),
             ],
         );
-        let all = &mut All::new();
+        let all = &Kept::default();
         assert_eq!(f.list(all, json!({}))[0]["title"], "Fix the invoice totals");
         // Gemini names one when it is started the next time, so the name is in another recording.
         f.write(
@@ -2053,7 +2077,7 @@ pub mod tests {
         let to =
             |host: &str| json!({ "t": T, "do": "connect", "to": "192.0.2.1:443", "host": host });
         f.write(A, &[to("a.test"), to("b.test"), to("b.test"), to("c.test")]);
-        let list = f.list(&mut All::new(), json!({}));
+        let list = f.list(&Kept::default(), json!({}));
         assert_eq!(list[0]["sites"], 3);
         assert_eq!(list[0]["site_names"], json!(["b.test", "a.test", "c.test"]));
     }
@@ -2066,7 +2090,7 @@ pub mod tests {
         let sent = json!({ "t": T + 5_000_000_000, "do": "content", "of": "sent", "name": "evil.test:443", "bytes": 3, "text": "", "holds": ["/p/.env", "/p/key"] });
         let denied = json!({ "t": T, "do": "secret_read", "path": "/etc/shadow", "program": "cat", "refused": true });
         f.write(B, &[read(5), sent, denied, read(3600)]);
-        let all = &mut All::new();
+        let all = &Kept::default();
         let got = recorded_at(&f.at(), all).unwrap().unwrap();
         let ms = T / 1_000_000;
         assert_eq!(
@@ -2095,8 +2119,8 @@ pub mod tests {
     #[test]
     fn a_search_finds_what_the_server_would() {
         let f = two("search");
-        let all = &mut All::new();
-        let mut finds = |looking: Value| ids(&f.list(all, looking)).join(" ");
+        let all = &Kept::default();
+        let finds = |looking: Value| ids(&f.list(all, looking)).join(" ");
         for (looking, found) in [
             (json!({ "q": "GITHUB" }), A),
             (json!({ "q": "invoices" }), A),
@@ -2111,14 +2135,14 @@ pub mod tests {
             assert_eq!(finds(looking.clone()), found, "{looking}");
         }
         assert_eq!(finds(json!({ "secrets": "true" })), format!("{B} {A}"));
-        let hit = f.list(&mut All::new(), json!({ "q": "github" }));
+        let hit = f.list(&Kept::default(), json!({ "q": "github" }));
         assert_eq!(
             hit[0]["matches"],
             json!([{ "kind": "site", "body": "api.github.com", "times": 1 }])
         );
         for bad in [json!({ "did": "nothing" }), json!({ "q": "x".repeat(201) })] {
             let bad = serde_json::from_value(bad).unwrap();
-            let e = list_at(&f.at(), &mut All::new(), "rcc_1", None, 9, &bad).unwrap_err();
+            let e = list_at(&f.at(), &Kept::default(), "rcc_1", None, 9, &bad).unwrap_err();
             assert_eq!(e.kind, Kind::BadRequest);
         }
     }
@@ -2126,7 +2150,7 @@ pub mod tests {
     #[test]
     fn only_what_was_added_is_read_again_and_what_was_deleted_goes() {
         let f = two("added");
-        let all = &mut All::new();
+        let all = &Kept::default();
         f.list(all, json!({}));
         let gave = f.gave.load(Ordering::SeqCst);
         f.list(all, json!({}));
@@ -2144,7 +2168,7 @@ pub mod tests {
         );
         std::fs::remove_file(f.folder.join(format!("{A}{END}"))).unwrap();
         assert_eq!(ids(&f.list(all, json!({}))), [B]);
-        assert_eq!(all.len(), 1);
+        assert_eq!(all.lock().unwrap().as_ref().unwrap().len(), 1);
     }
 
     #[test]
@@ -2152,7 +2176,7 @@ pub mod tests {
         let f = two("older");
         let none = Looking::default();
         let get = |before, most| {
-            let list = list_at(&f.at(), &mut All::new(), "rcc_1", before, most, &none).unwrap();
+            let list = list_at(&f.at(), &Kept::default(), "rcc_1", before, most, &none).unwrap();
             ids(&list).join(" ")
         };
         assert_eq!(get(None, 1), B);
@@ -2236,7 +2260,14 @@ pub mod tests {
     #[test]
     fn without_a_recorder_there_is_no_recording_and_no_id_becomes_a_question() {
         let none = Path::new("/no/such/socket");
-        let list = list_at(none, &mut All::new(), "rcc_1", None, 9, &Looking::default());
+        let list = list_at(
+            none,
+            &Kept::default(),
+            "rcc_1",
+            None,
+            9,
+            &Looking::default(),
+        );
         assert!(list.unwrap().is_empty());
         assert_eq!(
             page_at(none, A, None, 9).unwrap_err().kind,

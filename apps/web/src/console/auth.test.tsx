@@ -712,3 +712,17 @@ test("a workspace closed to this network says so, with Try again and the way to 
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
   for (const f of [again, other, third, signOut]) expect(f).toHaveBeenCalledOnce();
 });
+
+test("an emailed link goes to the issuer with the address filled in, and leaves no address behind", async () => {
+  window.history.replaceState(null, "", "/?start=google&email=sam%40example.com&env=dev");
+  await mk().start();
+  const google = new URL(nav[0]!).searchParams;
+  expect(google.get("kc_idp_hint")).toBe("google");
+  expect(google.get("login_hint")).toBe("sam@example.com");
+  expect(window.location.search).toBe("?env=dev");
+  window.history.replaceState(null, "", "/?start=login&email=sam%40example.com");
+  await mk().start();
+  const any = new URL(nav[1]!).searchParams;
+  expect(any.has("kc_idp_hint")).toBe(false);
+  expect(any.get("login_hint")).toBe("sam@example.com");
+});

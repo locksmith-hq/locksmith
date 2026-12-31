@@ -333,6 +333,11 @@ const TABLE: &[(&str, &str, &str)] = &[
         "Stop and tell the human. This agent can no longer use the workspace's keys.",
     ),
     (
+        "account_suspended",
+        "The account of the person who connected this agent is suspended.",
+        "Stop and tell the human. Signing in again does not help; they can contact Locksmith support.",
+    ),
+    (
         "workspace_deleted",
         "The workspace this agent belongs to was deleted.",
         "Stop and tell the human. Signing in again does not help; calls work again only if an owner restores the workspace.",
@@ -455,6 +460,7 @@ mod tests {
             "unavailable",
             "agent_blocked",
             "member_removed",
+            "account_suspended",
             "workspace_deleted",
             "workspace_held",
             "short_lived_unavailable",

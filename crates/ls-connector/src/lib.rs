@@ -460,6 +460,14 @@ fn http_fail(status: reqwest::StatusCode, body: &[u8], what: &str) -> Error {
             " (the person who connected this agent is no longer a member of this workspace, so it \
              can no longer use the workspace's keys; if you were added back, sign in again)"
         }
+        403 if matches!(
+            error_slug(body).as_str(),
+            "account_suspended" | "account-suspended"
+        ) =>
+        {
+            " (the account of the person who connected this agent is suspended; signing in again does \
+             not help, contact Locksmith support)"
+        }
         403 if error_slug(body) == "workspace_deleted" => {
             " (this workspace was deleted; its agents work again only if an owner restores it)"
         }
@@ -1219,6 +1227,12 @@ mod tests {
                 .contains("no longer a member of this workspace"),
             "{}",
             removed.message
+        );
+        let suspended = super::http_fail(forbidden, br#"{"error":"account_suspended"}"#, "grants");
+        assert!(
+            suspended.message.contains("is suspended"),
+            "{}",
+            suspended.message
         );
         let deleted = super::http_fail(forbidden, br#"{"error":"workspace_deleted"}"#, "grants");
         assert!(

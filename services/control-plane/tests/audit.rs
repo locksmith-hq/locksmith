@@ -1966,7 +1966,7 @@ async fn gateway_reports_agent_sessions_and_reads_pause_and_revoked_tokens() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     assert_eq!(
         r.body,
-        json!({"agents_paused": false, "revoked_jtis": [], "revoked_before": null, "blocked_agents": [], "removed_agents": [], "holds": []})
+        json!({"agents_paused": false, "revoked_jtis": [], "revoked_before": null, "blocked_agents": [], "removed_agents": [], "suspended_agents": [], "holds": []})
     );
 
     // A revoked session is listed by its jti and stays revoked across heartbeats; a pause shows.
@@ -2014,7 +2014,7 @@ async fn gateway_reports_agent_sessions_and_reads_pause_and_revoked_tokens() {
     let r = access(b).await;
     assert_eq!(
         r.body,
-        json!({"agents_paused": false, "revoked_jtis": [], "revoked_before": null, "blocked_agents": [], "removed_agents": [], "holds": []})
+        json!({"agents_paused": false, "revoked_jtis": [], "revoked_before": null, "blocked_agents": [], "removed_agents": [], "suspended_agents": [], "holds": []})
     );
 }
 

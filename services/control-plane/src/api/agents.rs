@@ -1528,6 +1528,8 @@ pub(super) enum Outcome {
     Held,
     /// The person who connected the agent is no longer a member of the workspace: their agents end with them.
     PersonLeft,
+    /// The account of the person who connected the agent is suspended. Its secret stays good for once that is lifted.
+    AccountSuspended,
     /// The MCP client's sign-in reached the workspace's sign-in length ([`super::agent_sign_in`]).
     SignInEnded,
     /// The agent passed its absolute end (`agents.expires_at`): nothing renews it.
@@ -1549,6 +1551,7 @@ impl Outcome {
             Outcome::WrongSecret => "wrong_secret",
             Outcome::Held => "workspace_held",
             Outcome::PersonLeft => "person_not_member",
+            Outcome::AccountSuspended => "account_suspended",
             Outcome::SignInEnded => "sign_in_ended",
             Outcome::Expired => "agent_expired",
             Outcome::AddressNotAllowed => "address_not_allowed",
@@ -1588,6 +1591,7 @@ impl Outcome {
             | Outcome::AddressNotAllowed
             | Outcome::WrongClient => ApiError::unauthenticated(),
             Outcome::Held => held_error(),
+            Outcome::AccountSuspended => ApiError::account_suspended(),
             Outcome::Database(kind) => ApiError::bare(kind),
             Outcome::Internal => ApiError::bare(Kind::Internal),
         }
@@ -1705,15 +1709,22 @@ pub(super) async fn mint_for(
         }
         // A person's agent works only while that person is a member: removing someone (or their
         // directory deactivating them) ends their agents too, whatever grants they still hold.
-        let left = state
+        let (left, suspended) = state
             .db()
             .with_org(org_id, move |c| {
-                Box::pin(async move { crate::agent_rights::person_left(c, agent_id).await })
+                Box::pin(async move {
+                    let left = crate::agent_rights::person_left(&mut *c, agent_id).await?;
+                    let suspended = crate::account_suspension::of_agent(c, agent_id).await?;
+                    Ok::<_, sql::Error>((left, suspended))
+                })
             })
             .await
             .map_err(|e| Outcome::Database(ApiError::from(e).kind))?;
         if left {
             return Err(Outcome::PersonLeft);
+        }
+        if suspended {
+            return Err(Outcome::AccountSuspended);
         }
         // The credential's last use, at most once a minute.
         if let Some(credential) = credential {

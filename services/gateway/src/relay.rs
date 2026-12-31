@@ -494,7 +494,8 @@ struct ErrorBody {
 }
 
 /// The answer to a refused agent token. A paused org is a `403 agents_paused` and a blocked agent
-/// a `403 agent_blocked` (`403 member_removed` when its person left the workspace), so the agent (and `smith doctor`) can say why every call fails until an
+/// a `403 agent_blocked` (`403 member_removed` when its person left the workspace, `403 account_suspended` when their
+/// account is suspended), so the agent (and `smith doctor`) can say why every call fails until an
 /// admin resumes or unblocks it, without signing in again. When the pause and revoke state could not be read the
 /// token may be fine, so the answer is a `503 unavailable` to retry, never one that sends the agent to sign in. Every other
 /// refusal, a revoked session included, is the usual `401 unauthenticated` with no reason.
@@ -506,6 +507,9 @@ pub(crate) fn auth_refused(e: crate::auth::AuthError, request_id: &str) -> Respo
         }
         crate::auth::AuthError::Removed => {
             error(StatusCode::FORBIDDEN, "member_removed", request_id)
+        }
+        crate::auth::AuthError::Suspended => {
+            error(StatusCode::FORBIDDEN, "account_suspended", request_id)
         }
         crate::auth::AuthError::Held => error(StatusCode::FORBIDDEN, "workspace_held", request_id),
         crate::auth::AuthError::AccessUnavailable => try_later(request_id),

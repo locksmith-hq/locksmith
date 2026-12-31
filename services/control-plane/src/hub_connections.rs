@@ -304,7 +304,7 @@ pub async fn add_environment(
 }
 
 /// The active connection behind access token `token`, or `None` for a token that is unknown, expired or revoked, or
-/// whose connection ended. Marks the connection used.
+/// whose connection ended. `403` account-suspended while its user's account is. Marks the connection used.
 pub async fn by_access_token(
     state: &AppState,
     token: &str,
@@ -336,7 +336,11 @@ pub async fn by_access_token(
                         .await?;
                         Ok::<_, ApiError>(Some(conn))
                     }
-                    _ => Ok(None),
+                    Some((conn, false)) => {
+                        crate::account_suspension::refuse(c, conn.user_id).await?;
+                        Ok(None)
+                    }
+                    None => Ok(None),
                 }
             })
         })
@@ -410,9 +414,14 @@ pub async fn rotate(
     let Some(id) = id else {
         return Ok(Rotation::Refused);
     };
-    let Some((conn, true)) = load(c, id).await? else {
+    let Some((conn, active)) = load(c, id).await? else {
         return Ok(Rotation::Refused);
     };
+    if !active {
+        // The app keeps its refresh token, which works again once the suspension is lifted.
+        crate::account_suspension::refuse(c, conn.user_id).await?;
+        return Ok(Rotation::Refused);
+    }
     if client_id.is_some_and(|presented| presented != conn.client_id) {
         return Ok(Rotation::Refused);
     }

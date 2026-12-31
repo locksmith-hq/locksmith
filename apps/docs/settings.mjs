@@ -295,7 +295,7 @@ export const settings = [
     secret: true,
     default: "*image*: `redis://127.0.0.1:6379`, the install's Valkey",
     meaning:
-      "The Redis or Valkey store for short-lived data: the gateway's short-lived credentials, and console sessions, sign-in state and 2FA codes where cookie sign-in is on (`LOCKSMITH_OIDC_CLIENT_ID`). The compose bundle and the Helm chart run Valkey next to the server, on its own loopback, and keep its data on a volume, so a restart or an upgrade loses none of it. Set it only to use a store of your own: `rediss://user:password@host:port` (plain `redis://` only on this machine). Each use keeps its keys under its own prefix.",
+      "The Redis or Valkey store for the server's short-lived data: console sessions, sign-in state and 2FA codes, where cookie sign-in is on (`LOCKSMITH_OIDC_CLIENT_ID`). The gateway's store is `LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_URL`. The compose bundle and the Helm chart run Valkey next to the server, on its own loopback, and keep its data on a volume, so a restart or an upgrade loses none of it. Set it only to use a store of your own: `rediss://user:password@host:port` (plain `redis://` only on this machine). Each use keeps its keys under its own prefix.",
   },
   {
     name: "LOCKSMITH_REDIS_KEY",

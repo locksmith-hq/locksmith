@@ -20,7 +20,7 @@ The volume names start with the compose project's name, `locksmith`; `docker vol
   other than the machine Locksmith runs on.
 - Keep `.env` with the backup: the restored database expects the same `POSTGRES_PASSWORD`.
 - The `valkey` volume (from 0.2.0) needs no backup. It holds only sealed short-lived state: restored without it, agents
-  get new short-lived credentials.
+  get new short-lived credentials and, where cookie sign-in is on (`LOCKSMITH_OIDC_CLIENT_ID`), users sign in again.
 
 ## Keys backup
 

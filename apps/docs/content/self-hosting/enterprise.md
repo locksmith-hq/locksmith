@@ -55,8 +55,9 @@ renewal by mistake.
 
 ## Features a licence turns on
 
-A licence names its features, and the licence page lists them. These work on a self-hosted install. Every feature that
-needs the Team or the Enterprise plan on Locksmith Cloud comes with the Enterprise licence here.
+A licence names its features, and the licence page lists them. These work on a self-hosted install. Apart from the two
+exceptions below the table, a feature that needs the Team or the Enterprise plan on Locksmith Cloud comes with the
+Enterprise licence here.
 
 | Feature | From |
 |---|---|

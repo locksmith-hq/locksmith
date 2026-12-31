@@ -17,7 +17,7 @@ locksmith-agent-audit run -- my-agent ...   # or record one command, whatever it
 sudo locksmith-agent-audit show             # what each tool call did
 sudo locksmith-agent-audit why .bashrc      # what led to this change, back to the tool call
 sudo locksmith-agent-audit look             # what happened that the agent did not say
-sudo locksmith-agent-audit connect URL      # also keep recordings on the server
+sudo locksmith-agent-audit connect URL      # keep recordings with a leak on the server too
 sudo locksmith-agent-audit check            # whether the file was changed or cut off
 ```
 
@@ -256,7 +256,7 @@ Web requests in HTTP/2 and the messages of a WebSocket are kept as text, one ent
 (gzip, deflate, Brotli, Zstandard). Other programs with their own
 encryption (in Rust those with `ring` instead of AWS-LC) give the name only. `--names-only` turns contents off.
 The always-on recorder deletes finished recordings after 30 days, and the oldest when all take more than 2 GB (`--days`,
-`--megabytes`). On macOS the system keeps finished ones compressed after an hour, so much more of them fits; they read as before. When it makes room, recordings that the server does not have to their end go last, and an agent whose recordings take more than a quarter of it gives up its own oldest first.
+`--megabytes`). On macOS the system keeps finished ones compressed after an hour, so much more of them fits; they read as before. When it makes room, recordings that the server has go first, then those that only this computer keeps, and those still on their way to the server last, and an agent whose recordings take more than a quarter of it gives up its own oldest first.
 
 Hooks run as the person and write tool calls in the person's own folder, and the agent's session file is the person's too. The
 recorder adds the calls to the recording as they come. An agent could write there, so a tool call is what the agent *said*; the rest of the recording is what it did.
@@ -264,16 +264,22 @@ recorder adds the calls to the recording as they come. An agent could write ther
 ## The copy on the server
 
 `sudo locksmith-agent-audit connect https://SERVER` asks for the token that `POST /v1/recorders` of the API gave this
-computer, and from then on sends every new recording while the agent works: new lines about every two seconds, and
-what is left when the computer is online again. `status` says when something last arrived, or why nothing does.
-Recordings from before are not sent. `disconnect` ends it.
+computer. From then on a recording goes to the server **when a secret left the computer in it, or may have** (*Sent* and
+*May have been sent*). Until then it is looked through here, and none of its lines leave. From the line that says so, all of
+it goes, from its first line to its end: new lines about every two seconds, and what is left when the computer is online
+again. A secret that an agent only read, or that was blocked, sends nothing. A recording that the server already has a part
+of goes on to its end.
+
+Before the first lines of each round the recorder asks the server without any, so nothing leaves once the plan has ended.
+`status` says when the server last answered, or why it does not. Recordings from before `connect` are not sent.
+`disconnect` ends it.
 A part that does not get through because a proxy or security program on the way refuses it (a 403 that is not Locksmith's)
 holds back only its own recording. It is tried again, at most every five minutes, and `status` says so.
 
 The server part is a paid feature and is not in this repository; the recorder works without it. The server only adds
 lines, and only ones that follow what it has.
 A recording that was changed, cut or deleted on the computer stays there as it was, is marked, and is written to the
-audit log. One that the recorder deleted itself is not: it notes those in `server.deleted` in the same folder. The recorder
+audit log. Of one that was not sent the server is told the name and what happened to it, never a line. One that the recorder deleted itself is not: it notes those in `server.deleted` in the same folder. The recorder
 goes on in a new recording at once, so what the agent does next arrives too. The token can add lines and ask how many arrived, nothing else. It is in `server.conf` in the folder of the recordings; the system's own
 `curl` sends. On Linux the service has no network at all until it is connected.
 
@@ -284,6 +290,8 @@ admins get an alert; the recorder calls once a day also when no agent works.
 
 - Whoever has administrator rights can stop the recorder. The recording then has no end line, and `check` says so. With
   the copy on the server, what arrived before that stays; the last seconds and everything after are not recorded.
+- The server does not know of a recording that stays on the computer. Whoever has administrator rights can stop the recorder,
+  and then delete or shorten such a recording before the recorder runs again, and nobody is told.
 - In a cloud sandbox the agent usually has administrator rights itself. The copy on the server is then what counts.
 - Where only system calls can be watched (such as Claude Code on the web), what a program does through `io_uring` or with
   32-bit calls is not seen; the use of `io_uring` is reported as missing events. In that sandbox 29 of the 33 actions were

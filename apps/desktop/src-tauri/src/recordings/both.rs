@@ -235,12 +235,15 @@ fn allowed(
 fn joined(mut mine: Vec<Value>, theirs: &[Value], names: &HashSet<String>) -> Vec<Value> {
     let last = !full(&mine);
     for row in &mut mine {
-        let Some(their) = theirs.iter().find(|t| same(t, row)) else {
+        // Of a recording that no secret left in the server has no line and so no conversation, only what was done to it.
+        let bare = |t: &Value| t["lines"] == 0 && text(t, "name") == text(row, "name");
+        let Some(their) = theirs.iter().find(|t| same(t, row) || bare(t)) else {
             continue;
         };
-        if changed(their) {
+        if changed(their) && !bare(their) {
             *row = their.clone();
         } else {
+            row["changed_at"] = their["changed_at"].clone();
             row["cut_at"] = their["cut_at"].clone();
         }
     }
@@ -447,6 +450,21 @@ mod tests {
         assert_eq!(all[1]["cut_at"], "2026-12-26T12:00:00Z");
         // What is older than it is still here.
         assert_eq!(ids(&both.list(Some("rec_2"), false).0.unwrap()), ["2026-1"]);
+    }
+
+    #[test]
+    fn one_that_was_changed_here_and_never_sent_is_read_here() {
+        let mut theirs = row("rec_1", "2026-1");
+        theirs["changed_at"] = "2026-12-26T11:00:00Z".into();
+        theirs["lines"] = 0.into();
+        let mut mine = on_disk(&["2026-1"]);
+        mine[0]["conversation"] = json!({ "body": "c-1", "count": 1 });
+        let both = Both::new(mine, Ok(vec![theirs]));
+        both.list(None, false).1.recv_timeout(SOON).unwrap();
+        let all = both.list(None, true).0.unwrap();
+        assert_eq!(ids(&all), ["2026-1"]);
+        assert_eq!(all[0]["changed_at"], "2026-12-26T11:00:00Z");
+        assert_eq!(all[0]["conversation"]["body"], "c-1");
     }
 
     #[test]

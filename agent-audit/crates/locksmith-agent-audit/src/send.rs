@@ -1,10 +1,16 @@
 //! The copy on the server. An agent with administrator rights can change every file on the computer, this program's
 //! included. It cannot change what already arrived there: the server only takes lines that follow the ones it has.
 //!
+//! Only a recording in which a secret left this computer, or may have left it, goes there, and then all of it: what came
+//! before says how the secret got there, and the server takes no line without the ones before it. A recording in which an
+//! agent only read a secret stays here. Of that one the server hears no more than that somebody changed or deleted it, or
+//! stopped the recorder, with its name.
+//!
 //! The lines are sent as they are in the file, so secrets were taken out before. The system's own `curl` sends them,
 //! which brings the computer's trusted certificates and no TLS code of ours.
 use crate::place::Place;
 use crate::{Fail, record::is_admin, safe, service};
+use agent_audit_core::names::{SENT, names_of};
 use agent_audit_core::store::{left, still_running};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -348,7 +354,9 @@ pub fn connect(place: &Place, url: &str, from: Option<&Path>) -> Result<(), Fail
         return Err(format!("not connected: {why}").into());
     }
     service::network(true)?;
-    println!("Recordings that start from now on are also kept at {url}.");
+    println!(
+        "Of the recordings that start from now on, those in which a secret left this computer or may have left it are also kept at {url}."
+    );
     Ok(())
 }
 
@@ -392,6 +400,29 @@ struct Far {
     served: Option<Instant>,
     /// Since when its next part does not get through, and how long until it is tried again.
     held: Option<(Instant, Duration)>,
+    /// A secret left in it, or the server has a part of it already: it is sent to its end. The others stay here.
+    goes: bool,
+    /// How far one that stays was looked through for that, in whole lines, and how long the file was then.
+    looked: u64,
+    seen: Option<u64>,
+}
+
+/// How a recording that stays here was found.
+enum Looked {
+    Whole,
+    /// Shorter than it was.
+    Cut,
+}
+
+/// Whether a secret left the computer in what this line tells, or may have left it (see `agent_audit_core::maybe`).
+fn left_in(line: &str) -> bool {
+    // Hardly any line does, and taking each one apart takes long.
+    if !line.contains("\"may_send\"") && !line.contains("\"holds\":[") {
+        return false;
+    }
+    serde_json::from_str(line).is_ok_and(|row: serde_json::Value| {
+        row["do"] == "may_send" || names_of(&row).iter().any(|(kind, _)| *kind == SENT)
+    })
 }
 
 /// What became of one part.
@@ -424,6 +455,8 @@ struct Sender {
     most: Option<Duration>,
     /// The last round had no time for everything.
     more: bool,
+    /// Whether a recording with this line goes to the server.
+    matters: fn(&str) -> bool,
 }
 
 impl Sender {
@@ -439,6 +472,7 @@ impl Sender {
             odd: BTreeSet::new(),
             most: None,
             more: false,
+            matters: left_in,
         }
     }
 
@@ -530,7 +564,7 @@ impl Sender {
         };
         self.deleted(&files);
         let new = |(n, (size, _)): (&String, &(u64, _))| match self.far.get(n) {
-            Some(f) => !f.over && !f.waits() && f.at != Some(*size),
+            Some(f) => !f.over && !f.waits() && !f.done(*size),
             None => *size > 0,
         };
         !self.cut.is_empty()
@@ -555,6 +589,9 @@ impl Sender {
 
     /// Sends what did not arrive yet, and says how many rows that were.
     fn round(&mut self, since: &str, ask: Ask) -> Result<u64, Fail> {
+        // The plan can have changed since the last round, and then no line may leave this computer. So the server is asked
+        // before the first one of each round, without any.
+        let mut takes = !self.asked;
         if !self.asked {
             let (code, text) = ask(&format!("?from={since}"), None)?;
             if code != 200 {
@@ -567,7 +604,8 @@ impl Sender {
                     .entry(k["name"].as_str().unwrap_or_default().into())
                     .or_default();
                 f.lines = k["lines"].as_u64().unwrap_or(0);
-                f.ended = k["ended"].as_bool().unwrap_or(false);
+                f.goes |= f.lines > 0;
+                f.ended = k["ended"].as_bool().unwrap_or(false) || !f.goes && f.ended;
                 f.at = None;
                 // Its file can be gone since a time when no recorder ran.
                 let arrived = k["updated_at"].as_str().and_then(|t| {
@@ -584,6 +622,16 @@ impl Sender {
             // It may be a newer one by now.
             self.packs = self.packs.filter(|p| *p);
         }
+        let ask: Ask = &mut |path: &str, body: Option<&[u8]>| {
+            if body.is_some() && !takes {
+                let (code, said) = ask("?from=9", None)?;
+                if code != 200 {
+                    return Err(refused(code, &said).into());
+                }
+                takes = true;
+            }
+            ask(path, body)
+        };
         let mut sent = 0;
         // Before anything of the file that is there now is sent.
         for name in self.touched(since) {
@@ -612,18 +660,43 @@ impl Sender {
             let served = self.far.get(*n).and_then(|f| f.served);
             (!self.cut.contains(*n), served, std::cmp::Reverse(f.1))
         });
-        let began = Instant::now();
+        let (began, mut did) = (Instant::now(), false);
         self.more = false;
         'time: while !left.is_empty() {
             let mut more = vec![];
             for (name, file) in left {
-                if sent > 0 && self.most.is_some_and(|m| began.elapsed() >= m) {
+                if did && self.most.is_some_and(|m| began.elapsed() >= m) {
                     self.more = true;
                     break 'time;
                 }
                 let far = self.far.entry(name.clone()).or_default();
-                if far.over || far.at == Some(file.0) || far.waits() {
+                if far.over || far.done(file.0) || far.waits() {
                     continue;
+                }
+                if !far.goes {
+                    did = true;
+                    match far.look(&self.folder.join(name), self.matters) {
+                        Ok(Looked::Whole) => {}
+                        // As one that was sent and is shorter now: the server marks it.
+                        Ok(Looked::Cut) => {
+                            match far.send(name, GONE, &mut self.packs, ask)? {
+                                Took::Yes => far.over = true,
+                                Took::Another => return self.ask_again(name, since, sent, ask),
+                                Took::Held => {}
+                            }
+                            continue;
+                        }
+                        Err(e) => {
+                            // The others are still looked at.
+                            if self.odd.insert(name.clone()) {
+                                eprintln!("{name}: not looked at: {e}");
+                            }
+                            continue;
+                        }
+                    }
+                    if !far.goes {
+                        continue;
+                    }
                 }
                 let most = if self.packs == Some(false) || far.held.is_some() {
                     // Of one that a proxy stopped, what comes before the reason may still get through.
@@ -650,7 +723,7 @@ impl Sender {
                     Took::Another => return self.ask_again(name, since, sent, ask),
                     Took::Held => continue,
                 }
-                far.served = Some(Instant::now());
+                (far.served, did) = (Some(Instant::now()), true);
                 // One that is refused as too long, or as changed, is taken no further.
                 #[cfg(unix)]
                 if far.lines > before {
@@ -688,14 +761,19 @@ impl Sender {
         Ok(sent)
     }
 
-    /// Notes which files need not be kept for the server any longer.
+    /// Notes which files need not be kept for the server, or not any longer.
     fn arrived(&self, files: &BTreeMap<String, (u64, Option<SystemTime>)>) {
-        let whole = files.iter().filter(|(name, (size, _))| {
-            let far = self.far.get(*name);
-            far.is_some_and(|f| f.over || f.at == Some(*size))
+        let done = files.iter().filter_map(|(name, (size, _))| {
+            let far = self.far.get(name)?;
+            // Of one that stayed here and was changed, the server has only the name.
+            let copy = if far.lines > 0 {
+                Copy::There
+            } else {
+                Copy::None
+            };
+            (far.over || far.done(*size)).then(|| (name.clone(), (*size, copy)))
         });
-        let whole = whole.map(|(name, (size, _))| (name.clone(), *size));
-        names(&ARRIVED).insert(self.folder.clone(), whole.collect());
+        names(&ARRIVED).insert(self.folder.clone(), done.collect());
     }
 
     /// The server has another number of lines: what was on its way when the last one was stopped may have arrived after
@@ -708,9 +786,10 @@ impl Sender {
         Ok(sent + self.round(since, ask)?)
     }
 
-    /// Tells the server which of the recordings it has were cut off.
+    /// Tells the server which recordings were cut off: of the ones it gets once it has a part, of the others only this.
     fn tell_cut(&mut self, ask: Ask) -> Result<(), Fail> {
-        let known = |n: &&String| self.far.get(*n).is_some_and(|f| f.lines > 0);
+        let stays = |f: &Far| !f.goes && f.seen.is_some();
+        let known = |n: &&String| self.far.get(*n).is_some_and(|f| f.lines > 0 || stays(f));
         for name in self.cut.iter().filter(known).cloned().collect::<Vec<_>>() {
             // One that was changed is marked as that already.
             if !self.far[&name].over {
@@ -730,6 +809,40 @@ impl Far {
     fn lost(&self, there: bool) -> bool {
         let fresh = |t: SystemTime| t.elapsed().is_ok_and(|e| e < DAY);
         !there && !self.ended && !self.over && self.changed.is_some_and(fresh)
+    }
+
+    /// Whether there is nothing to do for it as long as its file is this long.
+    fn done(&self, size: u64) -> bool {
+        (if self.goes { self.at } else { self.seen }) == Some(size)
+    }
+
+    /// Looks through what is new in one that stayed here so far, up to a line with which it goes.
+    fn look(&mut self, path: &Path, matters: fn(&str) -> bool) -> std::io::Result<Looked> {
+        let mut f = BufReader::with_capacity(PART as usize, safe::open(path)?);
+        let size = f.get_ref().metadata()?.len();
+        if self.looked > size {
+            // The recorder only adds, so somebody else did this.
+            return Ok(Looked::Cut);
+        }
+        f.seek(SeekFrom::Start(self.looked))?;
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            f.read_until(b'\n', &mut line)?;
+            // The end of a line that is still being written waits.
+            if line.last() != Some(&b'\n') {
+                self.seen = Some(size);
+                return Ok(Looked::Whole);
+            }
+            self.looked += line.len() as u64;
+            let text = String::from_utf8_lossy(&line);
+            if matters(&text) {
+                self.goes = true;
+                return Ok(Looked::Whole);
+            }
+            // As the server says of the others: one that is over may go away.
+            self.ended = line.len() < 1000 && text.contains("\"do\":\"summary\"");
+        }
     }
 
     /// Whether it waits before its next part is tried again.
@@ -846,8 +959,21 @@ pub fn replaced(file: &Path) {
     names(&REPLACED).push(file.to_owned());
 }
 
-/// How long each recording was when the server had all of it, or took no more. By folder, once a round was finished.
-static ARRIVED: Mutex<BTreeMap<PathBuf, BTreeMap<String, u64>>> = Mutex::new(BTreeMap::new());
+/// Whether there is a copy of a recording on the server, in the order in which they make room for others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Copy {
+    /// All of it, or all that the server takes.
+    There,
+    /// None, and none is to come: no secret left in it, or this computer is not connected or was not then.
+    None,
+    /// The server is still to get lines of it.
+    Waits,
+}
+
+/// How long each recording was when nothing of it was left to send, and what the server has of it. By folder, once a round
+/// was finished.
+type Arrived = BTreeMap<String, (u64, Copy)>;
+static ARRIVED: Mutex<BTreeMap<PathBuf, Arrived>> = Mutex::new(BTreeMap::new());
 /// What this recorder deleted itself, also when that could not be written down.
 static OURS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
@@ -856,21 +982,30 @@ pub fn knows(folder: &Path) -> bool {
     names(&ARRIVED).contains_key(folder)
 }
 
-/// Whether the server is still to get lines of this recording, which is `size` long.
-pub fn waits(server: Option<&Server>, file: &Path, size: u64) -> bool {
+/// What the server has of this recording, which is `size` long.
+pub fn copy(server: Option<&Server>, file: &Path, size: u64) -> Copy {
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     let folder = file.parent().unwrap_or(Path::new(""));
-    let arrived = |s: Option<&BTreeMap<_, _>>| s.is_some_and(|s| s.get(&*name) == Some(&size));
-    server.is_some_and(|s| *name >= *s.since) && !arrived(names(&ARRIVED).get(folder))
+    if server.is_none_or(|s| *name < *s.since) {
+        return Copy::None;
+    }
+    let all = names(&ARRIVED);
+    let known = all.get(folder).and_then(|a| a.get(&*name));
+    known.map_or(
+        Copy::Waits,
+        |(of, copy)| {
+            if *of == size { *copy } else { Copy::Waits }
+        },
+    )
 }
 
-/// The server has all of this one.
+/// As if a round had ended with this.
 #[cfg(test)]
-pub fn has(file: &Path, size: u64) {
+pub fn knows_of(file: &Path, size: u64, copy: Copy) {
     let name = file.file_name().unwrap().to_string_lossy().into_owned();
     let mut all = names(&ARRIVED);
     let folder = all.entry(file.parent().unwrap().into()).or_default();
-    folder.insert(name, size);
+    folder.insert(name, (size, copy));
 }
 
 /// The recorder deletes this recording, to make room or because it is old. That is no change that the server is told of,
@@ -942,7 +1077,7 @@ fn next(path: &Path, far: &mut Far, most: u64) -> std::io::Result<String> {
 /// How the sending goes.
 #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct State {
-    /// When something was last sent, in seconds since 1970.
+    /// When the server last took something or said that it would, in seconds since 1970.
     pub sent: Option<u64>,
     /// Why the last try failed.
     pub problem: Option<String>,
@@ -1044,7 +1179,7 @@ pub fn start(folder: PathBuf, always: bool) -> Sending {
                 && (hello || sender.news(&s.since))
             {
                 sender.asked &= !hello;
-                let mut without_plan = false;
+                let (mut without_plan, mut answered) = (false, false);
                 // A long recording takes many requests: `status` must not wait for the last one.
                 let mut ask = |p: &str, b: Option<&[u8]>| {
                     // What was cut off by the stop goes first: begin again.
@@ -1056,14 +1191,18 @@ pub fn start(folder: PathBuf, always: bool) -> Sending {
                         note(&folder, None);
                     }
                     without_plan |= matches!(&answer, Ok((code, said)) if no_plan(*code, said));
+                    answered |= matches!(answer, Ok((200, _)));
                     answer
                 };
                 match sender.round(&s.since, &mut ask) {
                     Ok(_) => {
                         wait = EVERY;
-                        greeted = Some(SystemTime::now());
                         let many = sender.held();
-                        note(&folder, (many > 0).then(|| held(many)).as_deref());
+                        // Most rounds only look through what stays here, and the server hears nothing of them.
+                        if answered {
+                            greeted = Some(SystemTime::now());
+                            note(&folder, (many > 0).then(|| held(many)).as_deref());
+                        }
                         if many != told {
                             told = many;
                             if many > 0 {
@@ -1144,6 +1283,21 @@ mod tests {
             act,
         }
     }
+
+    /// Sends every recording, for the tests of how lines get there.
+    fn all(folder: PathBuf) -> Sender {
+        Sender {
+            matters: |_| true,
+            ..Sender::new(folder)
+        }
+    }
+
+    /// Lines of a recording: `cat .env`, what a `curl` that nobody can read may have sent, and what one did send.
+    const READ: &str = "{\"t\":1,\"do\":\"secret_read\",\"path\":\"/p/.env\"}\n";
+    const MAY: &str =
+        "{\"t\":2,\"do\":\"may_send\",\"to\":\"192.0.2.1:443\",\"holds\":[\"/p/.env\"]}\n";
+    const SENT_IT: &str = "{\"t\":2,\"do\":\"content\",\"of\":\"sent\",\"name\":\"a.test (192.0.2.1:443)\",\"bytes\":9,\"holds\":[\"/p/.env\"]}\n";
+    const END: &str = "{\"t\":3,\"do\":\"summary\"}\n";
 
     /// What a request holds, unpacked.
     fn plain(body: &[u8]) -> Vec<u8> {
@@ -1247,7 +1401,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let other = "2026-12-25T100001-x-1.jsonl";
         std::fs::write(d.path().join(NAME), "a\n").unwrap();
-        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        let (mut s, mut f) = (all(d.path().into()), Fake::default());
         round(&mut s, &mut f).unwrap();
         // Cut short, and then written on where the recorder was.
         std::fs::write(d.path().join(NAME), "a\n\0\0\0b\n").unwrap();
@@ -1263,7 +1417,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let mut heard = crate::local::hears("only-sent");
         let text = crate::local::tests::recording(d.path(), NAME, "only-sent");
-        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        let (mut s, mut f) = (all(d.path().into()), Fake::default());
         round(&mut s, &mut f).unwrap();
         assert_eq!(heard(), crate::local::SENT);
         std::fs::write(d.path().join(NAME), format!("{text}\0\0b\n")).unwrap();
@@ -1278,7 +1432,7 @@ mod tests {
         let other = "2026-12-25T100001-x-1.jsonl";
         let long = format!("{}\n", "x".repeat(1000)).repeat(200);
         std::fs::write(d.path().join(NAME), &long).unwrap();
-        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        let (mut s, mut f) = (all(d.path().into()), Fake::default());
         round(&mut s, &mut f).unwrap();
         std::fs::write(d.path().join(NAME), format!("{long}odd\n")).unwrap();
         std::fs::write(d.path().join(other), &long).unwrap();
@@ -1320,7 +1474,7 @@ mod tests {
             let mut w = Writer::create(&path).unwrap();
             w.put(row(1)).unwrap();
             w.flush().unwrap();
-            let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+            let (mut s, mut f) = (all(d.path().into()), Fake::default());
             if sent {
                 round(&mut s, &mut f).unwrap();
             }
@@ -1352,7 +1506,7 @@ mod tests {
         }
         w.flush().unwrap();
         for old in [true, false] {
-            let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+            let (mut s, mut f) = (all(d.path().into()), Fake::default());
             f.old = old;
             assert_eq!(round(&mut s, &mut f).unwrap(), 40);
             assert_eq!(f.kept[NAME], std::fs::read_to_string(&path).unwrap());
@@ -1382,7 +1536,7 @@ mod tests {
         let mut w = Writer::create(&path).unwrap();
         std::fs::write(d.path().join("2026-12-24T100000-x-1.jsonl"), "old\n").unwrap();
         std::fs::write(d.path().join("server.conf"), "x\n").unwrap();
-        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        let (mut s, mut f) = (all(d.path().into()), Fake::default());
         assert!(!s.news("2026-12-25"));
         w.put(row(1)).unwrap();
         w.put(row(2)).unwrap();
@@ -1405,7 +1559,7 @@ mod tests {
             .open(&path)
             .unwrap();
         half.write_all(b"{\"n\":").unwrap();
-        let mut again = Sender::new(d.path().into());
+        let mut again = all(d.path().into());
         assert_eq!(round(&mut again, &mut f).unwrap(), 1);
         // The first one does not know that, asks, and has nothing to add.
         assert_eq!(round(&mut s, &mut f).unwrap(), 0);
@@ -1420,7 +1574,7 @@ mod tests {
         let long = noise(12_000);
         std::fs::write(d.path().join(NAME), &long).unwrap();
         std::fs::write(d.path().join("2026-12-25T100001-x-1.jsonl"), "one\n").unwrap();
-        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        let (mut s, mut f) = (all(d.path().into()), Fake::default());
         let mut order = vec![];
         s.round("2026-12-25", &mut |p, b| {
             order.push(p.to_owned());
@@ -1437,7 +1591,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let long = noise(12_000);
         std::fs::write(d.path().join(NAME), &long).unwrap();
-        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        let (mut s, mut f) = (all(d.path().into()), Fake::default());
         s.most = Some(Duration::ZERO);
         round(&mut s, &mut f).unwrap();
         assert!(s.more && f.kept[NAME].len() < long.len());
@@ -1464,7 +1618,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let text = format!("{}\n", "x".repeat(99)).repeat(30_000);
         std::fs::write(d.path().join(NAME), &text).unwrap();
-        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        let (mut s, mut f) = (all(d.path().into()), Fake::default());
         assert_eq!(round(&mut s, &mut f).unwrap(), 30_000);
         assert!(f.kept[NAME] == text);
         // One that asks how far it got, and 3 MB.
@@ -1480,7 +1634,7 @@ mod tests {
             old: true,
             ..Fake::default()
         };
-        let mut s = Sender::new(d.path().into());
+        let mut s = all(d.path().into());
         assert_eq!(round(&mut s, &mut f).unwrap(), 6_000);
         assert!(f.kept[NAME] == text && !s.far[NAME].over);
         // It is asked once, and again on the next day: it may be a newer one.
@@ -1525,7 +1679,7 @@ mod tests {
         let path = d.path().join(NAME);
         let text = noise(12_000) + &"y".repeat(80_000) + "\n";
         std::fs::write(&path, &text).unwrap();
-        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        let (mut s, mut f) = (all(d.path().into()), Fake::default());
         assert_eq!(round(&mut s, &mut f).unwrap(), 12_001);
         assert!(f.kept[NAME] == text && f.calls > 3);
     }
@@ -1536,7 +1690,7 @@ mod tests {
             let d = tempfile::tempdir().unwrap();
             let path = d.path().join(NAME);
             std::fs::write(&path, "a\nb\n").unwrap();
-            let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+            let (mut s, mut f) = (all(d.path().into()), Fake::default());
             round(&mut s, &mut f).unwrap();
             if how == "gone" {
                 std::fs::remove_file(&path).unwrap();
@@ -1544,7 +1698,7 @@ mod tests {
                 std::fs::write(&path, "a\n").unwrap();
             }
             if how.ends_with("restart") {
-                s = Sender::new(d.path().into());
+                s = all(d.path().into());
             }
             assert!(s.news("2026-12-25"), "{how}");
             let before = f.calls;
@@ -1575,7 +1729,7 @@ mod tests {
         write(stopped).finish(2).unwrap();
         write(whole).finish(0).unwrap();
         let _w = write(running);
-        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        let (mut s, mut f) = (all(d.path().into()), Fake::default());
         let ago = |s| Some(SystemTime::now() - Duration::from_secs(s));
         // The computer went down after it, or nobody knows.
         s.left("2026-12-25", ago(0).map(|t| t + Duration::from_secs(60)));
@@ -1585,7 +1739,7 @@ mod tests {
         round(&mut s, &mut f).unwrap();
         // The one before may have been stopped before it could say so.
         assert_eq!(f.cut, [killed, stopped]);
-        let mut again = Sender::new(d.path().into());
+        let mut again = all(d.path().into());
         again.left("2026-12-25", ago(60));
         round(&mut again, &mut f).unwrap();
         assert_eq!(f.cut, [killed, stopped, killed]);
@@ -1603,7 +1757,7 @@ mod tests {
         let long = noise(6_000);
         std::fs::write(d.path().join(NAME), &long).unwrap();
         std::fs::write(d.path().join(cut), &long).unwrap();
-        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        let (mut s, mut f) = (all(d.path().into()), Fake::default());
         s.cut.insert(cut.into());
         // There is time for the list, one part of each and one word more.
         let mut calls = 0;
@@ -1722,7 +1876,7 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let first = Server::write(d.path(), &url, "lsrec_abc").unwrap();
         let then = format!("{}-x.jsonl", name_now());
-        std::fs::write(d.path().join(&then), "a\n").unwrap();
+        std::fs::write(d.path().join(&then), SENT_IT).unwrap();
         // Another 403 changes nothing.
         assert!(!no_plan(403, "") && !no_plan(500, "plan-feature"));
         std::thread::sleep(Duration::from_millis(1100));
@@ -1744,14 +1898,14 @@ mod tests {
         assert!(now.since > then);
         // The next one is asked for, too, and nothing of it is sent before the server takes it.
         let next = format!("{}-x.jsonl", name_now());
-        std::fs::write(d.path().join(&next), "b\n").unwrap();
+        std::fs::write(d.path().join(&next), MAY).unwrap();
         fake.refuse = None;
         assert!(!one(&listener, &mut fake));
         assert!(one(&listener, &mut fake));
         sending.finish();
         assert_eq!(
             fake.kept.into_iter().collect::<Vec<_>>(),
-            [(next, "b\n".into())]
+            [(next, MAY.into())]
         );
     }
 
@@ -1760,7 +1914,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let before = noise(3_000);
         std::fs::write(d.path().join(NAME), format!("{before}odd\n")).unwrap();
-        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        let (mut s, mut f) = (all(d.path().into()), Fake::default());
         f.stops = Some("odd");
         for _ in 0..8 {
             round(&mut s, &mut f).unwrap();
@@ -1780,8 +1934,8 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         Server::write(d.path(), &url, "lsrec_abc").unwrap();
-        std::fs::write(d.path().join("9999-x.jsonl"), "odd\n").unwrap();
-        std::fs::write(d.path().join("9999-y.jsonl"), "a\n").unwrap();
+        std::fs::write(d.path().join("9999-x.jsonl"), format!("{MAY}odd\n")).unwrap();
+        std::fs::write(d.path().join("9999-y.jsonl"), MAY).unwrap();
         let sending = start(d.path().into(), false);
         let mut fake = Fake {
             stops: Some("odd"),
@@ -1813,7 +1967,7 @@ mod tests {
             let d = tempfile::tempdir().unwrap();
             let path = d.path().join(NAME);
             std::fs::write(&path, "a\n").unwrap();
-            let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+            let (mut s, mut f) = (all(d.path().into()), Fake::default());
             round(&mut s, &mut f).unwrap();
             std::fs::remove_file(&path).unwrap();
             if replaced_too {
@@ -1841,7 +1995,11 @@ mod tests {
         let (came, comes) = std::sync::mpsc::channel();
         let serve = std::thread::spawn(move || {
             let mut fake = Fake::default();
-            while fake.kept.get(name).is_none_or(|k| k != "a\nb\n") {
+            while fake
+                .kept
+                .get(name)
+                .is_none_or(|k| *k != format!("{MAY}b\n"))
+            {
                 if one(&listener, &mut fake) {
                     came.send(fake.kept[name].clone()).unwrap();
                 }
@@ -1853,11 +2011,11 @@ mod tests {
         let server = Server::write(d.path(), &url, "lsrec_abc").unwrap();
         assert_eq!(Server::read(d.path()), Some(server));
         let s = start(d.path().into(), false);
-        std::fs::write(d.path().join(name), "a\n").unwrap();
-        assert_eq!(arrived(), "a\n");
-        std::fs::write(d.path().join(name), "a\nb\n").unwrap();
+        std::fs::write(d.path().join(name), MAY).unwrap();
+        assert_eq!(arrived(), MAY);
+        std::fs::write(d.path().join(name), format!("{MAY}b\n")).unwrap();
         s.finish();
-        assert_eq!(arrived(), "a\nb\n");
+        assert_eq!(arrived(), format!("{MAY}b\n"));
         serve.join().unwrap();
         // Nobody answers there any more.
         let s = Server::read(d.path()).unwrap();
@@ -1879,7 +2037,7 @@ mod tests {
             f.at = at
                 .format(&time::format_description::well_known::Rfc3339)
                 .unwrap();
-            let mut s = Sender::new(d.path().into());
+            let mut s = all(d.path().into());
             // Something else to send, or nobody asks.
             std::fs::write(d.path().join("2026-12-25T200000-y-1.jsonl"), "a\n").unwrap();
             round(&mut s, &mut f).unwrap();
@@ -1897,7 +2055,7 @@ mod tests {
             for path in [&ours, &theirs] {
                 std::fs::write(path, "a\n").unwrap();
             }
-            let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+            let (mut s, mut f) = (all(d.path().into()), Fake::default());
             round(&mut s, &mut f).unwrap();
             f.at = OffsetDateTime::now_utc()
                 .format(&time::format_description::well_known::Rfc3339)
@@ -1906,7 +2064,7 @@ mod tests {
             std::fs::remove_file(&ours).unwrap();
             if restart {
                 names(&OURS).remove(&ours);
-                s = Sender::new(d.path().into());
+                s = all(d.path().into());
             } else {
                 assert!(!s.news("2026-12-25"));
             }
@@ -1930,7 +2088,7 @@ mod tests {
         std::fs::write(&path, "a\n").unwrap();
         // Nothing can be written there.
         std::fs::create_dir(d.path().join(DELETED)).unwrap();
-        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        let (mut s, mut f) = (all(d.path().into()), Fake::default());
         round(&mut s, &mut f).unwrap();
         assert!(deleting(&path).is_err());
         std::fs::remove_file(&path).unwrap();
@@ -1969,16 +2127,27 @@ mod tests {
             since: "2026-12-25".into(),
             file: d.path().join(FILE),
         };
-        assert!(waits(Some(&server), &path, 2));
+        let is = |server, path: &Path, size| copy(server, path, size);
+        assert_eq!(is(Some(&server), &path, 2), Copy::Waits);
         // From before this computer was connected, or never connected.
-        assert!(!waits(Some(&server), &d.path().join("2026-12-24.jsonl"), 2));
-        assert!(!waits(None, &path, 2));
-        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        let before = d.path().join("2026-12-24.jsonl");
+        assert_eq!(is(Some(&server), &before, 2), Copy::None);
+        assert_eq!(is(None, &path, 2), Copy::None);
+        let (mut s, mut f) = (all(d.path().into()), Fake::default());
         assert!(!knows(d.path()));
         round(&mut s, &mut f).unwrap();
-        assert!(knows(d.path()) && !waits(Some(&server), &path, 2));
+        assert!(knows(d.path()));
+        assert_eq!(is(Some(&server), &path, 2), Copy::There);
         // It went on.
-        assert!(waits(Some(&server), &path, 4));
+        assert_eq!(is(Some(&server), &path, 4), Copy::Waits);
+        // Nothing of one that stays here is still to come.
+        let stays = "2026-12-25T100001-x-1.jsonl";
+        std::fs::write(d.path().join(stays), READ).unwrap();
+        s.matters = left_in;
+        round(&mut s, &mut f).unwrap();
+        let size = READ.len() as u64;
+        let of = |size| is(Some(&server), &d.path().join(stays), size);
+        assert_eq!((of(size), of(size + 1)), (Copy::None, Copy::Waits));
     }
 
     #[test]
@@ -1986,7 +2155,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join(NAME);
         std::fs::write(&path, "a\nb\n").unwrap();
-        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        let (mut s, mut f) = (all(d.path().into()), Fake::default());
         round(&mut s, &mut f).unwrap();
         // The last part arrived, and its answer did not.
         s.far.get_mut(NAME).unwrap().lines = 1;
@@ -2015,9 +2184,218 @@ mod tests {
             std::fs::write(at(n), "x\n").unwrap();
         }
         std::fs::write(at(NAME), "a\n").unwrap();
-        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        let (mut s, mut f) = (all(d.path().into()), Fake::default());
         round(&mut s, &mut f).unwrap();
         assert_eq!(f.kept.keys().collect::<Vec<_>>(), [NAME]);
         assert!(!s.news("2026-12-25"));
+    }
+
+    #[test]
+    fn only_a_line_with_which_a_secret_left_or_may_have_left_sends_a_recording() {
+        let line = |v: serde_json::Value| left_in(&v.to_string());
+        let sent = |name: &str| serde_json::json!({ "do": "content", "of": "sent", "name": name, "holds": ["/p/.env"] });
+        assert!(left_in(MAY) && left_in(SENT_IT) && line(sent("a.test:443")));
+        assert!(!left_in(READ) && !left_in(END));
+        // It has not left this computer, and what came in did not leave it.
+        assert!(!line(sent("127.0.0.1:4566")));
+        let mut came = sent("a.test:443");
+        came["of"] = "received".into();
+        assert!(!line(came));
+        // Locksmith kept it from the agent, or the agent only talks about it.
+        for other in [
+            serde_json::json!({ "do": "secret_read", "path": "/p/.env", "refused": true, "by": "locksmith" }),
+            serde_json::json!({ "do": "connect", "to": "192.0.2.1:443" }),
+            serde_json::json!({ "do": "content", "of": "sent", "name": "a.test:443", "text": MAY }),
+            serde_json::json!({ "do": "content", "of": "sent", "name": "a.test:443", "text": SENT_IT }),
+        ] {
+            assert!(!line(other.clone()), "{other}");
+        }
+        assert!(!left_in("\"may_send\" \"holds\":[") && !left_in(""));
+        // As the recorder itself writes them.
+        let d = tempfile::tempdir().unwrap();
+        for (act, goes) in [
+            (
+                Act::MaySend {
+                    to: "192.0.2.1:443".into(),
+                    host: "a.test".into(),
+                    holds: vec!["/p/.env".into()],
+                    secrets: vec![],
+                },
+                true,
+            ),
+            (
+                Act::Content {
+                    of: "sent".into(),
+                    name: "a.test:443".into(),
+                    bytes: 1,
+                    text: "x".into(),
+                    holds: vec!["/p/.env".into()],
+                    secrets: vec![],
+                    later: false,
+                },
+                true,
+            ),
+            (row(1).act, false),
+        ] {
+            let path = d.path().join(act.name());
+            let mut w = Writer::create(&path).unwrap();
+            w.put(Row { act, ..row(1) }).unwrap();
+            w.flush().unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(text.lines().any(left_in), goes, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_recording_stays_here_until_a_secret_leaves_and_then_all_of_it_goes() {
+        let d = tempfile::tempdir().unwrap();
+        let (path, other) = (d.path().join(NAME), "2026-12-25T100001-x-1.jsonl");
+        let before = format!("{READ}{}", noise(20));
+        std::fs::write(&path, &before).unwrap();
+        std::fs::write(d.path().join(other), READ).unwrap();
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        assert!(s.news("2026-12-25"));
+        assert_eq!(round(&mut s, &mut f).unwrap(), 0);
+        // The server was only asked what it has.
+        assert!(f.kept.is_empty() && f.calls == 1);
+        assert!(!s.news("2026-12-25"));
+        // It goes on, with half a line at its end, and the server hears nothing.
+        let more = format!("{before}{READ}");
+        std::fs::write(&path, format!("{more}{}", &MAY[..20])).unwrap();
+        assert!(s.news("2026-12-25"));
+        round(&mut s, &mut f).unwrap();
+        assert!(f.calls == 1 && !s.news("2026-12-25"));
+        // The secret leaves late.
+        let all = format!("{more}{MAY}{READ}");
+        std::fs::write(&path, &all).unwrap();
+        assert!(s.news("2026-12-25"));
+        assert_eq!(round(&mut s, &mut f).unwrap(), all.lines().count() as u64);
+        assert_eq!(f.kept.keys().collect::<Vec<_>>(), [NAME]);
+        assert_eq!(f.kept[NAME], all);
+        // And what comes after, also when another recorder goes on.
+        let all = format!("{all}{READ}{END}");
+        std::fs::write(&path, &all).unwrap();
+        let mut again = Sender::new(d.path().into());
+        assert_eq!(round(&mut again, &mut f).unwrap(), 2);
+        assert!(f.kept.len() == 1 && f.kept[NAME] == all);
+        assert!(!again.news("2026-12-25"));
+    }
+
+    #[test]
+    fn a_recording_that_the_server_has_a_part_of_goes_on_to_its_end() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join(NAME), format!("{READ}{END}")).unwrap();
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        f.kept.insert(NAME.into(), READ.into());
+        assert_eq!(round(&mut s, &mut f).unwrap(), 1);
+        assert_eq!(f.kept[NAME], format!("{READ}{END}"));
+    }
+
+    #[test]
+    fn no_line_leaves_after_the_plan_ended() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join(NAME);
+        std::fs::write(&path, MAY).unwrap();
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        assert_eq!(round(&mut s, &mut f).unwrap(), 1);
+        // The workspace goes to Free while the agent works, and nobody told the recorder.
+        std::fs::write(&path, format!("{MAY}{READ}")).unwrap();
+        (f.refuse, f.said) = (Some(403), "plan-feature".into());
+        let mut bodies = 0;
+        let e = s.round("2026-12-25", &mut |p, b| {
+            bodies += usize::from(b.is_some());
+            f.ask(p, b)
+        });
+        assert!(e.unwrap_err().to_string().contains("plan"));
+        assert_eq!(bodies, 0);
+        // The same for the word that one was cut off or changed.
+        s.cut.insert(NAME.into());
+        replaced(&path);
+        let e = s.round("2026-12-25", &mut |p, b| {
+            bodies += usize::from(b.is_some());
+            f.ask(p, b)
+        });
+        assert!(e.is_err() && bodies == 0);
+        names(&REPLACED).retain(|p| *p != path);
+    }
+
+    #[test]
+    fn of_a_recording_that_stays_here_only_what_was_done_to_it_is_told() {
+        let d = tempfile::tempdir().unwrap();
+        let at = |n: u8| format!("2026-12-25T10000{n}-stays-1.jsonl");
+        let (cut, gone, over, forged) = (at(1), at(2), at(3), at(4));
+        for name in [&cut, &gone, &forged] {
+            std::fs::write(d.path().join(name), READ).unwrap();
+        }
+        std::fs::write(d.path().join(&over), format!("{READ}{END}")).unwrap();
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        s.cut.insert(cut.clone());
+        round(&mut s, &mut f).unwrap();
+        assert_eq!(f.cut, [cut.as_str()]);
+        assert!(f.kept.is_empty() && !s.news("2026-12-25"));
+        // One that is over may be deleted. One that an agent still works in may not, and none may be changed.
+        for name in [&gone, &over] {
+            std::fs::remove_file(d.path().join(name)).unwrap();
+        }
+        replaced(&d.path().join(&forged));
+        assert!(s.news("2026-12-25"));
+        round(&mut s, &mut f).unwrap();
+        let told: Vec<_> = f
+            .kept
+            .iter()
+            .map(|(n, l)| (n.as_str(), l.as_str()))
+            .collect();
+        assert_eq!(told, [(gone.as_str(), ""), (forged.as_str(), "")]);
+        assert!(!s.news("2026-12-25"));
+    }
+
+    #[test]
+    fn one_that_stays_here_and_is_cut_short_is_told_and_its_file_is_not_the_first_to_go() {
+        let d = tempfile::tempdir().unwrap();
+        let name = "2026-12-25T100001-stays-1.jsonl";
+        let path = d.path().join(name);
+        std::fs::write(&path, format!("{READ}{READ}{END}")).unwrap();
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        round(&mut s, &mut f).unwrap();
+        assert!(f.kept.is_empty());
+        std::fs::write(&path, format!("{READ}{END}")).unwrap();
+        assert!(s.news("2026-12-25"));
+        round(&mut s, &mut f).unwrap();
+        // Its name, and no line.
+        let told: Vec<_> = f.kept.iter().collect();
+        assert_eq!(told, [(&name.to_owned(), &String::new())]);
+        assert!(!s.news("2026-12-25"));
+        // This computer has the only copy.
+        let server = Server {
+            url: String::new(),
+            since: "2026-12-25".into(),
+            file: d.path().join(FILE),
+        };
+        let size = std::fs::metadata(&path).unwrap().len();
+        assert_eq!(copy(Some(&server), &path, size), Copy::None);
+    }
+
+    #[test]
+    fn looking_through_what_stays_here_is_no_word_from_the_server() {
+        let d = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        Server::write(d.path(), &url, "lsrec_abc").unwrap();
+        let path = d.path().join("9999-x.jsonl");
+        std::fs::write(&path, READ).unwrap();
+        let sending = start(d.path().into(), false);
+        assert!(!one(&listener, &mut Fake::default()));
+        let sent = || State::read(d.path()).sent;
+        let until = Instant::now() + Duration::from_secs(10);
+        while sent().is_none() {
+            assert!(Instant::now() < until, "the answer is not noted");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // From here on nobody answers, and nobody is asked.
+        drop(listener);
+        std::fs::remove_file(d.path().join(STATE)).unwrap();
+        std::fs::write(&path, format!("{READ}{READ}")).unwrap();
+        sending.finish();
+        assert_eq!(State::read(d.path()), State::default());
     }
 }

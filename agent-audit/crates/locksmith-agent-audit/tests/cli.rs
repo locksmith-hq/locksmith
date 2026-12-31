@@ -406,7 +406,11 @@ fn a_computer_is_connected_sends_what_is_left_and_is_disconnected() {
     assert!(run(&from).contains("also kept at"));
     assert!(run(&["disconnect"]).contains("stay on this computer"));
     assert!(connect(&url, "lsrec_good").contains("also kept at"));
-    std::fs::write(to.join("9999-x.jsonl"), "a\nb\n").unwrap();
+    let read = "{\"t\":1,\"do\":\"secret_read\",\"path\":\"/p/.env\"}\n";
+    let may = "{\"t\":2,\"do\":\"may_send\",\"to\":\"192.0.2.1:443\",\"holds\":[\"/p/.env\"]}\n";
+    std::fs::write(to.join("9999-x.jsonl"), format!("{read}{may}")).unwrap();
+    // No secret left in this one, so it stays here.
+    std::fs::write(to.join("9999-y.jsonl"), read).unwrap();
     let sent = run(&["send"]);
     assert!(sent.contains("Sent 2 rows"), "{sent}");
     let status = run(&["status"]);

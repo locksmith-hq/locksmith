@@ -74,6 +74,7 @@ import {
   isMore,
   partOf,
   readNew,
+  ready,
   readOn,
   runsOf,
   toldOf,
@@ -672,6 +673,15 @@ function Detail({
     },
     [memory],
   );
+  /** Shows it once it is told, which is done a part at a time: a long recording must not hold up the window. */
+  const tellFirst = useCallback(
+    async (next: Opened, on: () => boolean) => {
+      if (!on()) return;
+      await ready(next.read, next.runs);
+      if (on()) show(next);
+    },
+    [show],
+  );
   /** Older actions and new ones are read one after the other, so that neither forgets the other's. */
   const turn = useRef(Promise.resolve());
   /** Whether that goes on, for those who ask before the page is drawn again. */
@@ -698,7 +708,7 @@ function Detail({
             // One that cannot be read may have another id since, which that list knows.
             const early = await first.catch(() => undefined);
             if (!on()) return;
-            if (early) show({ runs: mine, read: [withOlder(undefined, early)], asked, partial: true });
+            if (early) await tellFirst({ runs: mine, read: [withOlder(undefined, early)], asked, partial: true }, on);
             runs = await all;
             if (!on()) return;
           }
@@ -708,8 +718,8 @@ function Detail({
             first = undefined;
             return early ?? recordingPage(id, before);
           };
-          await readOn(had?.read ?? [], of, page, (read) => {
-            if (on()) show({ runs: of, read, asked });
+          await readOn(had?.read ?? [], of, page, async (read) => {
+            await tellFirst({ runs: of, read, asked }, on);
             return on();
           });
         } catch (e) {
@@ -721,7 +731,7 @@ function Detail({
         setLoading(false);
       });
     },
-    [show],
+    [tellFirst],
   );
   useEffect(() => {
     let on = true;
@@ -741,7 +751,9 @@ function Detail({
       if (!stillGood(latest.current, listed, latest.current.asked)) return load(undefined, true);
       // One that cannot be read now is tried with the next news.
       const next = await readNew(latest.current, listed.runs, newerPage).catch(() => undefined);
-      if (next && here.current) show({ ...latest.current, ...next });
+      if (!next) return;
+      await ready(next.read, next.runs);
+      if (here.current) show({ ...latest.current, ...next });
     });
   }, [listed, show, load]);
   const recording = useMemo(() => conversationsOf(got?.runs ?? listed.runs)[0]!, [got, listed]);
@@ -1258,6 +1270,9 @@ const isOf = (r: Talk, item: string) =>
 const sameFile = (a: Talk, b: Talk) =>
   a.runs.some((p) => b.runs.some((q) => p.name === q.name && p.conversation?.body === q.conversation?.body));
 
+/** Whether nothing of it changed. The list keeps the rows that did not. */
+const sameRuns = (a: Talk, b: Talk) => a.runs.length === b.runs.length && a.runs.every((r, i) => r === b.runs[i]);
+
 /** The page of one recording. Other pages link to it as `recordings/<id>`. */
 export function Item({ item, go }: { item: string; go: (page: string) => void }) {
   const [handed] = useState(() => {
@@ -1270,7 +1285,9 @@ export function Item({ item, go }: { item: string; go: (page: string) => void })
   const open = useMemo(() => {
     const all = conversationsOf(data ?? []);
     const had = last.current;
-    return all.find((r) => isOf(r, item)) ?? (had && (all.find((r) => sameFile(r, had)) ?? had));
+    const now = all.find((r) => isOf(r, item)) ?? (had && (all.find((r) => sameFile(r, had)) ?? had));
+    // News of another recording draws nothing here again.
+    return had && now?.key === had.key && sameRuns(now, had) ? had : now;
   }, [data, item]);
   last.current = open;
   // It may be on an older page of the list, so those are read until it is there.

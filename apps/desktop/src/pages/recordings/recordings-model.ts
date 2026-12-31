@@ -199,7 +199,7 @@ export function withOlder(had: Loaded | undefined, page: Lines): Loaded {
 /** What is loaded, with what was written since put after it. */
 export function withNewer(had: Loaded, page: Lines): Loaded {
   const got = parse(page.body);
-  return {
+  const all: Loaded = {
     ...had,
     rows: [...had.rows, ...got.rows],
     // An empty one begins where nothing is yet, so nothing can be asked for before it.
@@ -207,6 +207,13 @@ export function withNewer(had: Loaded, page: Lines): Loaded {
     unread: had.unread + got.unread,
     end: page.end,
   };
+  const telling = tellings.get(had);
+  if (telling) {
+    // `had` is told anew when somebody asks for it again.
+    tellings.delete(had);
+    tellings.set(all, telling.add(all, got.rows));
+  }
+  return all;
 }
 
 /** Lines of a recording's beginning that are kept: they name the agent and its process. The server sends 64 KB of it. */
@@ -227,10 +234,39 @@ export function withoutOldest(had: Loaded, n: number): Loaded {
 }
 
 /** The story of what is loaded, for one who changes it. */
-export const newStoryOf = (l: Loaded): Story =>
-  l.next === null
-    ? tell(l.rows, l.unread)
-    : tell([...l.start, ...l.rows], l.unread, (l.rows.find((r) => r.t > 0)?.t ?? Infinity) / 1e9);
+export function newStoryOf(l: Loaded): Story {
+  const telling = tellings.get(l) ?? new Telling(l);
+  tellings.set(l, telling);
+  for (const _ of telling.settle());
+  return telling.story();
+}
+
+/**
+ * Makes ready what `storyOf` needs of all lines but the newest, a little at a time, so that a long recording does not hold
+ * up the window. `pause` is asked for when it took a while.
+ */
+export async function settled(l: Loaded, pause: () => Promise<void> = breathe): Promise<void> {
+  const telling = tellings.get(l) ?? new Telling(l);
+  tellings.set(l, telling);
+  let began = performance.now();
+  for (const _ of telling.settle()) {
+    if (performance.now() - began < SLICE) continue;
+    await pause();
+    began = performance.now();
+  }
+}
+/** In milliseconds: less than the time between two pictures on the screen. */
+export const SLICE = 8;
+/** Lets the window draw and hear the user. A timer would wait longer each time. */
+export const breathe = () =>
+  new Promise<void>((go) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      go();
+    };
+    port2.postMessage(0);
+  });
 
 const stories = new WeakMap<Loaded, Story>();
 
@@ -239,6 +275,93 @@ export function storyOf(l: Loaded): Story {
   const story = stories.get(l) ?? newStoryOf(l);
   stories.set(l, story);
   return story;
+}
+
+/** The lines of what is loaded, by time, and the moment before which some are missing. */
+const linesOf = (l: Loaded) =>
+  l.next === null
+    ? { rows: l.rows, since: 0 }
+    : { rows: [...l.start, ...l.rows], since: (l.rows.find((r) => r.t > 0)?.t ?? Infinity) / 1e9 };
+
+/** What the recorder hears of late, such as what the agent's own file says, comes within this time, in nanoseconds. */
+const LATE = 60e9;
+/** Lines that are told before it is asked whether that took too long. */
+const SOME = 500;
+
+/**
+ * A recording that goes on, told without telling again what was told: only the lines of the last minute are, because one
+ * that comes later can belong before them. It says the same as `tell` does of all lines.
+ */
+class Telling {
+  private known: Known;
+  private many: Many = new Map();
+  /** Agents that were told to have an answer, before anything said where to take their calls from. */
+  private early = new Set<string>();
+  /** The lines that are not in `known` yet, in order. */
+  private rest: Row[];
+  /** The time of the newest line in `known`. */
+  private upto = -Infinity;
+
+  constructor(private l: Loaded) {
+    const { rows, since } = linesOf(l);
+    this.known = nothing(since);
+    this.rest = inOrder(rows);
+    countCalls(this.rest, this.many);
+    this.known.from = sources(this.many);
+  }
+
+  /** With these lines after the others. */
+  add(l: Loaded, rows: Row[]) {
+    this.l = l;
+    countCalls(rows, this.many);
+    const from = sources(this.many);
+    const { story, from: was } = this.known;
+    const other = [...from].some(([agent, s]) => (was.has(agent) ? was.get(agent) !== s : this.early.has(agent)));
+    const late = rows.some((r) => r.t <= this.upto || (r.do === "recording" && story.commands.length === 0));
+    if (this.upto > -Infinity && (other || late)) return Object.assign(this, new Telling(l));
+    this.known.from = from;
+    this.rest = this.upto > -Infinity ? byTime([...this.rest, ...rows]) : inOrder(linesOf(l).rows);
+    return this;
+  }
+
+  /** Tells the lines after which nothing can come any more. Stops after some of them each time. */
+  *settle() {
+    const until = (this.rest.at(-1)?.t ?? 0) - LATE;
+    let n = this.rest.findIndex((r) => r.t > until);
+    // Lines of one moment stay together.
+    if (n < 0) n = 0;
+    for (let i = 0; i < n; i += SOME) {
+      const some = this.rest.slice(i, Math.min(n, i + SOME));
+      for (const r of some) if (r.do === "answer" && !this.known.from.has(str(r.agent))) this.early.add(str(r.agent));
+      learn(this.known, some);
+      yield;
+    }
+    if (n === 0) return;
+    this.upto = this.rest[n - 1]!.t;
+    this.rest = this.rest.slice(n);
+  }
+
+  story(): Story {
+    const k = again(this.known);
+    learn(k, this.rest);
+    k.story.unread = this.l.unread;
+    k.story.sources = [...new Set(k.from.values())];
+    return finished(k);
+  }
+}
+/** Of what is loaded now. One that grew takes it along. */
+const tellings = new WeakMap<Loaded, Telling>();
+
+/** All of it at once. */
+export function tell(all: Row[], unread = 0, since = 0): Story {
+  const k = nothing(since);
+  const [rows, many]: [Row[], Many] = [inOrder(all), new Map()];
+  countCalls(rows, many);
+  k.from = sources(many);
+  k.story.sources = [...new Set(k.from.values())];
+  k.story.unread = unread;
+  learn(k, rows);
+  return finished(k);
 }
 
 /** A program whose beginning is not loaded, so nobody knows its name yet. */
@@ -261,11 +384,15 @@ export function routine(path: string): boolean {
 
 /** The agent chose these words: characters that turn the reading direction or hide text are shown, not obeyed. */
 export const plain = (s: string) =>
-  s.replace(
-    // oxlint-disable-next-line no-control-regex -- these are the characters it is about
-    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu,
-    "\ufffd",
-  );
+  // Nearly every text has none of them, which is quick to see.
+  USUAL.test(s)
+    ? s
+    : s.replace(
+        // oxlint-disable-next-line no-control-regex -- these are the characters it is about
+        /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu,
+        "\ufffd",
+      );
+const USUAL = /^[\t\n -~]*$/;
 
 const str = (v: unknown) => (typeof v === "string" ? plain(v) : "");
 const num = (v: unknown) => (typeof v === "number" ? v : 0);
@@ -377,21 +504,26 @@ const HELD: Record<string, [Kind, string]> = {
 export type Source = "hook" | "log" | "model";
 const source = (r: Row): Source => (r.source === "log" || r.source === "model" ? r.source : "hook");
 
-/** Where to take the calls of each agent from: a call that two of them tell of must not be two (`sources` of the
- * recorder's story.rs). The one that knows most, and what went to a model only when there is nothing else. */
-function sources(rows: Row[]): Map<string, Source> {
-  const many = new Map<string, Map<Source, number>>();
+/** How many calls of each agent came from where. */
+type Many = Map<string, Partial<Record<Source, number>>>;
+function countCalls(rows: Row[], many: Many) {
   for (const r of rows) {
     if (r.do !== "call") continue;
-    const of = many.get(str(r.agent)) ?? new Map<Source, number>();
-    many.set(str(r.agent), of.set(source(r), (of.get(source(r)) ?? 0) + 1));
+    const [agent, from] = [str(r.agent), source(r)];
+    const had = many.get(agent);
+    many.set(agent, { ...had, [from]: (had?.[from] ?? 0) + 1 });
   }
-  const best = (of: Map<Source, number>) => {
-    const [hook, log] = [of.get("hook") ?? 0, of.get("log") ?? 0];
-    return hook + log === 0 ? "model" : hook >= log ? "hook" : "log";
-  };
-  return new Map([...many].map(([agent, of]) => [agent, best(of)]));
 }
+
+/** Where to take the calls of each agent from: a call that two of them tell of must not be two (`sources` of the
+ * recorder's story.rs). The one that knows most, and what went to a model only when there is nothing else. */
+const sources = (many: Many): Map<string, Source> =>
+  new Map(
+    [...many].map(([agent, { hook = 0, log = 0 }]) => [
+      agent,
+      hook + log === 0 ? "model" : hook >= log ? "hook" : "log",
+    ]),
+  );
 
 /** A tool call, as the agent told of it. */
 interface Call {
@@ -447,16 +579,30 @@ function inner(text: string): string {
 }
 
 /** The words of a call that can be found again in what happened: of what it left out, the hook puts the name in brackets. */
-const wordsOf = (c: Call) => c.asks.map((a) => a.trim()).filter((a) => a.length > 1 && !/^\([\w-]+\)$/.test(a));
+function wordsOf({ asks }: Call): string[] {
+  const words = asked.get(asks) ?? asks.map((a) => a.trim()).filter((a) => a.length > 1 && !/^\([\w-]+\)$/.test(a));
+  asked.set(asks, words);
+  return words;
+}
+const asked = new WeakMap<string[], string[]>();
 
 /** What the hook puts behind words it cut off. */
 const CUT = /… \(\d+ more bytes\)$/;
 /** A shell takes the quotes away before a program sees them. */
-const bare = (s: string) =>
-  s
+function bare(s: string): string {
+  const had = bares.get(s);
+  if (had !== undefined) return had;
+  const is = s
     .replaceAll(/["'\\]/g, "")
     .replaceAll(/\s+/g, " ")
     .trim();
+  if (bares.size >= MOST_BARE) bares.clear();
+  bares.set(s, is);
+  return is;
+}
+/** A recording that goes on asks this of the same commands each time. */
+const bares = new Map<string, string>();
+const MOST_BARE = 20_000;
 
 /** A command as a person writes it: `git status` for `C:\Program Files\Git\bin\git.exe status`, and `npm test` for the
  * program of Node that npm is (`as_written` of the recorder's story.rs). */
@@ -471,8 +617,17 @@ function written(text: string): string {
 }
 
 /** Whether a command has these words, as whole words: "ls" is not in "tools.js". `curl.exe` is `curl`. */
-const says = (text: string, words: string) =>
-  has(text, words) || has(written(text), words.replace(/^(\S+)\.exe(?=\s|$)/i, "$1"));
+function says(text: string, words: string): boolean {
+  const key = `${words}\0${text}`;
+  let is = said.get(key);
+  if (is !== undefined) return is;
+  is = has(text, words) || has(written(text), words.replace(/^(\S+)\.exe(?=\s|$)/i, "$1"));
+  if (said.size >= MOST_SAID) said.clear();
+  said.set(key, is);
+  return is;
+}
+const said = new Map<string, boolean>();
+const MOST_SAID = 50_000;
 function has(text: string, words: string): boolean {
   const [all, some] = [bare(text), bare(words.replace(CUT, ""))];
   if (!some) return false;
@@ -703,9 +858,9 @@ function startups(story: Story): void {
   for (const c of story.commands) {
     if (c.agent || c.through) continue;
     for (const d of c.deeds) {
+      if (d.secret !== "read" || !d.shell) continue;
       const name = d.what.split(/[\\/]/).at(-1)!;
-      if (d.secret !== "read" || !d.shell || [c, ...because(c)].some((x) => !x.agent && x.text.includes(name)))
-        continue;
+      if ([c, ...because(c)].some((x) => !x.agent && x.text.includes(name))) continue;
       const of = by.get(d.what) ?? new Map<Command, Deed[]>();
       by.set(d.what, of.set(c, [...(of.get(c) ?? []), d]));
     }
@@ -725,9 +880,11 @@ function request(args: string[]): string | undefined {
   );
 }
 
+const byTime = (rows: Row[]) => rows.sort((a, b) => a.t - b.t);
+
 /** By time. How the recording began comes first: one that goes on from another can be told of what was done before it. */
 function inOrder(all: Row[]): Row[] {
-  const rows = [...all].sort((a, b) => a.t - b.t);
+  const rows = byTime([...all]);
   const at = rows.findIndex((r) => r.do === "recording");
   if (at < 1) return rows;
   const [began] = rows.splice(at, 1);
@@ -740,13 +897,31 @@ function newest(deeds: Deed[], is: (d: Deed) => boolean): Deed | undefined {
   return undefined;
 }
 
-/**
- * The commands of a recording, in the order they started, with what each did. With `since`, the lines between the
- * recording's beginning and that moment are not there, and only what happened from then on is told.
- */
-export function tell(all: Row[], unread = 0, since = 0): Story {
-  const rows = inOrder(all);
-  const story: Story = {
+/** What the lines so far say, before what happened is put under the tool calls that asked for it. */
+interface Known {
+  story: Story;
+  since: number;
+  /** Whether the lines are still those from before `since`. */
+  before: boolean;
+  /** The command a process belongs to now, and whether it only came with the process that started it. */
+  at: Map<number, { command: Command; inherited: boolean }>;
+  calls: Call[];
+  /** The ones without an answer yet, and what names each call. */
+  open: Set<Call>;
+  named: { has: (name: string) => boolean; add: (name: string) => unknown };
+  from: Map<string, Source>;
+  /** The call each new process was started for, until its command is known. */
+  ids: Map<number, string>;
+  /** The processes that became the Locksmith app, and when. */
+  ours: Map<number, number>;
+  /** The scripts that called the recorder's hook, which said so itself. */
+  hooks: Set<Command>;
+  /** The newest deed of a command about one thing. */
+  last: { get: (key: string) => Deed | undefined; set: (key: string, deed: Deed) => unknown };
+}
+
+const nothing = (since: number): Known => ({
+  story: {
     agent: "",
     platform: "",
     from: 0,
@@ -758,23 +933,60 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
     sources: [],
     conversations: [],
     lost: 0,
-    unread,
+    unread: 0,
     ...(since > 0 && { since }),
+  },
+  since,
+  before: since > 0,
+  at: new Map(),
+  calls: [],
+  open: new Set(),
+  named: new Set(),
+  from: new Map(),
+  ids: new Map(),
+  ours: new Map(),
+  hooks: new Set(),
+  last: new Map(),
+});
+
+/** The same again, for more lines and for `finished`, which leave `k` as it is. */
+function again(k: Known): Known {
+  const deeds = new Map<Deed, Deed>();
+  const deed = (d: Deed): Deed => {
+    const copy = { ...d };
+    deeds.set(d, copy);
+    return copy;
   };
-  /** The command a process belongs to now, and whether it only came with the process that started it. */
-  const at = new Map<number, { command: Command; inherited: boolean }>();
-  const calls: Call[] = [];
-  /** The ones without an answer yet, and what names each call. */
-  const open = new Set<Call>();
-  const named = new Set<string>();
-  const from = sources(rows);
-  story.sources = [...new Set(from.values())];
-  /** The call each new process was started for, until its command is known. */
-  const ids = new Map<number, string>();
-  /** The processes that became the Locksmith app, and when. */
-  const ours = new Map<number, number>();
-  /** The scripts that called the recorder's hook, which said so itself. */
-  const hooks = new Set<Command>();
+  // The id of a command is its place among them until they are `finished`.
+  const commands = k.story.commands.map((c): Command => ({ ...c, deeds: c.deeds.map(deed) }));
+  const now = (c: Command) => commands[c.id]!;
+  for (const c of commands) if (c.parent) c.parent = now(c.parent);
+  const calls = new Map(k.calls.map((c) => [c, { ...c, ...(c.by && { by: now(c.by) }) }]));
+  const [named, last] = [new Set<string>(), new Map<string, Deed>()];
+  return {
+    ...k,
+    story: { ...k.story, commands, conversations: [...k.story.conversations] },
+    at: new Map([...k.at].map(([pid, x]) => [pid, { ...x, command: now(x.command) }])),
+    calls: [...calls.values()],
+    open: new Set([...k.open].map((c) => calls.get(c)!)),
+    // These two are long, and few of them are asked for.
+    named: { has: (name) => named.has(name) || k.named.has(name), add: (name) => named.add(name) },
+    last: {
+      get: (key) => {
+        const had = last.get(key) ?? k.last.get(key);
+        return had && (deeds.get(had) ?? had);
+      },
+      set: (key, d) => last.set(key, d),
+    },
+    ids: new Map(k.ids),
+    ours: new Map(k.ours),
+    hooks: new Set([...k.hooks].map(now)),
+  };
+}
+
+/** Adds what the next lines say. They are in order, and none is from before those that `k` knows. */
+function learn(k: Known, rows: Row[]) {
+  const { story, since, at, calls, open, named, from, ids, ours, hooks, last } = k;
   /** The agent whose hook this is: the nearest program above it that is no shell. */
   const caller = (r: Row): { by?: Command; t: number } => {
     const hook = at.get(r.pid)?.command;
@@ -788,8 +1000,6 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
     }
     return { t: r.t / 1e9 };
   };
-  /** The newest deed of a command about one thing. */
-  const last = new Map<string, Deed>();
   const begin = (r: Row, text: string, more: Partial<Command> = {}): Command => {
     const command: Command = {
       id: story.commands.length,
@@ -839,10 +1049,9 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
     add(c, was.t * 1e9, { ...was, verb: "Wrote", what: path });
     return true;
   };
-  let before = since > 0;
   for (const r of rows) {
-    if (before && r.t / 1e9 >= since) {
-      before = false;
+    if (k.before && r.t / 1e9 >= since) {
+      k.before = false;
       // The answers to these calls are among the missing lines.
       for (const c of calls) c.until = Math.min(c.until, since);
       open.clear();
@@ -1028,6 +1237,10 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
       }
     }
   }
+}
+
+/** The story, once all lines are told. It changes what is known, so nothing can be told after it. */
+function finished({ story, calls, hooks, since }: Known): Story {
   under(story, calls, hooks);
   startups(story);
   if (since > 0) {

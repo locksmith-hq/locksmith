@@ -1,0 +1,33 @@
+name: measure-live-window
+# Temporary, on this branch only: how long one live update holds up the window.
+on:
+  push:
+    branches: [claude/measure-live-window]
+permissions: {}
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium ${{ runner.os == 'macOS' && 'webkit' || '' }}
+      - run: npx turbo run build --filter=@locksmith/desktop^...
+      - run: npx vite build --config bench.config.ts
+        working-directory: apps/desktop
+      - run: node bench.mjs | tee /tmp/result.txt
+        working-directory: apps/desktop
+      - if: ${{ always() }}
+        run: grep RESULT /tmp/result.txt | while read -r l; do echo "::notice::$l"; done

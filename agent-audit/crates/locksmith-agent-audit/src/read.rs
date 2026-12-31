@@ -261,6 +261,7 @@ fn words(r: &Row) -> Option<String> {
             deleted,
             other,
             read,
+            ..
         } => {
             let read = if is_routine_folder(path) { 0 } else { *read };
             let all = [

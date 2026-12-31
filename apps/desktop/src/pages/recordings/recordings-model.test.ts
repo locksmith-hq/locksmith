@@ -374,6 +374,20 @@ test("very many files are told as numbers, and those of the system and of packag
   ]);
 });
 
+test("the packed names stay with what counts them, also those of a row without numbers", () => {
+  const s = tell([
+    agent(),
+    row(1, "many_files", { path: "/p/a", files: 2, read: 3, names: "one" }),
+    row(1, "many_files", { path: "/p/a", names: "two" }),
+    row(1, "many_files", { path: "/p/b", files: 1 }),
+  ]);
+  expect(s.commands[0]!.deeds.map((d) => [d.verb, d.listed])).toEqual([
+    ["Read 3 files in", ["one", "two"]],
+    ["Wrote 2 files in", ["one", "two"]],
+    ["Wrote 1 file in", undefined],
+  ]);
+});
+
 test("creating, writing and saving a file is one thing, and the same thing again is counted", () => {
   const path = "/home/d/a";
   const s = tell([

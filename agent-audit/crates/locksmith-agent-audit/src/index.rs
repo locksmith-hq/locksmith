@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 const NAME: &str = "index.sqlite";
 /// Another number makes the database anew. Raise it with every change of [`TABLES`] or of what is put in them.
-const VERSION: i64 = 4;
+const VERSION: i64 = 5;
 /// How much of a recording is put in at once: what a recorder that is killed does again.
 const AT_ONCE: u64 = 32 << 20;
 /// What is written within this time is put in together, while an app follows and while none does.
@@ -41,6 +41,8 @@ const QUARTER: u64 = 15 * 60 * 1_000_000_000;
 /// answer. A part without a conversation has one of its own. `by_hook`, `by_log`, `by_model`: calls that ran a command, by
 /// who told of them, and `calls` is how many told of any.
 /// `seen`: what it can be found by (`agent_audit_core::names`), and the files that were read and deleted.
+/// `listed`: the packed names of the files that were only counted. They stay packed, because a row for each would take ten
+/// times the room, and a search unpacks them.
 /// `secret.place`: where the line ends that last tells of it.
 /// `process`: what each one that runs now runs. `step`: what was done with a temporary file. It has the file's name while it
 /// is there, and `file` once that got a secret; the steps of the others go with them. The step `content` says only how large
@@ -73,6 +75,10 @@ CREATE TABLE seen (
     part INTEGER NOT NULL REFERENCES part ON DELETE CASCADE, kind TEXT NOT NULL, name TEXT NOT NULL,
     times INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (part, kind, name)
 ) STRICT, WITHOUT ROWID;
+CREATE TABLE listed (
+    id INTEGER PRIMARY KEY, part INTEGER NOT NULL REFERENCES part ON DELETE CASCADE, names TEXT NOT NULL
+) STRICT;
+CREATE INDEX listed_part ON listed (part);
 CREATE TABLE call (
     part INTEGER NOT NULL REFERENCES part ON DELETE CASCADE, id TEXT NOT NULL, source TEXT NOT NULL,
     command INTEGER NOT NULL, waits INTEGER NOT NULL, PRIMARY KEY (part, id, source)
@@ -687,6 +693,12 @@ impl Reading<'_> {
                         )?;
                     }
                 }
+            }
+            "many_files" if !text("names").is_empty() => {
+                self.run(
+                    "INSERT INTO listed (part, names) VALUES (?, ?)",
+                    params![self.part, text("names")],
+                )?;
             }
             "delete" if is_temporary(text("path")) => self.seen("deleted", text("path"))?,
             "title" if !text("title").is_empty() => {

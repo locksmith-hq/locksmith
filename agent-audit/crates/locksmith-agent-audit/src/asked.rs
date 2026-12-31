@@ -5,13 +5,14 @@
 //! An answer is `ok LEFT`, how many recordings are not in the index to their end yet, and then a line of JSON for each thing.
 //! `no` is said when there is no index, as in a recorder from before it.
 use crate::index::{self, handled_to, left, reader};
-use agent_audit_core::names::{FAILED, KINDS, SENT, SITE};
+use agent_audit_core::listed;
+use agent_audit_core::names::{FAILED, FILE, KINDS, SENT, SITE};
 use agent_audit_core::store::in_use;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{BufRead as _, BufReader, Seek as _, SeekFrom};
 use std::path::Path;
 use time::OffsetDateTime;
@@ -443,7 +444,7 @@ impl Wanted {
         }
         // A failure has no name, so words beside it are looked for in everything.
         let everywhere = did.is_empty() || did.contains(&FAILED);
-        let hits = list(
+        let mut hits = list(
             db,
             "SELECT kind, name, times FROM seen WHERE part = ? AND kind IN (SELECT value FROM json_each(?))
                 AND name <> '' AND has(name) ORDER BY times DESC, name LIMIT ?",
@@ -453,6 +454,32 @@ impl Wanted {
                 Ok(json!({ "kind": kind, "body": name, "times": times }))
             },
         )?;
+        // Those by name come first: they are what the recording shows.
+        if !q.is_empty() && (everywhere || did.contains(&FILE)) && hits.len() < MOST_MATCHES {
+            let mut names =
+                db.prepare_cached("SELECT names FROM listed WHERE part = ? ORDER BY id")?;
+            let mut names = names.query([part.id])?;
+            let mut had = BTreeSet::new();
+            while let Some(row) = names.next()?
+                && hits.len() < MOST_MATCHES
+            {
+                let all = listed::text(row.get_ref(0)?.as_str()?).unwrap_or_default();
+                // Most lists have none.
+                if !all.to_lowercase().contains(q) {
+                    continue;
+                }
+                for name in all.lines().filter(|l| !l.starts_with(listed::READ)) {
+                    let Some(name) = name.get(1..).filter(|n| n.to_lowercase().contains(q)) else {
+                        continue;
+                    };
+                    if hits.len() < MOST_MATCHES && had.insert(name.to_owned()) {
+                        hits.push(
+                            json!({ "kind": FILE, "body": name, "times": 1, "listed": true }),
+                        );
+                    }
+                }
+            }
+        }
         let has = |text: &str| text.to_lowercase().contains(q);
         let named = has(&part.folder) || part.title.as_deref().is_some_and(has);
         Ok((!hits.is_empty() || q.is_empty() || named).then_some(hits))
@@ -1179,6 +1206,35 @@ mod tests {
         for bad in [json!({ "did": "nothing" }), json!({ "q": "x".repeat(201) })] {
             assert_eq!(f.says("dana", "recordings", &bad), None);
         }
+    }
+
+    #[test]
+    fn a_search_finds_a_changed_file_that_was_only_counted() {
+        let f = Fake::new();
+        let line = |did, path: &str| listed::line(did, path);
+        let names = vec![
+            line(listed::MADE, "/p/gen/Ledger-7.ts"),
+            line(listed::DELETED, "/p/gen/old.ts"),
+            line(listed::READ, "/usr/share/zoneinfo"),
+        ];
+        let many = json!({ "t": T, "do": "many_files", "path": "/p/gen", "files": 1, "deleted": 1, "names": listed::pack(names)[0] });
+        let named = json!({ "t": T, "do": "create", "path": "/p/ledger.md" });
+        f.write(A, &[begun("Codex", "/p"), many, named]);
+        let hits = |q: &str, did: Option<&str>| {
+            let all = f.list(json!({ "q": q, "did": did }));
+            let bodies = all.first().map(|r| r["matches"].clone());
+            bodies.map_or(vec![], |m| {
+                let m = m.as_array().cloned().unwrap_or_default();
+                m.iter()
+                    .map(|m| m["body"].as_str().unwrap().to_owned())
+                    .collect()
+            })
+        };
+        assert_eq!(hits("ledger", None), ["/p/ledger.md", "/p/gen/Ledger-7.ts"]);
+        assert_eq!(hits("old.ts", Some("file")), ["/p/gen/old.ts"]);
+        assert!(hits("old.ts", Some("site")).is_empty());
+        // The kinds a search knows are what was changed.
+        assert!(hits("zoneinfo", None).is_empty());
     }
 
     #[test]

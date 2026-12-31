@@ -216,8 +216,8 @@ pub enum Act {
         target: u32,
         signal: u32,
     },
-    /// What a program did with files of a folder, as numbers. One that goes through very many has only the first told by
-    /// name: an install writes a hundred thousand, and no name among them says anything.
+    /// What a program did with files of a folder, as numbers. One that goes through very many has only the first in rows of
+    /// their own: an install writes a hundred thousand. The names of the others are packed in here.
     ManyFiles {
         path: String,
         /// Made or opened for writing.
@@ -230,6 +230,9 @@ pub enum Act {
         other: u64,
         #[serde(default, skip_serializing_if = "is_zero")]
         read: u64,
+        /// See [`crate::listed`]. A file that very many programs read is named once in a recording.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        names: String,
     },
     /// A program the agent did not start opened a file the agent wrote.
     PickedUp {

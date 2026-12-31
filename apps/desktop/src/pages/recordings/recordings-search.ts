@@ -20,6 +20,8 @@ export interface Match {
   kind: Did;
   body: string;
   times: number;
+  /** Only a list of the recording names it: no action of its own shows it. */
+  listed?: boolean;
 }
 
 /** What is looked for: things done, any of them, with these words in a name. */
@@ -77,7 +79,8 @@ export function sinceOf(when: string | undefined, now = new Date()): string | un
 
 /** What to show of a recording that was found, or nothing when that is all of it: only its name or project had the words. */
 export function lookingIn(r: Pick<Found, "matches">, l: Looking): Looking | undefined {
-  const words = r.matches?.length ? l.words.trim() : "";
+  // The whole recording, when none of the actions has the words.
+  const words = r.matches?.some((m) => !m.listed) ? l.words.trim() : "";
   return words || l.did.length > 0 ? { did: l.did, words } : undefined;
 }
 

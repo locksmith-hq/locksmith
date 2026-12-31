@@ -45,6 +45,8 @@ export interface Deed {
   /** Shells of the agent read it each time they start, whatever they run. */
   startup?: boolean;
   times: number;
+  /** The packed names of files that were only counted: `namesOf` reads them. */
+  listed?: string[];
   /** A file the agent keeps for itself, which no tool call asked for. */
   own?: boolean;
 }
@@ -820,6 +822,7 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
     }
     if (d.secretsOf) same.secretsOf = [...new Set([...(same.secretsOf ?? []), ...d.secretsOf])];
     if (d.held) same.held = d.kind === "network" ? each([...(same.held ?? []), ...d.held]) : d.held;
+    if (d.listed) same.listed = [...(same.listed ?? []), ...d.listed];
     if (d.text !== undefined) same.text = d.text;
     if (d.bytes !== undefined) same.bytes = d.bytes;
     else if (same.verb === d.verb && d.text === undefined) same.times++;
@@ -990,12 +993,21 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
         if (r.do === "read" && routine(str(r.path))) of(r).routine++;
         else if (r.do === "rename" && swapped(of(r), str(r.from), str(r.path))) break;
         else {
+          const listed = r.do === "many_files" && str(r.names) ? { listed: [str(r.names)] } : {};
           if (r.do === "many_files" && num(r.read)) {
             const [what, read] = [str(r.path), num(r.read)];
             if (routine(`${what}/`)) of(r).routine += read;
-            else add(of(r), r.t, { kind: "read", verb: `Read ${many(read, "file")} in`, what });
+            else add(of(r), r.t, { kind: "read", verb: `Read ${many(read, "file")} in`, what, ...listed });
           }
           const d = say(r);
+          if (d) Object.assign(d, listed);
+          // The names that did not fit in the row with the numbers.
+          else if (listed.listed && !num(r.read))
+            for (const reads of [true, false]) {
+              const of_it = (x: Deed) => !!x.listed && x.what === r.path && (x.kind === "read") === reads;
+              const was = newest(of(r).deeds, of_it);
+              if (was) was.listed = [...was.listed!, ...listed.listed];
+            }
           if (d?.kind === "file" && SYSTEMS_OWN.test(d.what)) d.own = true;
           if (d) add(of(r), r.t, d);
         }

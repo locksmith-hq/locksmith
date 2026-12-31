@@ -59,6 +59,8 @@ test("a recording found only by its project is shown whole", () => {
   expect(lookingIn({}, { did: ["failed"], words: "shop" })).toEqual({ did: ["failed"], words: "" });
   expect(lookingIn({ matches }, { did: [], words: " a " })).toEqual({ did: [], words: "a" });
   expect(lookingIn({ matches }, { did: [], words: "" })).toBeUndefined();
+  const listed = matches.map((m) => ({ ...m, listed: true }));
+  expect(lookingIn({ matches: listed }, { did: [], words: "a" })).toBeUndefined();
 });
 
 test("names, counts and times read plainly", () => {

@@ -5,6 +5,7 @@ use crate::{Fail, pack, platform, safe, send};
 use agent_audit_core::agents::Agents;
 use agent_audit_core::content::{Contents, FILE, LOOK, routine};
 use agent_audit_core::keep::{self, Known, Lane, Of};
+use agent_audit_core::listed;
 use agent_audit_core::logs::{self, Log, Shape};
 use agent_audit_core::model::Calls;
 use agent_audit_core::names::{packages, routine_folder};
@@ -142,6 +143,8 @@ struct Open {
     named: HashMap<u32, ByName>,
     /// By process and folder, what was done with files that are only counted.
     many: BTreeMap<(u32, String), Many>,
+    /// The files that were only counted as read and that a list names already, as hashes: every program reads the same ones.
+    listed: HashSet<u64>,
     /// The conversations that were worked on here, and what each was called last.
     titles: HashMap<String, Named>,
     /// Calls to read a secret that nothing came of yet.
@@ -417,6 +420,8 @@ pub struct Sink {
     started: u64,
     /// When the files that agents keep their sessions in were last looked at.
     looked: u64,
+    /// When the disk was last asked to keep what was written.
+    synced: u64,
     /// Everything that happened before this moment was handed over.
     pub handled: u64,
     /// Since when the recorder was to be on, when the one before this was killed.
@@ -465,6 +470,7 @@ impl Sink {
             packing: None,
             started: now(),
             looked: 0,
+            synced: 0,
             denied: vec![],
             guard: Guarded::new(&folder),
             leaving: vec![],
@@ -567,6 +573,7 @@ impl Sink {
                         made: HashSet::new(),
                         named: HashMap::new(),
                         many: BTreeMap::new(),
+                        listed: HashSet::new(),
                         titles: HashMap::new(),
                         asked: vec![],
                         agent: agent.into(),
@@ -851,6 +858,18 @@ impl Sink {
             Of::Made => &mut many.files,
             Of::Changed | Of::Event => &mut many.other,
         } += 1;
+        let did = match of {
+            Of::Read => listed::READ,
+            Of::Deleted => listed::DELETED,
+            Of::Made => listed::MADE,
+            Of::Changed | Of::Event => listed::CHANGED,
+        };
+        if of != Of::Read || o.listed.insert(hash(path)) {
+            many.names.insert(listed::line(did, path));
+        }
+        if let Some(from) = from {
+            many.names.insert(listed::line(listed::FROM, from));
+        }
         true
     }
 
@@ -864,20 +883,28 @@ impl Sink {
             if of.is_empty() || !which(*pid, of) {
                 continue;
             }
-            let act = Act::ManyFiles {
-                path: path.clone(),
-                files: std::mem::take(&mut of.files),
-                deleted: std::mem::take(&mut of.deleted),
-                other: std::mem::take(&mut of.other),
-                read: std::mem::take(&mut of.read),
-            };
-            rows.push(Row {
-                t: of.last,
-                pid: *pid,
-                ppid: of.ppid,
-                linked: of.linked,
-                act,
-            });
+            let names = std::mem::take(&mut of.names).into_iter().collect();
+            let mut names = listed::pack(names).into_iter();
+            // The first has the numbers. More names than fit in it follow in rows of their own.
+            let mut next = Some(names.next().unwrap_or_default());
+            while let Some(some) = next {
+                let act = Act::ManyFiles {
+                    path: path.clone(),
+                    files: std::mem::take(&mut of.files),
+                    deleted: std::mem::take(&mut of.deleted),
+                    other: std::mem::take(&mut of.other),
+                    read: std::mem::take(&mut of.read),
+                    names: some,
+                };
+                rows.push(Row {
+                    t: of.last,
+                    pid: *pid,
+                    ppid: of.ppid,
+                    linked: of.linked,
+                    act,
+                });
+                next = names.next();
+            }
         }
         rows.sort_by_key(|r| r.t);
         for r in rows {
@@ -1800,7 +1827,12 @@ impl Sink {
                 Ok(last) if o.out.full() => {
                     self.ending.push((o.path, last, o.out, o.user.clone()));
                 }
-                Ok(last) => self.done.push((o.path, last)),
+                Ok(last) => {
+                    if let Err(e) = o.out.sync() {
+                        self.failed = Some(e);
+                    }
+                    self.done.push((o.path, last));
+                }
                 Err(e) => self.failed = Some(e),
             }
             #[cfg(unix)]
@@ -2006,11 +2038,20 @@ impl Sink {
         }
         let of_before = now().saturating_sub(TOLD_TOGETHER);
         for root in self.open.keys().copied().collect::<Vec<_>>() {
-            self.many(root, |_, of| of.since < of_before);
+            self.many(root, |_, of| {
+                of.since < of_before || of.names.len() > MOST_LISTED
+            });
         }
         self.tidy(now())?;
+        let sync = now().saturating_sub(self.synced) > SYNCED;
+        if sync {
+            self.synced = now();
+        }
         for o in self.open.values_mut() {
             o.out.flush()?;
+            if sync {
+                o.out.sync()?;
+            }
             // What the guard refused is in here too: its rows go in the recording like any other.
             #[cfg(unix)]
             if o.out.written() > o.heard_of {
@@ -2408,6 +2449,10 @@ fn unplaced(of: &Left) -> Left {
 
 /// How long is counted before it is told, in nanoseconds: a program can run for days.
 const TOLD_TOGETHER: u64 = 60_000_000_000;
+/// So many names wait in memory for that, of one program and folder.
+const MOST_LISTED: usize = 20_000;
+/// The disk is asked this often to keep what was written, in nanoseconds: what a power cut can take.
+const SYNCED: u64 = 5_000_000_000;
 
 #[derive(Default)]
 struct ByName {
@@ -2434,6 +2479,15 @@ struct Many {
     last: u64,
     ppid: u32,
     linked: bool,
+    /// What the packed list is made of: [`listed::line`].
+    names: HashSet<String>,
+}
+
+fn hash(path: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+    let mut h = DefaultHasher::new();
+    path.hash(&mut h);
+    h.finish()
 }
 
 /// Where a file is counted: the folder of the packages or of the system that it is in, the one right in the project, or
@@ -3982,6 +4036,26 @@ mod tests {
             ]
             .into()
         );
+        // And every one of those has its name in the lists.
+        let lists: String = rows
+            .iter()
+            .filter_map(|r| match &r.act {
+                Act::ManyFiles { names, .. } => Some(listed::text(names).unwrap() + "\n"),
+                _ => None,
+            })
+            .collect();
+        let lists: HashSet<&str> = lists.lines().collect();
+        for i in 100..1_000 {
+            for name in [
+                format!("w/p/out/x/{i}.tmp"),
+                format!("f/p/out/x/{i}.tmp"),
+                format!("c/p/out/x/{i}"),
+                format!("r/home/dana/a/b/c/{i}"),
+                format!("r/usr/lib/{i}"),
+            ] {
+                assert!(lists.contains(name.as_str()), "{name}");
+            }
+        }
         let named = |path: &str| rows.iter().filter(|r| r.act.path() == Some(path)).count();
         assert_eq!((named("/p/out/x/1"), named("/p/out/x/999")), (2, 0));
         assert_eq!(named("/h/Library/pnpm/store/1"), 1);
@@ -4131,6 +4205,37 @@ mod tests {
         }
         assert_eq!(told(&mut s), [2]);
         assert_eq!(told(&mut s), [2], "once");
+    }
+
+    #[test]
+    fn a_file_that_every_program_reads_is_listed_once_and_what_each_changes_every_time() {
+        let d = folder();
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        let t = 1_798_185_600_000_000_000;
+        s.begin(5, "Claude Code", t);
+        s.open.get_mut(&5).unwrap().folder = "/p".into();
+        for pid in 6..9 {
+            for i in 0..=keep::NAMED {
+                let path = format!("/p/gen/{i:03}");
+                s.row(5, did(t + 1, pid, Act::Create { path }));
+            }
+            let path = "/usr/lib/libc.so".into();
+            s.row(5, did(t + 1, pid, Act::Read { path }));
+        }
+        s.end(5, 0);
+        s.flush().unwrap();
+        let mut lists = vec![];
+        for r in load(&s.done[0].0).unwrap().rows {
+            if let Act::ManyFiles { names, .. } = &r.act
+                && !names.is_empty()
+            {
+                lists.push((r.pid, listed::text(names).unwrap()));
+            }
+        }
+        lists.sort();
+        let last = |pid| (pid, "w/p/gen/100".to_owned());
+        let libc = (6, "r/usr/lib/libc.so".to_owned());
+        assert_eq!(lists, [libc, last(6), last(7), last(8)]);
     }
 
     #[test]

@@ -67,6 +67,14 @@ many that it reads. The rest is a line for each folder with how many it wrote, d
 the system's own files and of installed packages (`routine` in `names.rs`) are only counted. One install wrote a hundred
 thousand files, which pushed out all older recordings, and the rule holds for whatever program does that.
 
+No name is lost by that: the names of the counted files are in the same line, packed (`listed.rs`). 45,605 files that were
+written and read took 0.6 MB, with no text of them. What a program changes is listed each time, and a file that is only read once
+in a recording, because every program reads the same system files. The app names them on a click, and its search looks through the
+lists of changed files (`listed` in the index), which stay packed there too.
+
+What was recorded is written after each batch, and the disk is asked every 5 seconds to keep it (`sync` in `store.rs`). So a
+recorder that is killed loses what it had not handled yet, and a power cut a few seconds.
+
 A file in which a secret was found, or whose name says so, is told by name with its text, and so is where a temporary one with
 secrets went, also when it is gone. Which secrets they were is said by their name and line, never by their value. When they are
 far down in a long text, the lines around them are kept in place of its beginning. The first 256 KB of a file are looked at, and

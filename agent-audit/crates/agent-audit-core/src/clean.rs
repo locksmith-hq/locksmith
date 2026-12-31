@@ -101,6 +101,11 @@ impl Cleaner {
         if let Act::Args { args } = &mut act {
             *args = self.args(args);
         }
+        if let Act::ManyFiles { names, .. } = &mut act
+            && !names.is_empty()
+        {
+            *names = crate::listed::cleaned(names, |s| self.text(s));
+        }
         each_text(&mut act, &mut |s| {
             let clean = self.text(s);
             if clean != *s {
@@ -388,6 +393,7 @@ mod tests {
                 deleted: 0,
                 other: 0,
                 read: 0,
+                names: String::new(),
             },
             Act::Change {
                 path: s(),

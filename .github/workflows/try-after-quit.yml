@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15-intel]
+        os: [ubuntu-24.04, macos-15-intel, macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -29,4 +29,4 @@ jobs:
         working-directory: agent-audit
       - run: agent-audit/tests/machine/annotate.sh agent-audit/tests/machine/after-quit.sh
       - if: ${{ !cancelled() && runner.os == 'macOS' }}
-        run: agent-audit/tests/machine/annotate.sh agent-audit/tests/machine/macos-service.sh
+        run: agent-audit/tests/machine/annotate.sh agent-audit/tests/machine/macos-app.sh

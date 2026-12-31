@@ -16,17 +16,17 @@ const server = createServer(async (q, a) => {
     a.end();
   }
 }).listen(4999);
-const pages = ["mb=1", "mb=9", "mb=40", "page=list"];
+const pages = ["mb=9", "mb=1", "page=list"];
 for (const [name, kind] of Object.entries({ webkit, chromium })) {
-  if (name === "webkit" && process.platform !== "darwin") continue;
+  if (name !== process.argv[2] || (name === "webkit" && process.platform !== "darwin")) continue;
   const browser = await kind.launch(name === "chromium" ? { args: ["--enable-precise-memory-info"] } : {});
   for (const of of pages)
-    for (const dir of ["old", "new", "old", "new"]) {
+    for (const dir of of === "mb=9" ? ["old", "new", "old", "new"] : ["old", "new"]) {
       const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
       page.on("pageerror", (e) => console.log(`::error::${e.message}`));
       await page.goto(`http://localhost:4999/bench.html?dir=${dir}&${of}`);
       const got = await page.waitForFunction(() => globalThis.result, undefined, { timeout: 120_000 });
-      console.log(`RESULT ${process.platform} ${name} ${JSON.stringify(await got.jsonValue())}`);
+      console.log(`::notice::RESULT ${process.platform} ${name} ${JSON.stringify(await got.jsonValue())}`);
       await page.close();
     }
   await browser.close();

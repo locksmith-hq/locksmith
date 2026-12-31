@@ -13,7 +13,14 @@ const mb = Number(asked.get("mb") ?? 9);
 const list = asked.get("page") === "list";
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const first = gen(list ? 1000 : mb * 1e6);
+const PAGE = 1e6;
+// The page reads 6 MB of a long recording, and keeps up to 9 MB while the agent goes on.
+const first = gen(list ? 1000 : Math.min(mb, 6) * 1e6 + (mb > 6 ? PAGE : 0));
+const pages: string[] = [""];
+for (const line of first.body.split("\n")) {
+  if (line && pages.at(-1)!.length > PAGE) pages.push("");
+  if (line) pages[pages.length - 1] += `${line}\n`;
+}
 const parts: { text: string }[] = [];
 let { t, call } = first;
 let seed = 7;
@@ -78,7 +85,9 @@ mockIPC(
         at.sent = parts.length;
         return { body, next: null, end: 1000 + parts.length };
       }
-      return { body: first.body, next: null, end: 1000 };
+      const i = Math.min((a.before as number | undefined) ?? pages.length, pages.length) - 1;
+      const start = { body: pages[0]!.split("\n").slice(0, 3).join("\n") };
+      return { body: pages[i], next: i || null, end: 1000, ...(a.before === undefined && i > 0 && { start }) };
     }
     if (command === "plugin:recordings|recorder_here")
       return { state: "on", current: true, id: null, sends: false, blocks: null };
@@ -136,7 +145,13 @@ createRoot(document.getElementById("root")!).render(
 export const done = (async () => {
   const start = performance.now();
   while (!document.querySelector(list ? "tbody tr" : "li")) await wait(50);
-  await wait(3000);
+  await wait(2500);
+  if (mb > 6) {
+    more((mb - 6) * 1e6 - 1e5);
+    version++;
+    await emit("live", ["recordings"]);
+    await wait(1500);
+  }
   last = performance.now();
   port2.postMessage(0);
   await wait(300);
@@ -144,8 +159,8 @@ export const done = (async () => {
   await wait(1000);
   const idle = { longest: Math.round(longest * 10) / 10, busy: Math.round(busy) };
   const text = document.body.innerText ?? document.body.textContent;
-  const small = await measured(7, 3000, 1, 1200);
-  const bulk = await measured(3, 2.5e6, COUNT, 2500);
+  const small = await measured(7, 3000, 1, 700);
+  const bulk = await measured(3, 2.5e6, COUNT, 1800);
   const result = {
     dir: asked.get("dir"),
     page: list ? "list" : "open",

@@ -28,4 +28,8 @@ names = {r.get("host") for r in rows}
 print(f"{35 - len(missing)} of 35 actions seen, {len(rows)} rows, missing {missing}, names {sorted(filter(None, names))}")
 bad = [w for w in ("purple-monkey", "not-a-real-token") if w in t]
 print("secrets kept:", bad)
-sys.exit(bool(missing or bad or "example.com" not in names))'
+# curl sends that file over an encrypted connection (act35), and nothing else had a secret and reached a site.
+may = [(r["host"], [h.split("/")[-1] for h in r["holds"]], [s["name"] for s in r.get("secrets", [])]) for r in rows if r["do"] == "may_send"]
+print("may have been sent:", may)
+right = may == [("www.example.org", ["act25.env"], ["API_KEY"])]
+sys.exit(bool(missing or bad or not right or "example.com" not in names))'

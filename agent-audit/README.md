@@ -249,6 +249,7 @@ it is or in base64, the recording says "sent, with a secret from" that file, and
 | Name of the other side | name lookups, TLS hello, web requests | the same | name lookups |
 | What was sent and received, not encrypted | up to 8 MB sent and 64 KB received per connection, and 8 MB of each answer to a `POST` | the first packet of a web request | no |
 | What was sent and received, encrypted | programs that use OpenSSL or GnuTLS (curl, Python, Node, git), programs in Go 1.18 or newer (gh, kubectl, terraform), agents built with Bun (Claude Code, OpenCode, Cline), and programs in Rust that encrypt with AWS-LC (Codex). Up to 8 MB of each question and each answer | name only | name only |
+| A secret in what was sent | told only when it was in it | "may have been sent", when a program that had a secret reaches a site (below) | the same |
 | Files read and saved | the first 64 KB, not of the system or of packages | the same | the same |
 
 Web requests in HTTP/2 and the messages of a WebSocket are kept as text, one entry for each request and each answer, unpacked
@@ -317,6 +318,12 @@ admins get an alert; the recorder calls once a day also when no agent works.
 - Which secrets such a file has is told in a row of its own (`left_secrets`): the name each has in the file it came from, that
   file, and the kind of key when its form says so. Never a value. A new secret of no known form that is written straight into a
   temporary file is not recognised, nor is one of a known form when the file was deleted before the recorder could read it.
+- Where what is sent cannot be read (macOS and Windows), a row `may_send` names the files, the names of their secrets and the
+  site when a program reaches another computer up to a minute after it read a secret file, when a program beside it in a pipe
+  read it (`cat .env | curl -d @- ...`), or when it was started with a known secret (`curl -H "Bearer $(cat key)"`). It is
+  told once for each file and site, and it is no proof: `agent-audit-core/src/maybe.rs` has the rule. Not told: this computer,
+  name lookups, a sign-in that goes to its own service, and what the agent itself reads, which goes to its model. Missed: a
+  secret that a program only has in its environment, and a connection that was open before the file was read.
 - A read that was refused is seen on Linux, in both ways of watching. On macOS and Windows only when the agent has hooks and
   asked for the file by name in a tool call.
 - The Locksmith app looks for keys left in files. When an agent installed it, those reads are not reported and one line says

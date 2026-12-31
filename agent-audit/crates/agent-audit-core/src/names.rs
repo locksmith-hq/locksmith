@@ -141,7 +141,7 @@ pub fn here(name: &str) -> bool {
 }
 
 /// `api.example.com (192.0.2.1:443)` and `api.example.com:443` are one site.
-fn site(name: &str) -> String {
+pub fn site(name: &str) -> String {
     let host = name.split(" (").next().unwrap_or(name);
     host.strip_suffix(":443").unwrap_or(host).to_owned()
 }

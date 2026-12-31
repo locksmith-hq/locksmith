@@ -179,6 +179,17 @@ pub enum Act {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         host: String,
     },
+    /// This program had secrets and then reached a site, and what it sent there could not be read: they may have been in it.
+    /// See [`crate::maybe`].
+    MaySend {
+        to: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        host: String,
+        /// The files those are in.
+        holds: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        secrets: Vec<Left>,
+    },
     /// What a file or one direction of a connection held, with secrets taken out.
     Content {
         /// `read`, `saved`, `sent` or `received`.

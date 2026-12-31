@@ -55,10 +55,17 @@ const KINDS = Object.keys(SECRETS) as Secret[];
 const TONE: Record<Secret, string> = {
   sent: "text-(--destructive-text)",
   read: "text-(--destructive-text)",
+  maybe: "text-(--warning-text)",
   denied: "text-(--warning-text)",
   blocked: "text-primary",
 };
-const MARK: Record<Secret, LucideIcon> = { sent: Send, read: KeyRound, denied: KeyRound, blocked: ShieldCheck };
+const MARK: Record<Secret, LucideIcon> = {
+  sent: Send,
+  read: KeyRound,
+  maybe: Send,
+  denied: KeyRound,
+  blocked: ShieldCheck,
+};
 const OF: Record<NonNullable<Deed["secret"]>, Secret> = { read: "read", refused: "denied", blocked: "blocked" };
 
 /** One command that did it, or tried. */
@@ -136,9 +143,10 @@ export function happenedIn(all: Partial<Record<Secret, string[]>>, steps: Step[]
         if (d.temporary) h.temporary = gone.has(d.what) ? "deleted" : "there";
         add(h, d);
       }
-      if (d.secretsOf && !unnamed) {
-        const h = of("sent", host(d.what));
-        h.from = [...new Set([...h.from, ...d.secretsOf])];
+      const from = d.secretsOf ?? d.maybe;
+      if (from && !unnamed) {
+        const h = of(d.secretsOf ? "sent" : "maybe", host(d.what));
+        h.from = [...new Set([...h.from, ...from])];
         const more = (d.held ?? []).filter((x) => !h.held?.some((y) => x.name === y.name && whereIs(x) === whereIs(y)));
         if (more.length) h.held = [...(h.held ?? []), ...more];
         add(h, d);
@@ -186,8 +194,12 @@ const folderOf = (path: string) => {
   const all = `${path.startsWith("~") ? "" : "/"}${parts.join("/")}`;
   return parts.length > FOLDERS + 1 ? `…/${parts.slice(-FOLDERS).join("/")}` : parts.length ? all : "";
 };
-const titleOf = ({ kind, what, from }: Happened) =>
-  kind === "sent" && from.length ? `${names(from.map(nameOf))} to ${what}` : isFile(what) ? nameOf(what) : what;
+const titleOf = ({ kind, what, from, held }: Happened) =>
+  (kind === "sent" || kind === "maybe") && from.length
+    ? `${held ? `${names(held.map((x) => x.name))} from ` : ""}${names(from.map(nameOf))} to ${what}`
+    : isFile(what)
+      ? nameOf(what)
+      : what;
 
 /** How a file is now, when that is worth a word. */
 const nowOf = (h: Happened, now?: Now) =>
@@ -199,6 +211,7 @@ const nowOf = (h: Happened, now?: Now) =>
 const DID: Record<Secret, [string, string]> = {
   sent: ["sent", "sent by"],
   read: ["read", "read by"],
+  maybe: ["may have been sent", "may have been sent by"],
   denied: ["denied", "denied to"],
   blocked: ["blocked", "blocked for"],
 };
@@ -557,6 +570,12 @@ function Told({
   const name = shown ? nameOf(shown) : "";
   return (
     <div className="divide-y divide-border overflow-hidden rounded-lg border border-border text-xs text-muted-foreground">
+      {did.some((h) => h.kind === "maybe") && (
+        <p className="m-0 bg-muted px-3 py-2.5 leading-5">
+          The command had the secret and then connected to this site. What it sent could not be read, so this is not
+          certain.
+        </p>
+      )}
       {path && shown && (
         <div className="flex min-w-0 items-start gap-3 bg-muted px-3 py-2.5">
           <FileText className="mt-0.5 size-4 flex-none" aria-hidden="true" />

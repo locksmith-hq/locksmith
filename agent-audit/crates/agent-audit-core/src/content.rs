@@ -476,6 +476,30 @@ impl Contents {
         found
     }
 
+    /// The secrets that are in these texts, by name and file.
+    pub fn told_in(&mut self, texts: &[String]) -> Vec<Left> {
+        if self.secrets.is_empty() {
+            return vec![];
+        }
+        let mut found = BTreeSet::new();
+        for t in texts {
+            found.extend(self.in_text(t));
+        }
+        few(found.iter().map(|i| self.told_of(*i)).collect())
+    }
+
+    /// The secrets that this file has.
+    pub fn told_from(&self, path: &str) -> Vec<Left> {
+        let of = |i: &usize| self.secrets[*i].from == path;
+        let all = (0..self.secrets.len()).filter(of);
+        few(all.map(|i| self.told_of(i)).collect())
+    }
+
+    fn told_of(&self, i: usize) -> Left {
+        let x = &self.secrets[i];
+        x.told(x.from.clone(), x.line)
+    }
+
     fn known(&mut self, s: &mut String, only_random: bool) {
         for i in self.in_text(s) {
             let x = &self.secrets[i];

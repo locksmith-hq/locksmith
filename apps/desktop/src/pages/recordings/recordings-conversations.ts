@@ -39,6 +39,8 @@ export interface Part {
   secret_temporary?: string[];
   /** The files whose secrets were sent out, and where to. A server does not say. */
   secret_sent?: Sent[];
+  /** The sites that secrets may have been sent to, where what is sent cannot be read. */
+  secret_maybe?: string[];
   /** What programs did with secrets that the agent installed and did not start. A server does not tell them apart. */
   secret_others?: Others[];
   /** What the user asked and which tools the agent called, together. A server does not count them. */
@@ -142,6 +144,9 @@ export function conversationsOf<P extends Part>(parts: P[]): Conversation<P>[] {
       secret_sent_to: both(had.secret_sent_to, p.secret_sent_to),
       ...((had.secret_temporary || p.secret_temporary) && {
         secret_temporary: both(had.secret_temporary ?? [], p.secret_temporary ?? []),
+      }),
+      ...((had.secret_maybe || p.secret_maybe) && {
+        secret_maybe: both(had.secret_maybe ?? [], p.secret_maybe ?? []),
       }),
       ...((had.secret_sent || p.secret_sent) && {
         secret_sent: sentOf([...(had.secret_sent ?? []), ...(p.secret_sent ?? [])]),

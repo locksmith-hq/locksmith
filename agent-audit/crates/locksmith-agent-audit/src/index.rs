@@ -7,7 +7,7 @@
 //!
 //! One thread follows the files and writes. [`crate::asked`] answers from it.
 use crate::{Fail, local, safe};
-use agent_audit_core::names::{FILE, SENT, SITE, names_of, was_read};
+use agent_audit_core::names::{FILE, SENT, SITE, names_of, site, was_read};
 use agent_audit_core::secret::is_temporary;
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, params};
 use serde_json::Value;
@@ -693,6 +693,11 @@ impl Reading<'_> {
                         )?;
                     }
                 }
+            }
+            "may_send" => {
+                let to = [text("host"), text("to")];
+                let to = to.iter().find(|x| !x.is_empty()).unwrap_or(&"");
+                self.secret("maybe", "", &site(to), t, false)?;
             }
             "many_files" if !text("names").is_empty() => {
                 self.run(

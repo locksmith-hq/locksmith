@@ -1072,7 +1072,7 @@ export function Page({ go }: { go: (page: string) => void }) {
   return (
     <motion.div ref={page} initial={waited.current && FADED} animate={SHOWN}>
       {error && <Failed error={error} />}
-      <Overloaded />
+      {here.data?.state === "on" && <Overloaded />}
       <ThisComputer here={here} free={free} onChange={again} />
       {(known.length > 0 || searching) && (
         <FilterBar

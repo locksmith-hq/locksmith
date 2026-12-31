@@ -1570,6 +1570,7 @@ test("an open recording says when it was created, when it last changed and how l
 test("a computer that is behind says by how much, until it caught up", async () => {
   late = 4;
   recordings = [{ ...running, open: true }, complete];
+  here = { state: "on", current: true, id: null, sends: false, blocks: null };
   const { unmount } = render(<Page go={() => {}} />);
   const note = async () => (await screen.findByText(/^This computer is overloaded/)).closest('[role="status"]');
   expect(await note()).toHaveTextContent("This computer is overloaded, so updates arrive about 4 minutes late.");
@@ -1589,6 +1590,31 @@ test("a computer that is behind says by how much, until it caught up", async () 
   render(<Window at="recordings/rec_1" />);
   await screen.findByText("Created");
   expect(screen.queryByText(/^This computer is overloaded/)).not.toBeInTheDocument();
+});
+
+test("the note goes with the recorder", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    const text = /^This computer is overloaded/;
+    late = 4;
+    recordings = [{ ...running, open: true }];
+    const open = render(<Window at="recordings/rec_4" />);
+    expect(await screen.findByText(text)).toBeVisible();
+    // It was stopped, which nobody tells.
+    late = null;
+    act(() => void vi.advanceTimersByTime(30_000));
+    await waitFor(() => expect(screen.queryByText(text)).not.toBeInTheDocument());
+    open.unmount();
+
+    // It is off, whatever was heard last.
+    late = 4;
+    here = { state: "off", current: true, id: null, sends: null, blocks: null };
+    render(<Page go={() => {}} />);
+    await screen.findByText("Allow Agent Audit to record this computer");
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a recorder from before it could say how late it is shows no note", async () => {

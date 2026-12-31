@@ -1,6 +1,7 @@
 ---
 description: Let agents log in to your servers over SSH without holding a private key.
 nav: SSH servers
+since: 0.2.0
 ---
 
 # SSH servers
@@ -21,7 +22,8 @@ It signs nothing else. Every login and every refusal is in the [audit log](./aud
 A workspace owner or admin does this once for each server.
 
 1. On the server, make a user for agents, with only the rights they need. An agent can do whatever that user can.
-2. In the project's **Secrets**, open the environment and choose **Add SSH server**. Enter the host, the port and the user.
+2. In the project's **Secrets**, open the environment and choose **Add SSH server**. Enter the host, the port and the
+   user.
 3. Enter the server's public key. To get it, run this on the server:
 
    ```sh
@@ -60,9 +62,9 @@ Locksmith refuses does not go through with one of them.
 
 ## Approvals
 
-The **Databases and servers** choice in an agent's [limits](./git-databases-and-aws.md#limit-what-an-agent-can-do) covers
-SSH logins: allow, ask before it connects, or deny. The approver sees the server and the user. An approval lasts from 15
-minutes to 24 hours, and the agent can log in to that server again until it ends. **Read only** holds logins for approval
+The **Databases and servers** choice in an agent's [limits](./limits-and-approvals.md) covers SSH logins: allow, ask
+before it connects, or deny. The approver sees the server and the user. An approval lasts from 15 minutes to 24 hours,
+and the agent can log in to that server again until it ends. **Read only, ask before changes** holds logins for approval
 too, because Locksmith can't tell which commands only read.
 
 ## What to know

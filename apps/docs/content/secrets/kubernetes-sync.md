@@ -1,6 +1,7 @@
 ---
 description: Keep a Kubernetes Secret equal to a Locksmith environment, with an operator that runs in your cluster.
 nav: Sync to Kubernetes
+since: 0.2.0
 ---
 
 # Sync to Kubernetes
@@ -15,8 +16,8 @@ This page is about sending secrets to a cluster. To run Locksmith itself on Kube
 
 You need to manage the project (its admin, or a workspace owner or admin), and `kubectl` and `helm` for the cluster.
 
-1. Open the project's **Integrations** tab and, under **Kubernetes clusters**, choose **Add cluster**. Give it a name and pick the
-   environment.
+1. Open the project's **Integrations** tab and, under **Kubernetes clusters**, choose **Add cluster**. Give it a name
+   and pick the environment.
 2. Copy the token. It is shown once.
 3. Save the token in the cluster. Run this, paste the token, then press Enter and Ctrl-D:
 

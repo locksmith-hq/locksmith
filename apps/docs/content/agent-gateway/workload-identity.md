@@ -12,6 +12,13 @@ to one Locksmith agent. A workload that proves it matches gets that agent's shor
 
 ## GitHub Actions and Kubernetes
 
+First say which job or pod to trust: open the project under **Secret Management**, then **Access > Machine identities**,
+and choose **Add machine identity**. Pick GitHub Actions or Kubernetes, the agent it signs in as, and the repository and
+branch, or the cluster's issuer and the service account. What it may use is what that agent may use.
+
+`GET /v1/workload-identities` lists each one with its `handle`, which starts with `lsw_`. Set
+`LOCKSMITH_CONTROL_PLANE_URL` and `LOCKSMITH_GATEWAY_URL` where the job runs, then sign in with the handle:
+
 ```sh tab="GitHub Actions"
 # The job needs: permissions: id-token: write
 smith login --workload github --policy lsw_...
@@ -22,8 +29,12 @@ smith login --workload github --policy lsw_...
 smith login --workload kubernetes --policy lsw_... --token-file /var/run/secrets/tokens/locksmith
 ```
 
-`--policy` names the trust policy (an `lsw_` handle, which is not a secret). `smith` exchanges the platform's token for
+`--policy` names the machine identity by its handle, which is not a secret. `smith` exchanges the platform's token for
 a 15-minute agent token and keeps only that token; the platform's token is never written or printed.
+
+> [!NOTE]
+> An agent never gets a secret's value. A job that needs the values themselves signs in as a service account: see
+> [Run with secrets](../secrets/run-with-secrets.md#in-a-ci-job-or-on-a-server).
 
 ## Workload Authorization Grants
 
@@ -40,13 +51,13 @@ refuses it everywhere else. Without a `resource`, the token works on the whole g
 
 ### Claude Tag
 
-Every Claude Tag customer has the same issuer, so Locksmith also needs to know which organization is yours. Agents of any
-other organization are refused.
+From 0.2.0, agents of Claude Tag can sign in too. Every Claude Tag customer has the same issuer, so Locksmith also needs
+to know which organization is yours. Agents of any other organization are refused.
 
-1. In Locksmith, open **Agents**, then **Agent platforms**, and choose **Add platform**. Enter the issuer URL
+1. In Locksmith, open **Agent Gateway > Agents > Agent platforms** and choose **Add platform**. Enter the issuer URL
    `https://identity.anthropic.com/agents` and your Claude organization ID, then pick the default access.
-2. The page now shows a **Token endpoint** and an **Issuer URL**. The issuer URL ends in your Locksmith workspace's ID, so a
-   grant made for it can sign in to no other workspace.
+2. The page now shows a **Token endpoint** and an **Issuer URL**. The issuer URL ends in your Locksmith workspace's ID,
+   so a grant made for it can sign in to no other workspace.
 3. In Claude Tag's admin settings, connect an authorization server with those two values. Under **Allowed API hosts**, add
    your gateway's host.
 4. To limit the token to one MCP server, enter that server's address as the **Resource**.

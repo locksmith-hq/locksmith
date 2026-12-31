@@ -1,6 +1,7 @@
 ---
 description: Let an AI app manage projects, environments and secrets in Locksmith through the hub MCP, with only the access you authorize.
 nav: Authorize an app
+since: 0.2.0
 ---
 
 # Authorize an app
@@ -11,8 +12,8 @@ where and as far as you authorize it. It never sees the value of a secret.
 
 ## Connect the app
 
-Add the hub MCP's address to your app as a remote MCP server. You find the address in the console under
-**Connect AI tools**. When the app connects, Locksmith opens the **Authorize** page in your browser.
+Add the hub MCP's address to your app as a remote MCP server. You find the address in the console under **Administration
+> Connect AI tools > Hub MCP**. When the app connects, Locksmith opens the **Authorize** page in your browser.
 
 ## Choose what it may do
 
@@ -22,7 +23,8 @@ The Authorize page has two parts:
   with a lock. Projects you add later are not included until you authorize them too. A project or environment the app
   creates itself is added to its access.
 - **This will allow access to.** Pick a level for each area: **No access**, **View**, **View and change**, and for
-  secrets also **Change only** (create secrets without seeing the list). A preset fills in all areas at once.
+  secrets also **Change only** (create secrets without seeing the list). A preset (**View everything**, **Developer** or
+  **Everything you can do**) fills in all areas at once.
 
 You only see the areas and levels your role can give. A member, for example, can let an app view agent access but not
 change it.
@@ -51,7 +53,7 @@ replaces the app's access with what you choose then.
 ## Change or remove it
 
 In the console, **Connect AI tools › Clients** lists the apps you authorized. Remove one there and its access ends at
-once. An owner or admin can narrow or remove anyone's app, but cannot give it more: only the person who authorized it
+once. An owner or admin can narrow or remove anyone's app, but cannot give it more: only the user who authorized it
 can.
 
 Every call the app makes is in the audit log, under your name, as `mcp.call`. Authorizing, changing and removing an
@@ -63,22 +65,24 @@ may be in someone else's hands: Locksmith signs that app out where the token cam
 
 ## Workspace limits (Team)
 
-On the Team and Enterprise plans, an owner or admin can set the most any app may be authorized to do in the
-workspace, per area, with a separate limit for production environments, under **Connect AI tools › Limits**. The
-Authorize page then offers nothing above the limit, and every call an app makes is held to it, including what was
-authorized before the limit was set. In a production environment the lower of the two limits applies.
+On the Team and Enterprise plans, an owner or admin can set the most any app may be authorized to do in the workspace,
+per area, with a separate limit for production environments: choose **Edit limits** under **Connect AI tools › Limits**.
+The tab has projects and environments, secrets, agent access and the audit log. `PUT /v1/mcp/limits` in the [HTTP
+API](../reference/http-api.md) also takes `agent_setup` and `users`. The Authorize page then offers nothing above the
+limit, and every call an app makes is held to it, including what was authorized before the limit was set. In a
+production environment the lower of the two limits applies.
 
 ## Changes that wait for approval (Enterprise)
 
 On the Enterprise plan, an owner or admin can have changes by apps wait until a user approves them: every change in a
-production environment, changes in the areas they choose (for example agent access), or both. Turn this on in the
+production environment, changes to projects and environments, to secrets or to agent access, or both. Turn this on in the
 **Edit limits** dialog under **Connect AI tools › Limits**. Viewing never waits.
 
 When an app makes such a change, Locksmith doesn't run it. The app is told that the change waits for approval, with an
 id like `hap_…`, and the change shows under **Connect AI tools › Approvals**. The user who authorized the app, or an
-owner or admin, approves or denies it there. After an approval, the app makes the same call again (the same tool with
+owner or admin, approves or declines it there. After an approval, the app makes the same call again (the same tool with
 the same arguments) within an hour, and it runs once. If that call fails, the approval is kept,
-so the app can try again within the hour. After a denial, the same call is refused for an hour. A change
+so the app can try again within the hour. After a refusal, the same call is refused for an hour. A change
 that nobody decides closes after a day.
 
 The approvals list shows the tool, the area, whether it is in production, and the call's arguments with anything that

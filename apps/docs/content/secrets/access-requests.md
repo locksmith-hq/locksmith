@@ -1,6 +1,7 @@
 ---
 description: Ask for a secret, an environment or an MCP server you need for a while. Someone who can give it answers, and it ends by itself.
 nav: Access requests
+since: 0.2.0
 ---
 
 # Access requests
@@ -19,14 +20,14 @@ For an MCP server, pick **An MCP server**, the server, and which of its tools: q
 everything, which includes tools that delete. You ask for a server and never for one tool. A server's own page has
 **Ask for access** too.
 
-Production and tools that delete are given for a day at most, anything else for 30 days. A request that nobody answers closes after a
-week, and you can take yours back until then.
+Production and tools that delete are given for a day at most, anything else for 30 days. A request that nobody answers
+closes after a week, and you can take yours back until then.
 
 ## Answer
 
 The project's admins and the workspace's owners and admins get every request in their inbox and by email. For an MCP
-server its stewards get it in place of a project's admins. They approve it under **Approvals**, for the time asked for or less, or deny it. The same request can be made again an hour after a
-no.
+server its stewards get it in place of a project's admins. They approve it under **Approvals**, for the time asked for
+or less, or deny it. The same request can be made again an hour after a no.
 
 - Nobody approves their own request, owners included.
 - If you use two-factor authentication, approving production, or tools that delete, asks you for a code.

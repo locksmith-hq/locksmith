@@ -49,6 +49,8 @@ export interface About {
 export const useTemporary = () =>
   useRead(() => call<Saved[] | null>("plugin:recordings|temporary_here"), ["recordings"], "temporary");
 export const about = (key: string) => call<About>("plugin:recordings|temporary_file", { key });
+/** In the user's text editor. */
+export const open = (key: string) => call<void>("plugin:recordings|temporary_open", { key });
 export const dismiss = (all: Saved[], on: boolean) =>
   call<void>("plugin:recordings|temporary_dismiss", { keys: all.map((s) => s.key), on });
 

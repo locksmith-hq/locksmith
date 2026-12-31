@@ -734,7 +734,7 @@ fn remove(path: &Path, data: &[u8], mut cuts: Vec<Range<usize>>) -> std::io::Res
 }
 
 /// Opens a file in the user's text editor. macOS has no app for a name like `.env`, so it is told to use the editor.
-fn edit(path: &Path) -> std::io::Result<()> {
+pub(crate) fn edit(path: &Path) -> std::io::Result<()> {
     if cfg!(target_os = "macos") {
         let done = std::process::Command::new("/usr/bin/open")
             .arg("-t")

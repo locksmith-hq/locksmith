@@ -26,7 +26,7 @@ sudo pkill -x eslogger || true
 wait || true
 python3 -I - "$work/events" <<'PY'
 import collections, json, sys
-n, size, said = collections.Counter(), collections.Counter(), collections.Counter()
+n, size, said, by = (collections.Counter() for _ in range(4))
 first, last, seen, ours = None, None, 0, 0
 for l in open(sys.argv[1], errors="replace"):
     try: m = json.loads(l)
@@ -39,6 +39,8 @@ for l in open(sys.argv[1], errors="replace"):
         last = g
     (kind, e), = m["event"].items()
     n[kind] += 1; size[kind] += len(l)
+    program = ((m["process"].get("executable") or {}).get("path") or "?").split("/")
+    by["/".join(program[:3])] += len(l)
     f = e.get("target" if kind == "close" else "file") or {}
     mode = (f.get("stat") or {}).get("st_mode", 0) & 0o170000
     # As `acts()` of macos.rs: a folder that is only opened, a terminal and `/dev/null` say nothing.
@@ -46,14 +48,23 @@ for l in open(sys.argv[1], errors="replace"):
     said[kind] += bool({
         "open": plain and mode != 0o040000,
         "close": plain and e.get("modified"),
-        "mmap": e.get("protection", 0) & 2 and e.get("flags", 0) & 1,
     }.get(kind, True))
 all = sum(size.values()) or 1
 lost = last - first + 1 - seen if first is not None else "?"
 print(f"{seen} events, {all >> 20} MB, {lost} lost, {ours} of the install")
-for k, b in size.most_common(8):
-    print(f"{k}: {n[k]} events, {100 * b / all:.0f}% of the bytes, {b // n[k]} bytes each, {said[k]} say something")
+print("; ".join(f"{k} {n[k]}, {100 * b / all:.0f}% of the bytes, {said[k]} say something" for k, b in size.most_common(9)))
+print("by programs in: " + "; ".join(f"{k} {100 * b / all:.0f}%" for k, b in by.most_common(12)))
 if not ours: sys.exit("the install is not in what was recorded")
 PY
-# Whether a newer macOS can be asked for less.
-sudo eslogger --help 2>&1 | tr -s ' \n' ' ' | cut -c1-590 || true
+# A newer macOS can be asked for less: what its manual says of that, and what comes then.
+man eslogger 2>/dev/null | col -b | grep -A 14 -e '--select' | tr -s ' \n' ' ' | fold -w 590 | head -n 3 || true; echo
+if sudo eslogger --help 2>&1 | grep -q -e --select; then
+  set -m
+  # shellcheck disable=SC2024
+  sudo eslogger --select /bin/ exec fork open >"$work/some" 2>&1 &
+  set +m
+  sleep 3; /bin/sh -c '/bin/ls / >/dev/null; /usr/bin/true; /usr/bin/head -c 1 /etc/hosts >/dev/null'; sleep 3
+  sudo pkill -x eslogger || true
+  wait || true
+  echo "with --select /bin/: $(grep -o '"event":{"[a-z]*"\|"process":{.*"executable":{[^}]*"path":"[^"]*"' "$work/some" | grep -o '"path":"[^"]*"$' | sort | uniq -c | sort -rn | head -n 8 | tr -s ' \n' ' ') $(head -c 200 "$work/some" | grep -v '^{' || true)"
+fi

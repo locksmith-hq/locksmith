@@ -16,6 +16,8 @@ use time::format_description::well_known::Rfc3339;
 /// The events asked of `eslogger`.
 /// Not `write`: macOS tells of each piece that is written, and drops events when they come too fast.
 /// A file that is written is told when it is opened to write, and again with its size when it is closed.
+/// Nor `mmap`: a file can be changed through memory only when it was opened to write, which was told, and nearly all of these
+/// events are of libraries (7,282 of 7,297 while packages were installed).
 pub const EVENTS: &[&str] = &[
     "exec",
     "fork",
@@ -35,7 +37,6 @@ pub const EVENTS: &[&str] = &[
     "copyfile",
     "exchangedata",
     "mknod",
-    "mmap",
     "uipc_connect",
     "uipc_bind",
     "signal",
@@ -103,9 +104,9 @@ pub struct Security {
     pub upto: u64,
 }
 
-/// What one line of `eslogger` says by itself.
+/// What macOS says of one thing that happened, whoever read it from the system. What comes after this does not know the source.
 #[derive(Default)]
-pub struct Line {
+pub struct Event {
     seq: Option<u64>,
     t: Option<u64>,
     began: Option<Began>,
@@ -133,8 +134,8 @@ struct Token {
     pid: u32,
 }
 
-impl Line {
-    /// Needs none of the others, so several can be read at once.
+impl Event {
+    /// From a line of `eslogger`. Needs none of the others, so several can be read at once.
     pub fn read(l: &str) -> Self {
         let Ok(m) = serde_json::from_str::<Message>(l) else {
             return Self::default();
@@ -157,11 +158,11 @@ impl Line {
 impl Security {
     /// One line of `eslogger`, in the order they came.
     pub fn line(&mut self, l: &str) -> Vec<Seen> {
-        self.take(Line::read(l))
+        self.take(Event::read(l))
     }
 
-    /// The same, for a line that was read already.
-    pub fn take(&mut self, l: Line) -> Vec<Seen> {
+    /// The same, for an event that was read already.
+    pub fn take(&mut self, l: Event) -> Vec<Seen> {
         if let Some(n) = l.seq {
             if let Some(want) = self.next.filter(|w| n > *w) {
                 self.lost += n - want;
@@ -318,12 +319,6 @@ fn acts(
                 path: file(&e["file2"])?,
             },
         ],
-        // A file mapped to be written and shared: a change that no write reports.
-        "mmap" if e["protection"].as_u64()? & 2 != 0 && e["flags"].as_u64()? & 1 != 0 => {
-            vec![Act::OpenWrite {
-                path: file(&e["source"])?,
-            }]
-        }
         "truncate" => change("length")?,
         "setmode" => change(&format!("permissions {:o}", e["mode"].as_u64()? & 0o7777))?,
         "setowner" => change("owner")?,
@@ -796,16 +791,6 @@ mod tests {
                 "mknod",
                 json!({"destination": {"new_path": {"dir": file("/d", 0), "filename": "n"}}}),
                 "mknod",
-            ),
-            (
-                "mmap",
-                json!({"protection": 3, "flags": 1, "source": file("/f", REG)}),
-                "open_write",
-            ),
-            (
-                "mmap",
-                json!({"protection": 1, "flags": 2, "source": file("/f", REG)}),
-                "",
             ),
             (
                 "uipc_connect",

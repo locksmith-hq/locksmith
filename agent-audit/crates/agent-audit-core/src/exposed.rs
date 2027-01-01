@@ -740,7 +740,7 @@ mod tests {
         let mut p = Picker::new(counted(&first), last_hash(&first));
         look(&mut p, &text, 0, 7);
         let rest = take(&mut p, &text);
-        follows(&(first + &rest));
+        follows(&(first.clone() + &rest));
         assert_eq!(numbers(&text, &rest), [6]);
         // The server has another line there, so what it has was written again, with every hash right.
         let other = base(json!([

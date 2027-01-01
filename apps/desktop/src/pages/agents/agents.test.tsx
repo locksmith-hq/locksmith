@@ -21,6 +21,8 @@ const agent = (id: string, name: string, rest: Partial<Agent> = {}): Agent => ({
 
 let agents: Agent[] | null;
 let failed: string;
+let hooks: boolean;
+let refused: string;
 /** What the recorder has of open agents. */
 let recorded: object[] | null;
 const go = vi.fn();
@@ -28,9 +30,17 @@ const go = vi.fn();
 beforeEach(() => {
   agents = [];
   failed = "";
+  hooks = true;
+  refused = "";
   recorded = null;
-  mockApp((command) => {
+  mockApp((command, args) => {
     if (command === "plugin:recordings|working_here") return recorded;
+    if (command === "plugin:agents|hooks") return hooks;
+    if (command === "plugin:agents|set_hooks") {
+      if (refused) throw { kind: "unavailable", message: refused };
+      hooks = (args as { on: boolean }).on;
+      return null;
+    }
     if (failed) throw { kind: "unavailable", message: failed };
     return agents;
   });
@@ -147,4 +157,27 @@ test("each agent leads to its recordings, except where no page can be opened", a
   render(<AgentRow agent={agents[0]!} />);
   expect(screen.getByText("Codex")).toBeVisible();
   expect(screen.queryByRole("button")).toBeNull();
+});
+
+test("agents are left as they are until the user turns the hooks on", async () => {
+  hooks = false;
+  agents = [agent("codex", "Codex", { protected: "off", since: now() })];
+  refused = "Locksmith could not save that choice.";
+  render(
+    <>
+      <page.Page go={go} />
+      <Count />
+    </>,
+  );
+  const turnOn = await screen.findByRole("button", { name: "Turn on" });
+  expect(screen.getByText("Agent hooks are off")).toBeVisible();
+  // Said once, not as something that each agent needs.
+  expect(await row("Codex")).toHaveTextContent(/Unprotected$/);
+  expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
+  await userEvent.click(turnOn);
+  expect(await screen.findByText(refused)).toBeVisible();
+  refused = "";
+  await userEvent.click(turnOn);
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull());
+  expect(hooks).toBe(true);
 });

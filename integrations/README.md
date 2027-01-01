@@ -45,7 +45,7 @@ command needs.
 
 The files here are for one repository. The same hook and MCP server can go into each agent's own settings
 in the home folder, for every project: `ls_agents::computer::set_up` in `crates/ls-agents`, which the desktop
-app calls again and again. It adds only our entries, points at the installed programs by their full path,
+app calls again and again once the user turned agent hooks on there. It adds only our entries, points at the installed programs by their full path,
 and puts back what was removed. Three things differ from `smith init`:
 
 - When `smith` is gone, the hook lets the agent go on, so deleting the app does not stop every agent.

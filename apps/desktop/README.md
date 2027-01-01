@@ -168,6 +168,12 @@ sandbox settings and login item it set up. The recordings on this computer stay.
 - On a Mac without the recorder the hooks see at the next tool call that the app is gone. They go on blocking and ask the user
   in a window of the system whether they go too (`crates/ls-agents/src/leave.rs`).
 
+**Agent hooks are turned on by the user too** (`src/pages/agents/hooks.tsx`, `src-tauri/src/agents`). Until then the app finds
+agents and changes none of their settings. The Agents page asks, and Settings has the switch. While they are on, each agent
+has Locksmith's hook and MCP server in its own settings, an agent that is installed later gets them, and what is removed is put
+back. Off takes them out of every agent's settings. The choice is in `hooks.json` in the app's data folder. An app from before
+there was a choice added the hooks without asking; where they still are, they stay and the switch is on.
+
 `recordings/guard.rs` turns the blocking of secret files on and off, where the recorder can do it.
 
 The app works without the recorder, and `scripts/desktop-package.sh` does not build it. `--program <file>` puts one beside the

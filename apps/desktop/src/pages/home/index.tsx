@@ -250,7 +250,7 @@ function protection(agents: Agent[]): string {
   const waiting = agents.filter(isWaiting).length;
   return (
     some(waiting, waiting === 1 ? "needs setup" : "need setup") ||
-    some(agents.filter((a) => a.protected === "hooks_off").length, "unprotected") ||
+    some(agents.filter((a) => a.protected === "hooks_off" || a.protected === "off").length, "unprotected") ||
     some(agents.filter((a) => a.protected !== "yes").length, "not verified") ||
     "All protected"
   );

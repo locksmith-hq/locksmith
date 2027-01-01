@@ -12,7 +12,7 @@ import { stateOf } from "../recordings/recordings-state";
 export interface Agent {
   id: string;
   name: string;
-  protected: "yes" | "after_restart" | "after_review" | "hooks_off" | "unconfirmed" | "no";
+  protected: "yes" | "after_restart" | "after_review" | "hooks_off" | "unconfirmed" | "off" | "no";
   /** The names of the folders it works in, or worked in when it was last seen. */
   folders: string[];
   /** How many of it are open: the same agent in three terminals is three. */
@@ -68,7 +68,10 @@ function withWork(a: Agent, recorded: OpenOne[], now: number): Agent {
   return { ...a, working: Math.min(working, a.open - unused), unused };
 }
 
-/** The user can do something so that the agent no longer reads secret files. Hooks off is their own choice. */
+/**
+ * The user can do something so that the agent no longer reads secret files. Hooks that are off are their own choice: in the
+ * agent, or for all agents in the app, which the Agents page says once.
+ */
 export const isWaiting = (a: Agent) => ["after_restart", "after_review", "no"].includes(a.protected);
 
 /** Whether it is open, at work or not. */
@@ -120,6 +123,8 @@ function statusOf(a: Agent): Status {
         variant: "destructive",
         help: `Hooks are switched off in the settings of ${a.name}, so it can read secret files. Switch them on to stop that.`,
       };
+    case "off":
+      return { badge: "Unprotected" };
     case "no":
       return {
         badge: "Unprotected",

@@ -9,6 +9,7 @@ import { useSharedAppearance } from "../../lib/appearance";
 import { api, call, messageOf, session, signOut } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
 import { KeepRecording } from "../recordings/after-quit";
+import { AgentHooks } from "../agents/hooks";
 import { usePlanKeeps } from "../recordings";
 import { Plan } from "./Plan";
 import { AgentSandbox } from "./Sandbox";
@@ -53,6 +54,7 @@ export function Page() {
       </SettingRow>
       {/* The key: it is asked again once the plan is known. */}
       <KeepRecording key={String(always)} always={always} run={run} />
+      <AgentHooks run={run} />
       <AgentSandbox run={run} />
       <SettingRow title="Appearance">
         <AppearanceToggle labels value={appearance} onValueChange={setAppearance} />

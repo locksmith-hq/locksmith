@@ -1,5 +1,6 @@
-//! Part of the app: the agents on this computer. They are found by themselves, and each gets Locksmith's hook and MCP
-//! server in its own settings; there is nothing to register, and what is removed is put back (`ls-agents`).
+//! Part of the app: the agents on this computer. They are found by themselves; there is nothing to
+//! register. Once the user turns agent hooks on, each gets Locksmith's hook and MCP server in its own settings, and what is
+//! removed is put back; turned off, all of it is taken out again (`ls-agents`).
 //!
 //! A Tauri plugin; its commands are named in `commands.txt`. The window hears `agents` when the list changed.
 
@@ -7,10 +8,11 @@ mod identity;
 mod programs;
 pub mod watch;
 
+use crate::error::Result;
 use crate::session::Session;
 use ls_connector::identity::Identities;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Emitter, Listener, Manager, State, Wry};
@@ -48,15 +50,52 @@ fn agents(shown: State<'_, Shown>) -> Option<Vec<View>> {
     shown.get()
 }
 
+type Shared = Arc<Mutex<Watch>>;
+
+fn held(watch: &Shared) -> MutexGuard<'_, Watch> {
+    watch.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether the user turned the hooks on.
+#[tauri::command]
+async fn hooks(watch: State<'_, Shared>) -> Result<bool> {
+    let watch = watch.inner().clone();
+    crate::blocking(move || held(&watch).is_on()).await
+}
+
+#[tauri::command]
+async fn set_hooks(app: AppHandle, watch: State<'_, Shared>, on: bool) -> Result<()> {
+    let watch = watch.inner().clone();
+    crate::blocking(move || {
+        let done = held(&watch).turn(on);
+        look(&app, &watch);
+        // The choice can have changed without the list.
+        let _ = app.emit("agents", ());
+        done
+    })
+    .await
+}
+
 pub fn init() -> TauriPlugin<Wry> {
     Builder::new("agents")
-        .invoke_handler(tauri::generate_handler![agents])
+        .invoke_handler(tauri::generate_handler![agents, hooks, set_hooks])
         .setup(|app, _| {
             app.manage(Shown::default());
+            let home = std::env::home_dir().ok_or("no home folder")?;
+            let watch: Shared = Arc::new(Mutex::new(Watch::new(
+                home,
+                app.path().app_local_data_dir()?,
+            )));
+            app.manage(watch.clone());
             let looking = app.clone();
             std::thread::Builder::new()
                 .name("agents".into())
-                .spawn(move || look(&looking))?;
+                .spawn(move || {
+                    loop {
+                        look(&looking, &watch);
+                        std::thread::sleep(EVERY);
+                    }
+                })?;
             let ended = Arc::new(AtomicBool::new(false));
             let (answering, over) = (app.clone(), ended.clone());
             // Apart from the looks: it waits for the server.
@@ -72,22 +111,17 @@ pub fn init() -> TauriPlugin<Wry> {
         .build()
 }
 
-fn look(app: &AppHandle) {
-    let (Some(home), Ok(data)) = (std::env::home_dir(), app.path().app_local_data_dir()) else {
-        return;
-    };
-    let mut watch = Watch::new(home, data);
-    loop {
-        // Before the user signs in, nothing on the computer is changed.
-        let signed_in = app
-            .try_state::<Arc<Session>>()
-            .and_then(|s| s.view().ok())
-            .is_some_and(|v| v.signed_in);
-        let new = signed_in.then(|| watch.round());
-        if app.state::<Shown>().set(new) {
-            let _ = app.emit("agents", ());
-        }
-        std::thread::sleep(EVERY);
+fn look(app: &AppHandle, watch: &Shared) {
+    // Held until the list is shown, so that an older look never replaces a newer one.
+    let mut watch = held(watch);
+    // Before the user signs in, nothing on the computer is changed.
+    let signed_in = app
+        .try_state::<Arc<Session>>()
+        .and_then(|s| s.view().ok())
+        .is_some_and(|v| v.signed_in);
+    let new = signed_in.then(|| watch.round());
+    if app.state::<Shown>().set(new) {
+        let _ = app.emit("agents", ());
     }
 }
 

@@ -1,2 +1,4 @@
 # The commands of this part, one per line; `build.rs` lets the window call them.
 agents
+hooks
+set_hooks

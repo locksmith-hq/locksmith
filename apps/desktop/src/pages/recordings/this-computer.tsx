@@ -160,13 +160,13 @@ function useStep(after: () => void) {
 }
 
 /** A soft yellow: clearly a warning, and quiet enough to work under. */
-const YELLOW =
+export const YELLOW =
   "border-yellow-600/30 bg-yellow-100 text-yellow-950 dark:border-yellow-200/20 dark:bg-yellow-200/15 dark:text-yellow-100";
 /** A button on the yellow, in the yellow's own dark tone: the brand's green clashes with it. */
 const ON_YELLOW =
   "border-current/35 bg-transparent text-current shadow-none hover:bg-yellow-950/10 dark:hover:bg-yellow-100/10";
 
-function StepButton({ busy, onClick, children }: { busy: boolean; onClick: () => void; children: string }) {
+export function StepButton({ busy, onClick, children }: { busy: boolean; onClick: () => void; children: string }) {
   return (
     <Button type="button" size="sm" variant="outline" className={ON_YELLOW} disabled={busy} onClick={onClick}>
       {busy && <Spinner />}

@@ -14,12 +14,20 @@ const agent = (id: string, name: string, rest: Partial<Agent>): Agent => ({
   ...rest,
 });
 
+let hooks = true;
+
+const agents = () => [
+  agent("claude-code", "Claude Code", { folders: ["acme-api", "acme-web"], since: ago(42) }),
+  agent("cursor", "Cursor", { since: ago(95), open: 2 }),
+  agent("codex", "Codex", { folders: ["billing"], since: ago(28) }),
+  agent("gemini-cli", "Gemini CLI", { folders: ["acme-ml"], seen: ago(1100) }),
+  agent("kiro", "Kiro", { protected: "unconfirmed" }),
+];
+
 export default {
-  "plugin:agents|agents": () => [
-    agent("claude-code", "Claude Code", { folders: ["acme-api", "acme-web"], since: ago(42) }),
-    agent("cursor", "Cursor", { since: ago(95), open: 2 }),
-    agent("codex", "Codex", { folders: ["billing"], since: ago(28) }),
-    agent("gemini-cli", "Gemini CLI", { folders: ["acme-ml"], seen: ago(1100) }),
-    agent("kiro", "Kiro", { protected: "unconfirmed" }),
-  ],
+  "plugin:agents|agents": (): Agent[] => agents().map((a) => (hooks ? a : { ...a, protected: "off" })),
+  "plugin:agents|hooks": () => hooks,
+  "plugin:agents|set_hooks": ({ on }: { on: boolean }) => {
+    hooks = on;
+  },
 };

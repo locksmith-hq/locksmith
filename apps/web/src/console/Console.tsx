@@ -811,6 +811,10 @@ interface Db {
   say: (note: string) => void;
 }
 
+/** The sample workspace's plan; `scripts/shots.mjs --plan` shows its pages on another one. */
+const samplePlan = () =>
+  ((import.meta.env.DEV && localStorage.getItem("locksmith.console.sample-plan")) || "Team") as PlanId;
+
 export function Console() {
   useEffect(loadWhenIdle, []);
   // A project page's address names its project by its public id or its name, encoded or not ("Web%20App").
@@ -897,7 +901,9 @@ export function Console() {
   // One subscription per workspace. With a control plane the workspace on screen shows the plan the API reports
   // (`GET /v1/entitlements`); the others show Free until they are opened.
   const [planOf, setPlanOf] = useState<PlanId[]>(() =>
-    seed.live.on ? seed.workspaces.map((_, i) => (i === at ? (livePlan.id ?? "Free") : "Free")) : ["Free", "Team"],
+    seed.live.on
+      ? seed.workspaces.map((_, i) => (i === at ? (livePlan.id ?? "Free") : "Free"))
+      : ["Free", samplePlan()],
   );
   // A user creates at most a few workspaces on any plan (decision WA-3, `GET /v1/me`); invites never count. With no
   // limit (self-hosted, or a server that sets none) nothing stops a new one.

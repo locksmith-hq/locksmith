@@ -708,10 +708,17 @@ impl Sender {
             if body.is_some() && !takes {
                 // While a server is replaced, the old one can still answer after the new one has started. So one that took
                 // no parts is asked each time whether it does now, or whole recordings would go to it for a day.
-                if !parts && ask("?from=9&parts=true", None)?.0 == 200 {
-                    // As when it has another number of lines: how far each one got is asked anew, and then only parts go.
-                    takes = true;
-                    return Ok((409, String::new()));
+                if !parts {
+                    match ask("?from=9&parts=true", None)? {
+                        // As when it has another number of lines: how far each one got is asked anew, and then only parts go.
+                        (200, _) => {
+                            takes = true;
+                            return Ok((409, String::new()));
+                        }
+                        // A server from before it took parts does not know the word.
+                        (400 | 422, _) => {}
+                        (code, said) => return Err(refused(code, &said).into()),
+                    }
                 }
                 let (code, said) = ask("?from=9", None)?;
                 if code != 200 {
@@ -2899,6 +2906,30 @@ mod tests {
             !kept.contains("/p/src/") && kept.contains("may_send"),
             "{kept}"
         );
+    }
+
+    #[test]
+    fn nothing_goes_while_it_is_not_known_whether_the_server_takes_parts_now() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut w, _) = recorded(&d.path().join(NAME), &work(), false);
+        let (mut s, mut f) = (all(d.path().into()), Fake::default());
+        round(&mut s, &mut f).unwrap();
+        let was = f.kept.clone();
+        w.put(row(1_798_700_999_000_000_000)).unwrap();
+        w.flush().unwrap();
+        for code in [429, 502, 503] {
+            let said = s.round("2026-12-25", &mut |p, b| {
+                assert!(b.is_none(), "{p}");
+                if p.ends_with("&parts=true") {
+                    return Ok((code, String::new()));
+                }
+                f.ask(p, b)
+            });
+            assert!(said.is_err());
+        }
+        assert_eq!(f.kept, was);
+        // The one from before answers again, and gets what is left.
+        assert_eq!(round(&mut s, &mut f).unwrap(), 1);
     }
 
     #[test]

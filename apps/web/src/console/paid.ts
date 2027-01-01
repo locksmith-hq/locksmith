@@ -32,7 +32,10 @@ export interface Paid {
    * plan and says itself what a plan adds), "projects/members", "notifications/channels",
    * "environments/approvers" (a window over a project's Environments, for owners and admins: who approves agents' calls
    * in one, given the `project`, the `env` and `onClose`). "sessions/recordings" is the value of the Recording fact on a
-   * session's page: links to what was recorded of its `conversation`, which is null when the agent did not say it. */
+   * session's page: links to what was recorded of its `conversation`, which is null when the agent did not say it.
+   * "settings/sso/row" and "settings/scim/row" draw the whole row on Settings > Authentication, given its `badge` and
+   * what it says while nothing is set up (`about`), and "settings/sso/page" and "settings/scim/page" are the pages behind
+   * them (#/settings/scim/<tab>, given the `tab`). Without the page, its address opens Authentication (./nav.ts). */
   // Each page declares its own props; the place that renders it passes what that page takes.
   pages: Record<string, ComponentType<any>>; // eslint-disable-line @typescript-eslint/no-explicit-any
   /**

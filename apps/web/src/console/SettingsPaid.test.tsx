@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, expect, test } from "vitest";
+import type { Member } from "./data";
 import { paid } from "./paid";
 import { setPermissions } from "./permissions";
 import { PlanContext } from "./plans";
@@ -9,6 +10,8 @@ import { Paid } from "./Settings";
 afterEach(() => {
   cleanup();
   delete paid.pages["settings/sso"];
+  delete paid.pages["settings/scim/row"];
+  delete paid.pages["settings/scim/page"];
   delete paid.needs;
   setPermissions(null);
 });
@@ -131,7 +134,56 @@ test("a viewer whose role does not open a paid setup does not see it, and one wh
   setPermissions(["made.scim", "made.recovery"]);
   show();
   expect(screen.getByText("SCIM provisioning")).toBeTruthy();
-  expect(screen.queryByText("Identity provider")).toBeNull();
+  expect(screen.queryByText("Single sign-on (SSO)")).toBeNull();
   expect(screen.queryByText("IP allowlist")).toBeNull();
   expect(screen.getByText("Deleted projects")).toBeTruthy();
+});
+
+test("a paid build draws a provider's whole row, unless the plan lacks it", async () => {
+  const { Settings } = await import("./Settings");
+  const ws = { name: "Acme" } as unknown as Parameters<typeof Settings>[0]["ws"];
+  paid.pages["settings/scim/row"] = ({ title }: { title: string }) =>
+    createElement("p", null, `${title}: waiting for Okta`);
+  const on = (plan: "Enterprise" | "Team") =>
+    createElement(
+      PlanContext.Provider,
+      { value: plan },
+      createElement(Settings, { tab: "sign-in", ws, say: () => {} }),
+    );
+  const { rerender } = render(on("Enterprise"));
+  expect(screen.getByRole("heading", { name: "Identity providers" })).toBeTruthy();
+  expect(screen.getByText("SCIM provisioning: waiting for Okta")).toBeTruthy();
+  rerender(on("Team"));
+  expect(screen.queryByText("SCIM provisioning: waiting for Okta")).toBeNull();
+  expect(screen.getByText("SCIM provisioning")).toBeTruthy();
+});
+
+test("a provider's page opens where the build, the plan and the role have it", async () => {
+  const { settingPage } = await import("./setting-page");
+  const route = ["settings", "scim", "logs"];
+  expect(settingPage(route, "Enterprise")).toBeUndefined();
+  const Page = () => null;
+  paid.pages["settings/scim/page"] = Page;
+  expect(settingPage(route, "Enterprise")).toBe(Page);
+  expect(settingPage(["settings", "sso"], "Enterprise")).toBeUndefined();
+  expect(settingPage(["members", "scim"], "Enterprise")).toBeUndefined();
+  expect(settingPage(route, "Team")).toBeUndefined();
+  paid.needs = { "settings/scim": "identity.view" };
+  setPermissions([]);
+  expect(settingPage(route, "Enterprise")).toBeUndefined();
+});
+
+test("a provider's page with no permission named, or seen as another member, is for whoever opens Authentication", async () => {
+  const { settingPage } = await import("./setting-page");
+  const route = ["settings", "scim"];
+  const Page = () => null;
+  paid.pages["settings/scim/page"] = Page;
+  setPermissions(["members.view"]);
+  expect(settingPage(route, "Enterprise")).toBeUndefined();
+  setPermissions(["sign_in.rules"]);
+  expect(settingPage(route, "Enterprise")).toBe(Page);
+  const member = { name: "Sam", email: "sam@example.com", role: "Member" } as Member;
+  expect(settingPage(route, "Enterprise", member)).toBeUndefined();
+  paid.needs = { "settings/scim": "identity.view" };
+  expect(settingPage(route, "Enterprise", member)).toBeUndefined();
 });

@@ -345,6 +345,8 @@ test("old addresses of settings that moved open the page they act on, with their
   expect(movedSetting(["settings", "holds"])).toEqual({ href: "#/settings/controls" });
   expect(movedSetting(["settings", "sso"])).toEqual({ href: "#/settings/sign-in", focus: "sso" });
   expect(movedSetting(["settings", "scim"])).toEqual({ href: "#/settings/sign-in", focus: "sso" });
+  // A build with the page keeps the address.
+  expect(movedSetting(["settings", "scim"], true)).toBeUndefined();
   expect(movedSetting(["settings", "ip-allowlist"])).toEqual({ href: "#/settings/sign-in", focus: "ip-allowlist" });
   expect(movedSetting(["settings", "audit"])).toEqual({ href: "#/activity" });
   // The tabs that stay, and every other page, keep their address.

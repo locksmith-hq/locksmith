@@ -6,6 +6,7 @@
 //   --screens a,b      light, dark, phone (default: all three)
 //   --do 'CODE'        Playwright steps to run on each page before its picture. Names ready in the code: page, screen,
 //                      shot("name") for one more picture, say(x)
+//   --plan NAME        the sample workspace's plan: Free, Team (default), Business or Enterprise
 //   --guide            leave the setup guide open in the corner (hidden otherwise: it covers part of the page)
 //   --root DIR         another checkout of the console, such as a worktree
 // Prints one line per picture, and every page error. Exits 1 when a page threw or a step failed.
@@ -24,6 +25,7 @@ const { values: opt, positionals: pages } = parseArgs({
     out: { type: "string" },
     screens: { type: "string", default: "light,dark,phone" },
     do: { type: "string", default: "" },
+    plan: { type: "string", default: "Team" },
     guide: { type: "boolean", default: false },
     root: { type: "string", default: here },
   },
@@ -35,6 +37,11 @@ const SCREENS = {
 };
 const screens = opt.screens.split(",");
 const unknown = screens.filter((s) => !SCREENS[s]);
+const PLANS = ["Free", "Team", "Business", "Enterprise"];
+if (!PLANS.includes(opt.plan)) {
+  console.error(`shots: unknown plan: ${opt.plan} (${PLANS.join(", ")})`);
+  process.exit(2);
+}
 if (!pages.length || unknown.length) {
   console.error(
     unknown.length
@@ -90,6 +97,7 @@ try {
     // Onboarding.tsx: "off" for the sample workspace, whose owner the sample viewer is.
     if (!opt.guide)
       await context.addInitScript(() => localStorage.setItem("locksmith.console.onboarding", '{"Acme":"off"}'));
+    await context.addInitScript((plan) => localStorage.setItem("locksmith.console.sample-plan", plan), opt.plan);
     for (const hash of pages) {
       const page = await context.newPage();
       const name = hash.replace(/^#?\/?/, "").replace(/[^a-z0-9]+/gi, "-") || "home";

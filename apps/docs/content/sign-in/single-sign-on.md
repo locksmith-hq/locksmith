@@ -81,8 +81,8 @@ metadata.
 In Locksmith Cloud, single sign-on works only for email domains you prove you own, so do this first. A self-hosted
 install needs a verified domain only for [SCIM provisioning](#scim-provisioning).
 
-Sign in as an owner or admin and open **Administration > Settings > Authentication**. Under **Single sign-on (SSO)**, next
-to **Identity provider**, choose **Set up**. You can also press ⌘K or Ctrl+K and type "sso".
+Sign in as an owner or admin and open **Administration > Settings > Authentication**. Under **Identity
+providers**, choose **Set up** next to **Single sign-on (SSO)**. You can also press ⌘K or Ctrl+K and type "sso".
 
 1. Under **Domains**, enter your company's email domain in **Add a domain** (for example `example.com`) and choose
    **Add domain**. Free email domains are refused.

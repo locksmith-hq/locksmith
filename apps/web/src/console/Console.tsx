@@ -56,6 +56,7 @@ import { sampleProviders } from "./sampleProviders";
 import { cn } from "cn";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { orgNoun, selfHosted } from "./runtimeSettings";
+import { settingPage } from "./setting-page";
 import { toast } from "sonner";
 import { Toaster } from "@locksmith-hq/ui/sonner";
 import { Stepper } from "@locksmith-hq/ui/stepper";
@@ -810,6 +811,10 @@ interface Db {
   say: (note: string) => void;
 }
 
+/** The sample workspace's plan; `scripts/shots.mjs --plan` shows its pages on another one. */
+const samplePlan = () =>
+  ((import.meta.env.DEV && localStorage.getItem("locksmith.console.sample-plan")) || "Team") as PlanId;
+
 export function Console() {
   useEffect(loadWhenIdle, []);
   // A project page's address names its project by its public id or its name, encoded or not ("Web%20App").
@@ -896,7 +901,9 @@ export function Console() {
   // One subscription per workspace. With a control plane the workspace on screen shows the plan the API reports
   // (`GET /v1/entitlements`); the others show Free until they are opened.
   const [planOf, setPlanOf] = useState<PlanId[]>(() =>
-    seed.live.on ? seed.workspaces.map((_, i) => (i === at ? (livePlan.id ?? "Free") : "Free")) : ["Free", "Team"],
+    seed.live.on
+      ? seed.workspaces.map((_, i) => (i === at ? (livePlan.id ?? "Free") : "Free"))
+      : ["Free", samplePlan()],
   );
   // A user creates at most a few workspaces on any plan (decision WA-3, `GET /v1/me`); invites never count. With no
   // limit (self-hosted, or a server that sets none) nothing stops a new one.
@@ -980,12 +987,13 @@ export function Console() {
   // Settings that moved onto the page they act on (see movedSetting): an old address opens the new place, and the card
   // it named is brought into view there.
   const [settingsFocus, setSettingsFocus] = useState<string>();
+  const SettingPage = settingPage(route, planOf[at]!, viewer);
   useEffect(() => {
-    const moved = movedSetting(route);
+    const moved = movedSetting(route, !!SettingPage);
     if (!moved) return;
     setSettingsFocus(moved.focus);
     location.replace(moved.href);
-  }, [page, route[1]]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [page, route[1], SettingPage]); // eslint-disable-line react-hooks/exhaustive-deps
   // Members and Settings of a project are for its admins only.
   // On a real workspace a project's menu leaves out its sample-only pages (History, Syncs).
   // A product's menu leaves out the pages that would only say they come in a later release.
@@ -1767,6 +1775,8 @@ export function Console() {
                       <Environments env={route[1]} tab={route[2]} secrets={db.secrets} setSecrets={db.setSecrets} />
                     ) : page === "service-accounts" && acl.can("service_accounts.manage") ? (
                       <ServiceAccounts id={route[1]} secrets={db.secrets} say={say} />
+                    ) : SettingPage ? (
+                      <SettingPage tab={route[2]} />
                     ) : page === "settings" ? (
                       <Settings
                         key={ws.name}

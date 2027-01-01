@@ -51,3 +51,8 @@ test("only project pages are rewritten, and a bad escape stays as typed", () => 
   expect(projectRoute(["projects", "new"])).toEqual(["projects", "new"]);
   expect(decodePart("100%")).toBe("100%");
 });
+
+test("the tabs of single sign-on and SCIM provisioning are one page each", () => {
+  expect(key("settings/scim/logs")).toBe(key("settings/scim"));
+  expect(key("settings/sso/access")).not.toBe(key("settings/scim/access"));
+});

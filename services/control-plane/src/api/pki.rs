@@ -1459,7 +1459,8 @@ pub async fn issue(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                room_for_certificate(c, org_id, &cert.subject(), &alt_json).await?;
+                // The plan's room was checked before signing. A signed certificate is always recorded, so it can be revoked,
+                // even when two requests at once took the last place.
                 let id: Uuid = sql::query_scalar(
                     "INSERT INTO certificates (org_id, ca_id, serial, profile, subject, common_name, alt_names, key_type, \
                          not_before, not_after, der, fingerprint, created_by) \

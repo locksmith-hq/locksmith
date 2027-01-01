@@ -140,8 +140,9 @@ struct Open {
     maybe: Maybe,
     /// What was told of the temporary files with secrets that are still there.
     left: HashMap<String, HashSet<Left>>,
-    /// The temporary files that were written here and are still there. One that was only read was left by somebody else.
-    made: HashSet<String>,
+    /// The temporary files that were written here and are still there, and the process that alone wrote each, or 0. One that
+    /// was only read was left by somebody else.
+    made: HashMap<String, u32>,
     /// By process, the files that were told by name in this minute.
     named: HashMap<u32, ByName>,
     /// By process and folder, what was done with files that are only counted.
@@ -480,6 +481,20 @@ fn of_the_project(path: &str, folder: &Path) -> bool {
     !folder.as_os_str().is_empty() && !below.components().any(own)
 }
 
+/// Whether this file is of a project that was cloned anywhere, such as into a temporary folder. Its code and its tests have
+/// sessions and keys that are only examples.
+fn of_a_clone(path: &str) -> bool {
+    let above = Path::new(path).ancestors().skip(1);
+    above
+        .filter(|folder| of_the_project(path, folder))
+        .any(|folder| folder.join(".git").exists())
+}
+
+/// Whether one of these came from another file.
+fn from_elsewhere(secrets: &[Left]) -> bool {
+    secrets.iter().any(|s| !s.from.is_empty())
+}
+
 impl Sink {
     pub fn new(folder: PathBuf, keep: Keep) -> Self {
         Self {
@@ -592,7 +607,7 @@ impl Sink {
                         copies: Copies::default(),
                         maybe: Maybe::default(),
                         left: HashMap::new(),
-                        made: HashSet::new(),
+                        made: HashMap::new(),
                         named: HashMap::new(),
                         many: BTreeMap::new(),
                         listed: HashSet::new(),
@@ -660,12 +675,15 @@ impl Sink {
                 Act::Create { path } | Act::OpenWrite { path } | Act::Saved { path, .. }
                     if is_temporary(path) && o.made.len() < REMEMBERED =>
                 {
-                    o.made.insert(path.clone());
+                    let new = matches!(row.act, Act::Create { .. });
+                    let alone = new || o.made.get(path) == Some(&row.pid);
+                    o.made.insert(path.clone(), if alone { row.pid } else { 0 });
                 }
                 Act::Rename { from, path } => {
-                    let made = o.made.remove(from) || is_secret(from, None);
-                    if made && is_temporary(path) {
-                        o.made.insert(path.clone());
+                    let made = o.made.remove(from);
+                    let made = made.or_else(|| is_secret(from, None).then_some(0));
+                    if let Some(by) = made.filter(|_| is_temporary(path)) {
+                        o.made.insert(path.clone(), by);
                     }
                 }
                 _ => {}
@@ -1009,7 +1027,11 @@ impl Sink {
         let Some(o) = self.open.get_mut(&root) else {
             return;
         };
-        if o.logs.contains_key(path) || o.logs.len() >= 200 || of_the_project(path, &o.folder) {
+        if o.logs.contains_key(path)
+            || o.logs.len() >= 200
+            || of_the_project(path, &o.folder)
+            || of_a_clone(path)
+        {
             return;
         }
         o.contents.session(path);
@@ -1358,7 +1380,7 @@ impl Sink {
     /// Follows which program is which, and gives the row to add when this one read a secret.
     fn secret(&mut self, root: u32, row: &mut Row) -> Option<Row> {
         let o = self.open.get_mut(&root)?;
-        let (mut known, mut temporary) = (false, false);
+        let (mut known, mut temporary, mut own) = (false, false, false);
         if let Act::Read { path } = &row.act {
             known = is_secret(path, o.contents.found_in(path));
             // A project can be in such a folder, and its files are no temporary ones.
@@ -1367,7 +1389,14 @@ impl Sink {
             temporary = !known
                 && !project
                 && is_temporary(path)
-                && (o.copies.holds(path) || o.contents.surely(path));
+                && (o.copies.holds(path)
+                    || o.contents.surely(path)
+                        && (from_elsewhere(&o.contents.left_in(path, &[])) || !of_a_clone(path)));
+            // A test writes a made-up `.env` and reads it: a program learns nothing from what it wrote itself.
+            own = !project
+                && o.made.get(path) == Some(&row.pid)
+                && !o.copies.holds(path)
+                && !from_elsewhere(&o.contents.left_in(path, &[]));
         }
         let program = o.programs.get(&row.pid);
         o.copies
@@ -1396,7 +1425,8 @@ impl Sink {
             Act::Read { path } if known || temporary => {
                 o.asked.retain(|a| a.path != *path);
                 let program = o.programs.get(&row.pid);
-                if program.is_some_and(|p| p.signs_in_with(path))
+                if own
+                    || program.is_some_and(|p| p.signs_in_with(path))
                     || row.pid == root && agent_signs_in_with(&o.agent, path)
                     || o.secrets.len() >= REMEMBERED
                     || !o.secrets.insert((row.pid, path.clone(), false))
@@ -1451,9 +1481,9 @@ impl Sink {
         let over = matches!(row.act, Act::Delete { .. });
         let had = if over { o.left.remove(path) } else { None };
         let made = if over {
-            o.made.remove(path)
+            o.made.remove(path).is_some()
         } else {
-            o.made.contains(path)
+            o.made.contains_key(path)
         };
         let project = !o.folder.as_os_str().is_empty() && Path::new(path).starts_with(&o.folder);
         if project || !made || o.ours.contains_key(&row.pid) {
@@ -1466,9 +1496,14 @@ impl Sink {
         if secrets.is_empty() || o.left.len() >= REMEMBERED {
             return vec![];
         }
+        // Remembered also when it is not told: once the clone is deleted, nobody can say that it was one.
+        let example = !from_elsewhere(&secrets) && of_a_clone(path);
         if !over {
             let told = o.left.entry(path.to_owned()).or_default();
             told.extend(secrets.iter().map(unplaced));
+        }
+        if example {
+            return vec![];
         }
         let program = o.programs.get(&row.pid);
         let act = Act::LeftSecrets {
@@ -3060,6 +3095,125 @@ mod tests {
             !of("/home/me/.agent/1.jsonl", ""),
             "its folder is not known"
         );
+    }
+
+    #[test]
+    fn a_file_of_a_clone_is_no_session_of_the_agent() {
+        let d = folder();
+        std::fs::create_dir_all(d.path().join("repo/.git")).unwrap();
+        std::fs::create_dir_all(d.path().join("r")).unwrap();
+        let mut s = Sink::new(d.path().join("r"), Keep::default());
+        s.begin(5, "x", 1);
+        for (i, name) in [
+            "repo/a/session.json",
+            "session.json",
+            "repo/.agent/session.json",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let path = d.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let id = format!(r#"{{"sessionId":"s{i}"}}"#);
+            std::fs::write(&path, id).unwrap();
+            let path = path.to_string_lossy().into_owned();
+            s.row(5, did(2 + i as u64, 6, Act::Create { path }));
+        }
+        s.end(5, 0);
+        let rows = load(&s.done[0].0).unwrap().rows;
+        let mut said: Vec<_> = rows
+            .iter()
+            .filter_map(|r| match &r.act {
+                Act::Session { session, .. } => Some(session.as_str()),
+                _ => None,
+            })
+            .collect();
+        said.sort_unstable();
+        assert_eq!(said, ["s1", "s2"]);
+    }
+
+    #[test]
+    fn made_up_secrets_of_a_clone_or_of_a_program_itself_are_not_told_as_read() {
+        let d = folder();
+        let file = |name: &str, text: &str| {
+            let p = d.path().join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        std::fs::create_dir_all(d.path().join("r")).unwrap();
+        std::fs::create_dir_all(d.path().join("repo/.git")).unwrap();
+        let value = format!("{}{}", "a8f5f167f44f4964", "e6c998dee827110c");
+        let key = format!("id = {}{}\n", "AKIA", "Q3EGRZ7TLMXV2BNA");
+        let env = file("home/.env", &format!("API_KEY={value}\n"));
+        let code = file("repo/src/a.rs", &key);
+        // The same outside of a clone, and the user's own secret in one.
+        let loose = file("loose.rs", &key);
+        let copied = file("repo/src/b.rs", &format!("x {value}\n"));
+        let own = file("t/.env", "OTHER_PASSWORD=green-parrot-cage/7\n");
+        let twice = file("t/b/.env", "OTHER_PASSWORD=green-parrot-cage/8\n");
+        let taken = file("t/c/.env", &format!("API_KEY={value}\n"));
+        let mut s = Sink::new(d.path().join("r"), Keep::default());
+        s.begin(5, "x", 1);
+        let mut t = 1;
+        let mut see = |pid, act| {
+            t += 1;
+            s.row(5, did(t, pid, act));
+        };
+        let read = |p: &str| Act::Read { path: p.into() };
+        let create = |p: &str| Act::Create { path: p.into() };
+        let saved = |p: &str| Act::Saved {
+            path: p.into(),
+            size: None,
+        };
+        see(6, read(&env));
+        for p in [&code, &loose, &copied] {
+            see(7, create(p));
+            see(7, saved(p));
+            see(8, read(p));
+        }
+        for p in [&own, &twice, &taken] {
+            see(9, create(p));
+            see(9, saved(p));
+        }
+        // Another program writes to it too.
+        see(
+            10,
+            Act::OpenWrite {
+                path: twice.clone(),
+            },
+        );
+        for p in [&own, &twice, &taken] {
+            see(9, read(p));
+        }
+        // Somebody else reads what was made up, which nobody knows.
+        see(11, read(&own));
+        // The clone is gone before its files are.
+        std::fs::remove_dir(d.path().join("repo/.git")).unwrap();
+        see(8, Act::Delete { path: code.clone() });
+        s.end(5, 0);
+        let rows = load(&s.done[0].0).unwrap().rows;
+        let (mut told, mut left) = (vec![], vec![]);
+        for r in &rows {
+            match &r.act {
+                Act::SecretRead { path, .. } => told.push((r.pid, path.as_str())),
+                Act::LeftSecrets { path, .. } => left.push(path.as_str()),
+                _ => {}
+            }
+        }
+        let is = [
+            (6, &env),
+            (8, &loose),
+            (8, &copied),
+            (9, &twice),
+            (9, &taken),
+            (11, &own),
+        ];
+        assert_eq!(told, is.map(|(pid, p)| (pid, p.as_str())));
+        assert!(!left.contains(&code.as_str()), "{left:?}");
+        for p in [&loose, &copied, &own, &taken] {
+            assert!(left.contains(&p.as_str()), "{p} in {left:?}");
+        }
     }
 
     #[test]

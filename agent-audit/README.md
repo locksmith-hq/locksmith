@@ -330,6 +330,9 @@ admins get an alert; the recorder calls once a day also when no agent works.
 - A copy of such a file in a folder for temporary files (`cp .env /tmp/x`, `cat .env > "$(mktemp)"`) is marked as well when it is
   read, also when it is gone a moment later: the row says `temporary`. A temporary file is marked only when a program put a
   secret file there while it was recorded, or when a key of a known form was seen in its text.
+- Not marked, because tests are full of made-up secrets: a file that a program wrote itself and reads back, and a key in a file
+  of a git clone in a folder for temporary files, as in the agent's own project. Both are marked when the secret was seen in
+  another file before. So a real key that is only in the code of such a clone is not told.
 - Which secrets such a file has is told in a row of its own (`left_secrets`): the name each has in the file it came from, that
   file, and the kind of key when its form says so. Never a value. A new secret of no known form that is written straight into a
   temporary file is not recognised, nor is one of a known form when the file was deleted before the recorder could read it.

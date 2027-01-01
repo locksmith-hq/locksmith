@@ -1,11 +1,13 @@
 //! One look at the computer after another: which agents are there, whether each has our hook, and what to tell the user.
 
 use super::programs;
-use ls_agents::computer::{self, Home, Note, Programs, Report};
+use crate::error::{Kind, Result, err};
+use ls_agents::computer::{self, Failure, Home, Note, Programs, Report};
 use ls_agents::find::{self, Found};
-use ls_agents::{Agent, Protection};
+use ls_agents::{ALL, Agent, Protection};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -26,7 +28,9 @@ pub enum Protected {
     HooksOff,
     /// The hook is there, but nobody has seen this agent obey it yet.
     Unconfirmed,
-    /// No hook.
+    /// No hook, because the user did not turn the hooks on.
+    Off,
+    /// The hooks are on, and this agent has none.
     No,
 }
 
@@ -59,6 +63,15 @@ struct Memory {
     folders: Vec<String>,
 }
 
+/// Whether the user wants our hook and MCP server in the agents' settings. Kept in `hooks.json`.
+#[derive(Serialize, Deserialize, Clone, Copy)]
+struct Choice {
+    on: bool,
+    /// Turned off, and some of ours may still be in a settings file.
+    #[serde(default)]
+    left: bool,
+}
+
 pub struct Watch {
     home: PathBuf,
     settings: Home,
@@ -67,6 +80,11 @@ pub struct Watch {
     data: PathBuf,
     /// Whether the shipped programs were compared with the kept ones since the app started.
     compared: bool,
+    /// The user's [`Choice`]. None when it cannot be read: then no settings are changed, either way.
+    on: Option<bool>,
+    /// [`Choice::left`], and when it was last tried to take that out.
+    left: bool,
+    tried: Option<Instant>,
     memory: BTreeMap<String, Memory>,
     saved: BTreeMap<String, Memory>,
     checked: BTreeMap<&'static str, (Instant, Vec<u32>, Report)>,
@@ -83,16 +101,116 @@ impl Watch {
             .ok()
             .and_then(|t| serde_json::from_slice(&t).ok())
             .unwrap_or_default();
-        Self {
+        let mut watch = Self {
             home,
             settings,
             shipped,
             data,
             compared: false,
+            on: None,
+            left: false,
+            tried: None,
             saved: memory.clone(),
             memory,
             checked: BTreeMap::new(),
+        };
+        watch.on = watch.chosen();
+        watch
+    }
+
+    /// Off until the user turns it on. An app from before there was a choice added the hooks without asking: where they
+    /// still are they stay, because an update must not quietly let agents read secret files again.
+    fn chosen(&mut self) -> Option<bool> {
+        match std::fs::read(self.data.join("hooks.json")) {
+            Ok(text) => {
+                let choice: Choice = serde_json::from_slice(&text).ok()?;
+                self.left = !choice.on && choice.left;
+                Some(choice.on)
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                let before = self.memory.values().any(|m| m.hooked.is_some())
+                    && ALL
+                        .into_iter()
+                        .any(|a| computer::has_hook(&self.settings, a));
+                if before {
+                    // Not kept is found out again at the next start.
+                    let _ = self.keep(true, false);
+                }
+                Some(before)
+            }
+            Err(_) => None,
         }
+    }
+
+    fn keep(&self, on: bool, left: bool) -> std::io::Result<()> {
+        std::fs::create_dir_all(&self.data)?;
+        let new = self.data.join("hooks.json.new");
+        std::fs::write(&new, serde_json::to_vec(&Choice { on, left })?)?;
+        std::fs::rename(new, self.data.join("hooks.json"))
+    }
+
+    pub fn is_on(&self) -> Result<bool> {
+        self.on.ok_or_else(|| {
+            err(
+                Kind::Unavailable,
+                "Locksmith cannot read whether agent hooks are on.",
+            )
+        })
+    }
+
+    /// Turned on, the next look adds them. Turned off, they are taken out of every agent's settings here, also of an
+    /// agent that is not found any more.
+    pub fn turn(&mut self, on: bool) -> Result<()> {
+        if on && self.programs().is_none() {
+            return Err(err(
+                Kind::Unavailable,
+                "This copy of Locksmith came without its hook. Install the app again.",
+            ));
+        }
+        // First: were it lost after the change, the next start would undo the change.
+        self.keep(on, !on)
+            .map_err(|_| err(Kind::Unavailable, "Locksmith could not save that choice."))?;
+        self.on = Some(on);
+        self.left = !on;
+        self.checked.clear();
+        if on {
+            return Ok(());
+        }
+        for m in self.memory.values_mut() {
+            m.hooked = None;
+        }
+        self.save();
+        let failed = self.take_out(Instant::now());
+        if failed.is_empty() {
+            return Ok(());
+        }
+        let files: Vec<String> = failed
+            .iter()
+            .map(|f| format!("{}: {}", short(&f.path, &self.home), f.why))
+            .collect();
+        Err(err(
+            Kind::Unavailable,
+            format!(
+                "Locksmith could not take its hook and MCP server out of these settings yet, and tries again. {}.",
+                files.join("; ")
+            ),
+        ))
+    }
+
+    /// Takes all of ours out of every agent's settings, and says where it could not. That is tried again every [`CHECK`],
+    /// also after a restart: the file may only have been in use.
+    fn take_out(&mut self, at: Instant) -> Vec<Failure> {
+        self.tried = Some(at);
+        let failed: Vec<Failure> = ALL
+            .into_iter()
+            .flat_map(|a| computer::remove(&self.settings, a).failed)
+            .collect();
+        if failed.is_empty() {
+            self.left = false;
+            // Not kept, the next start looks once more and finds nothing.
+            let _ = self.keep(false, false);
+        }
+        failed
     }
 
     pub fn round(&mut self) -> Vec<View> {
@@ -105,6 +223,9 @@ impl Watch {
 
     fn look(&mut self, found: &[Found], now: u64, at: Instant) -> Vec<View> {
         let programs = self.programs();
+        if self.left && self.tried.is_none_or(|t| at.duration_since(t) >= CHECK) {
+            self.take_out(at);
+        }
         let views = found
             .iter()
             .map(|f| {
@@ -131,13 +252,15 @@ impl Watch {
         Programs::new(&smith, &mcp).ok()
     }
 
-    /// Brings the agent's settings up to date: when it was just found, when it was started, and every [`CHECK`].
+    /// Brings the agent's settings up to date while the hooks are on: when it was just found, when it was started, and
+    /// every [`CHECK`].
     fn set_up(&mut self, f: &Found, with: Option<&Programs>, now: u64, at: Instant) -> Report {
-        let Some(programs) = with else {
-            return Report::default();
-        };
         let id = f.agent.id();
         let pids: Vec<u32> = f.running.iter().map(|r| r.pid).collect();
+        let Some(programs) = with.filter(|_| self.on == Some(true)) else {
+            self.checked.insert(id, (at, pids, Report::default()));
+            return Report::default();
+        };
         if let Some((then, old, report)) = self.checked.get(id)
             && at.duration_since(*then) < CHECK
             && pids.iter().all(|p| old.contains(p))
@@ -161,17 +284,16 @@ impl Watch {
             memory.seen = Some(now);
             memory.folders = folders(f, &self.home);
         }
+        // A hook whose program is gone lets everything through.
+        let hook = usable && computer::has_hook(&self.settings, f.agent);
         View {
             id: f.agent.id(),
             name: f.agent.name(),
-            protected: protected(
-                f.agent,
-                // A hook whose program is gone lets everything through.
-                usable && computer::has_hook(&self.settings, f.agent),
-                &report.notes,
-                memory.hooked,
-                since,
-            ),
+            protected: if !hook && self.on == Some(false) {
+                Protected::Off
+            } else {
+                protected(f.agent, hook, &report.notes, memory.hooked, since)
+            },
             folders: memory.folders.clone(),
             open: f.running.len(),
             since,
@@ -302,7 +424,18 @@ pub mod tests {
             }
         }
 
+        /// With the hooks turned on.
         fn watch(&self) -> Watch {
+            let choice = self.0.join("data/hooks.json");
+            if !choice.exists() {
+                fs::create_dir_all(self.0.join("data")).unwrap();
+                fs::write(choice, r#"{"on":true}"#).unwrap();
+            }
+            self.untouched()
+        }
+
+        /// As the app starts, with whatever choice there is.
+        fn untouched(&self) -> Watch {
             let home = self.0.join("home");
             Watch::with(
                 home.clone(),
@@ -341,7 +474,141 @@ pub mod tests {
     const CLAUDE: Agent = Agent::ClaudeCode;
 
     #[test]
-    fn an_agent_is_protected_without_anything_asked() {
+    fn nothing_is_added_until_the_user_turns_it_on() {
+        let dir = Folder::new();
+        dir.programs("app", "one");
+        let quiet = [found(CLAUDE, &[])];
+        let mut watch = dir.untouched();
+        let start = Instant::now();
+        let v = watch.look(&quiet, 100, start);
+        assert_eq!(v[0].protected, Protected::Off);
+        assert!(!watch.is_on().unwrap());
+        assert_eq!(fs::read_dir(dir.0.join("home")).unwrap().count(), 0);
+
+        // Turned on, there is no wait for the next check, and it stays on after a restart.
+        watch.turn(true).unwrap();
+        let v = watch.look(&quiet, 101, start);
+        assert_eq!(v[0].protected, Protected::Yes);
+        assert!(dir.untouched().is_on().unwrap());
+    }
+
+    #[test]
+    fn turned_off_all_of_it_goes_and_stays_away() {
+        let dir = Folder::new();
+        dir.programs("app", "one");
+        fs::create_dir_all(dir.hooks().parent().unwrap()).unwrap();
+        fs::write(dir.hooks(), r#"{"model": "mine"}"#).unwrap();
+        let all = [found(CLAUDE, &[(7, "/x", 50)]), found(Agent::Cursor, &[])];
+        let mut watch = dir.watch();
+        let start = Instant::now();
+        watch.look(&all, 100, start);
+        let server = dir.0.join("home/.claude.json");
+        assert!(
+            fs::read_to_string(&server)
+                .unwrap()
+                .contains("locksmith-mcp")
+        );
+
+        watch.turn(false).unwrap();
+        // Cursor is gone meanwhile, and its settings are cleaned too.
+        for (watch, at) in [(&mut watch, start + CHECK), (&mut dir.untouched(), start)] {
+            let v = watch.look(&all[..1], 200, at);
+            assert_eq!(v[0].protected, Protected::Off);
+            let settings = fs::read_to_string(dir.hooks()).unwrap();
+            assert!(settings.contains("mine") && !settings.contains("smith"));
+            assert!(
+                !fs::read_to_string(&server)
+                    .unwrap()
+                    .contains("locksmith-mcp")
+            );
+            assert!(!computer::has_hook(&watch.settings, Agent::Cursor));
+        }
+
+        // On again: the agent that runs has to start again, as the first time.
+        watch.turn(true).unwrap();
+        let v = watch.look(&all, 300, start + 2 * CHECK);
+        assert_eq!(v[0].protected, Protected::AfterRestart);
+    }
+
+    #[test]
+    fn hooks_of_an_app_from_before_there_was_a_choice_stay() {
+        let dir = Folder::new();
+        dir.programs("app", "one");
+        dir.watch().look(&[found(CLAUDE, &[])], 100, Instant::now());
+        let choice = dir.0.join("data/hooks.json");
+        fs::remove_file(&choice).unwrap();
+        assert!(dir.untouched().is_on().unwrap());
+        assert!(choice.exists());
+        // Where the user took them out, they stay out.
+        fs::remove_file(&choice).unwrap();
+        fs::write(dir.hooks(), "{}").unwrap();
+        assert!(!dir.untouched().is_on().unwrap());
+    }
+
+    #[test]
+    fn a_choice_that_cannot_be_read_changes_no_settings() {
+        let dir = Folder::new();
+        dir.programs("app", "one");
+        let quiet = [found(CLAUDE, &[])];
+        dir.watch().look(&quiet, 100, Instant::now());
+        let hooks = fs::read_to_string(dir.hooks()).unwrap();
+        fs::write(dir.0.join("data/hooks.json"), "{").unwrap();
+        let mut watch = dir.untouched();
+        assert!(watch.is_on().is_err());
+        assert_eq!(
+            watch.look(&quiet, 200, Instant::now())[0].protected,
+            Protected::Yes
+        );
+        assert_eq!(fs::read_to_string(dir.hooks()).unwrap(), hooks);
+        watch.turn(false).unwrap();
+        assert!(!watch.is_on().unwrap());
+    }
+
+    #[test]
+    fn a_change_that_fails_says_why() {
+        let dir = Folder::new();
+        // A build without the two programs has nothing to add.
+        let e = dir.untouched().turn(true).unwrap_err();
+        assert!(e.message.contains("came without its hook"), "{}", e.message);
+        assert!(!dir.untouched().is_on().unwrap());
+
+        dir.programs("app", "one");
+        let mut watch = dir.watch();
+        watch.look(&[found(CLAUDE, &[])], 100, Instant::now());
+        let good = fs::read_to_string(dir.hooks()).unwrap();
+        let server = dir.0.join("home/.claude.json");
+        let good_server = fs::read_to_string(&server).unwrap();
+        fs::write(dir.hooks(), good.clone() + "{ sk-private").unwrap();
+        fs::write(&server, good_server.clone() + "{ sk-private").unwrap();
+        let e = watch.turn(false).unwrap_err();
+        // Every file, not only the first.
+        for file in ["~/.claude/settings.json: ", "~/.claude.json: "] {
+            assert!(e.message.contains(file), "{}", e.message);
+        }
+        assert!(!e.message.contains("private"));
+        assert!(!watch.is_on().unwrap());
+
+        // Once a file can be changed, ours goes by itself: while the app runs, and after a restart.
+        let quiet = [found(CLAUDE, &[])];
+        let later = Instant::now() + CHECK;
+        fs::write(dir.hooks(), good).unwrap();
+        watch.look(&quiet, 200, later);
+        assert!(!computer::has_hook(&watch.settings, CLAUDE));
+        fs::write(&server, good_server).unwrap();
+        dir.untouched().look(&quiet, 300, later);
+        let text = fs::read_to_string(&server).unwrap();
+        assert!(!text.contains("locksmith-mcp"), "{text}");
+        // Done: what is added by hand from here on is not ours to take.
+        assert!(!dir.untouched().left);
+
+        // A choice that cannot be kept changes nothing.
+        let dir = Folder::new();
+        fs::write(dir.0.join("data"), "a file").unwrap();
+        assert!(dir.untouched().turn(false).is_err());
+    }
+
+    #[test]
+    fn an_agent_is_protected_once_the_hooks_are_on() {
         let dir = Folder::new();
         dir.programs("app", "one");
         let mut watch = dir.watch();

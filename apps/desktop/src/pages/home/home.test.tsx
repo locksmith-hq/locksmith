@@ -268,6 +268,7 @@ test("only agents that cannot read secret files are called protected", async () 
   expect(await says("no", "after_review", "hooks_off")).toContain("2 need setup");
   expect(await says("after_restart")).toContain("1 needs setup");
   expect(await says("yes", "hooks_off", "unconfirmed")).toContain("1 unprotected");
+  expect(await says("off", "off")).toContain("2 unprotected");
   expect(await says("yes", "unconfirmed")).toContain("1 not verified");
   agents = [agent("Gemini CLI", { protected: "hooks_off", since: 1 })];
   render(<home.Page go={go} />);

@@ -2,6 +2,7 @@ import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { AgentRow, Group, isOpen, isWaiting, useAgents, type Agent } from "./computer";
+import { HooksOff } from "./hooks";
 
 export function useCount(): number | undefined {
   return useAgents().data?.filter(isWaiting).length;
@@ -30,6 +31,7 @@ export function Page({ go }: { go: (page: string) => void }) {
   const idle = data.filter((a) => !isWaiting(a) && !isOpen(a));
   return (
     <>
+      <HooksOff />
       {waiting.length > 0 && <Group title="Needs you">{rows(waiting)}</Group>}
       {active.length > 0 && <Group title="Open now">{rows(active)}</Group>}
       {idle.length > 0 && <Group title="Not running">{rows(idle)}</Group>}

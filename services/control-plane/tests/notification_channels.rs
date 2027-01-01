@@ -293,6 +293,95 @@ async fn a_read_goes_on_from_the_last_row_it_looked_at_told_or_not() {
 }
 
 #[tokio::test]
+async fn owners_and_admins_hear_what_their_identity_provider_needs() {
+    let (w, bob) = bob().await;
+    let (carol, dave) = (w.person("carol").await, w.person("dave").await);
+    w.plant(bob.org, carol.id, "admin").await;
+    w.plant(bob.org, dave.id, "member").await;
+    let certificate = |reason: &'static str| {
+        Attrs::new().code(attr::REASON, Code::new(reason)).host(
+            attr::HOST,
+            ls_audit::Host::parse("login.acme.test").unwrap(),
+        )
+    };
+    for (kind, attrs) in [
+        ("scim.needs_attention", Attrs::new().int(attr::COUNT, 3)),
+        (
+            "sso.needs_attention",
+            Attrs::new()
+                .code(attr::REASON, Code::new("refused"))
+                .int(attr::COUNT, 1),
+        ),
+        (
+            "sso.needs_attention",
+            certificate("certificate").int(attr::DAYS_LEFT, 29),
+        ),
+        ("sso.needs_attention", certificate("expired")),
+    ] {
+        let actor = Actor::Service(ls_audit::service::CONTROL_PLANE);
+        let needs = event(Code::new(kind), actor, Some(Target::Org(bob.org)), attrs);
+        ledger(&w, bob.org, needs).await;
+    }
+    let told = async |who: &str| -> Vec<serde_json::Value> {
+        let page = w.as_(who).org(bob.org).get("/v1/notifications").await;
+        let page = page.expect(StatusCode::OK).body;
+        let items = page["items"].as_array().unwrap().iter();
+        items
+            .filter(|i| i["kind"].as_str().unwrap().ends_with(".needs_attention"))
+            .cloned()
+            .collect()
+    };
+    for who in ["bob", "carol"] {
+        let items = told(who).await;
+        let line = |i: &serde_json::Value| {
+            let text = |v: &serde_json::Value| v.as_str().unwrap().to_owned();
+            (
+                text(&i["title"]),
+                text(&i["payload"]["link"]),
+                text(&i["level"]),
+            )
+        };
+        let mut lines: Vec<_> = items.iter().map(line).collect();
+        lines.sort();
+        let expected = [
+            (
+                "SCIM provisioning needs attention",
+                "/settings/scim",
+                "action",
+            ),
+            (
+                "The single sign-on certificate of login.acme.test expires in 29 days",
+                "/settings/sso",
+                "action",
+            ),
+            (
+                "The single sign-on certificate of login.acme.test has expired",
+                "/settings/sso",
+                "urgent",
+            ),
+            (
+                "Users are refused at single sign-on",
+                "/settings/sso",
+                "action",
+            ),
+        ]
+        .map(|(a, b, c)| (a.to_owned(), b.to_owned(), c.to_owned()));
+        assert_eq!(lines, expected, "{who}");
+        let said = |start: &str| {
+            items
+                .iter()
+                .any(|i| i["body"].as_str().unwrap().starts_with(start))
+        };
+        assert!(
+            said("3 issues have been open for over an hour"),
+            "{items:?}"
+        );
+        assert!(said("An issue has been open for over an hour"), "{items:?}");
+    }
+    assert!(told("dave").await.is_empty());
+}
+
+#[tokio::test]
 async fn owners_and_admins_hear_that_a_channel_gets_no_alerts() {
     let (w, bob) = bob().await;
     let (carol, dave) = (w.person("carol").await, w.person("dave").await);

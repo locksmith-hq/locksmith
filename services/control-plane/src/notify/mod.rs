@@ -69,6 +69,17 @@ pub enum Kind {
     /// payload names the app (`object_name`) and why (`reason`, a static code).
     #[serde(rename = "notification_channel.failing")]
     NotificationChannelFailing,
+    /// What the workspace's identity provider asks over SCIM was refused for an hour and still is (the ledger's
+    /// `scim.needs_attention`, which a paid build writes at most once a day). Owners and admins are told. The payload
+    /// says how many issues are open (`count`).
+    #[serde(rename = "scim.needs_attention")]
+    ScimNeedsAttention,
+    /// Single sign-on needs an admin (the ledger's `sso.needs_attention`, which a paid build writes): users were refused
+    /// for an hour (`reason` `refused`, how many issues in `count`), or the identity provider's signing certificate
+    /// ends soon (`reason` `certificate`, its days left in `count`) or ended (`expired`), with the provider's `host` when
+    /// it is known. Owners and admins are told.
+    #[serde(rename = "sso.needs_attention")]
+    SsoNeedsAttention,
     /// An automatic security response blocked an agent and ended its sessions (the ledger's `agent.quarantined`,
     /// which a paid build's security watch writes). The payload names the agent (`object_name`), the rule
     /// (`reason`) and how many sessions ended (`count`).
@@ -231,7 +242,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 54] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -247,6 +258,8 @@ impl Kind {
         Self::WorkspaceReleased,
         Self::AuditStreamFailing,
         Self::NotificationChannelFailing,
+        Self::ScimNeedsAttention,
+        Self::SsoNeedsAttention,
         Self::AgentQuarantined,
         Self::CertificateExpiring,
         Self::McpServerNeedsAttention,
@@ -303,6 +316,8 @@ impl Kind {
             Self::WorkspaceReleased => "workspace.released",
             Self::AuditStreamFailing => "audit_stream.failing",
             Self::NotificationChannelFailing => "notification_channel.failing",
+            Self::ScimNeedsAttention => "scim.needs_attention",
+            Self::SsoNeedsAttention => "sso.needs_attention",
             Self::AgentQuarantined => "agent.quarantined",
             Self::CertificateExpiring => "certificate.expiring",
             Self::McpServerNeedsAttention => "mcp.server_needs_attention",
@@ -405,7 +420,9 @@ impl Kind {
             Self::SsoConnectionAdded
             | Self::SsoConnectionChanged
             | Self::SsoConnectionRemoved
-            | Self::SsoSettingsChanged => "/settings/sso",
+            | Self::SsoSettingsChanged
+            | Self::SsoNeedsAttention => "/settings/sso",
+            Self::ScimNeedsAttention => "/settings/scim",
             Self::ApiKeyShortened | Self::ApiKeyEnding => "/account",
             // The console names a hold where every page shows it; the overview is its home.
             Self::WorkspaceHeld | Self::WorkspaceReleased => "/",
@@ -538,6 +555,14 @@ pub struct Described {
 }
 
 const GATEWAY: &str = "Agent Gateway";
+
+/// "3 issues have been open": what SCIM or single sign-on refused, as the start of a sentence.
+fn open_issues(count: Option<u64>) -> String {
+    match count {
+        Some(n) if n > 1 => format!("{n} issues have been open"),
+        _ => "An issue has been open".to_owned(),
+    }
+}
 
 /// Who a hold came from, by its key's owner: a hold is named for the service that placed it.
 fn hold_source<'a>(hold: Option<&str>, who: &'a str) -> &'a str {
@@ -791,6 +816,46 @@ pub fn describe(p: &Payload) -> Described {
                 "Organization",
             )
         }
+        Kind::ScimNeedsAttention => words(
+            "SCIM provisioning needs attention".into(),
+            format!(
+                "{} for over an hour, and your identity provider keeps trying. Until that is fixed, some users or groups here differ from your directory. The SCIM page shows what was refused and how to fix it.",
+                open_issues(p.count)
+            ),
+            Level::Action,
+            "Organization",
+        ),
+        Kind::SsoNeedsAttention if matches!(p.reason.as_deref(), Some("certificate" | "expired")) => words(
+            {
+                let whose = match &p.host {
+                    Some(host) => format!("The single sign-on certificate of {host}"),
+                    None => "A single sign-on certificate".into(),
+                };
+                match p.count {
+                    _ if p.reason.as_deref() == Some("expired") => format!("{whose} has expired"),
+                    Some(0) => format!("{whose} expires today"),
+                    Some(1) => format!("{whose} expires tomorrow"),
+                    Some(d) => format!("{whose} expires in {d} days"),
+                    None => format!("{whose} expires soon"),
+                }
+            },
+            "Your identity provider signs every sign-in with it, and nobody gets in through this connection with an expired one. Renew it at the identity provider, then update the connection on the single sign-on page.".into(),
+            if p.count.is_none_or(|d| d <= 7) {
+                Level::Urgent
+            } else {
+                Level::Action
+            },
+            "Organization",
+        ),
+        Kind::SsoNeedsAttention => words(
+            "Users are refused at single sign-on".into(),
+            format!(
+                "{} for over an hour. The single sign-on page shows who was refused, why, and how to fix it.",
+                open_issues(p.count)
+            ),
+            Level::Action,
+            "Organization",
+        ),
         Kind::AgentQuarantined => words(
             format!(
                 "{} was quarantined",

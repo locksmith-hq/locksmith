@@ -76,6 +76,8 @@ pub fn group(kind: Kind) -> Option<Group> {
         | Kind::SsoSettingsChanged => Group::Security,
         Kind::SyncFailing
         | Kind::AuditStreamFailing
+        | Kind::ScimNeedsAttention
+        | Kind::SsoNeedsAttention
         | Kind::LeaseCleanupFailed
         | Kind::RotationFailed
         | Kind::RotationOldValueKept

@@ -634,6 +634,8 @@ pub(super) fn object_label(p: &Payload) -> &'static str {
         | Kind::SsoConnectionChanged
         | Kind::SsoConnectionRemoved
         | Kind::SsoSettingsChanged
+        | Kind::ScimNeedsAttention
+        | Kind::SsoNeedsAttention
         | Kind::Test => "Agent",
     }
 }
@@ -723,6 +725,8 @@ fn footer(p: &Payload) -> String {
         | Kind::McpServerReconnected
         | Kind::SyncFailing
         | Kind::NotificationChannelFailing
+        | Kind::ScimNeedsAttention
+        | Kind::SsoNeedsAttention
         | Kind::LeaseCleanupFailed => "you are an owner or admin of this workspace in Locksmith",
         Kind::McpRequestOpened => "you can approve this request",
         // The agent's own user may only refuse when an admin set the limit that asks.
@@ -756,6 +760,7 @@ fn is_failure(kind: Kind) -> bool {
             | Kind::RotationFailed
             | Kind::LeaseCleanupFailed
             | Kind::AuditStreamFailing
+            | Kind::ScimNeedsAttention
             | Kind::McpServerNeedsAttention
     )
 }

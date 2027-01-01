@@ -81,11 +81,11 @@ metadata.
 In Locksmith Cloud, single sign-on works only for email domains you prove you own, so do this first. A self-hosted
 install needs a verified domain only for [SCIM provisioning](#scim-provisioning).
 
-Sign in as an owner or admin and open **Administration > Settings > Authentication**. Under **Identity
-providers**, choose **Set up** next to **Single sign-on (SSO)**. You can also press ⌘K or Ctrl+K and type "sso".
+Sign in as an owner or admin, open **Administration > Settings > Authentication** and choose **Single sign-on (SSO)**.
+You can also press ⌘K or Ctrl+K and type "sso".
 
-1. Under **Domains**, enter your company's email domain in **Add a domain** (for example `example.com`) and choose
-   **Add domain**. Free email domains are refused.
+1. Under **Verified domains**, choose **Add domain** and enter your company's email domain, for example `example.com`.
+   Free email domains are refused.
 2. Add the TXT record it shows at your DNS provider. Its name is `_locksmith-verify.example.com`. Keep the record: a
    later check that does not find it ends the verification.
 3. Choose **Check now** until the domain shows **Verified**. A DNS change can take a while to show. A self-hosted server
@@ -93,41 +93,86 @@ providers**, choose **Set up** next to **Single sign-on (SSO)**. You can also pr
 
 ## 4. Add your identity provider
 
-1. At your provider, register an application: a confidential OpenID Connect client, or a SAML app. Leave its redirect or
-   reply address for now.
-2. In Locksmith, on the same page, choose **Add identity provider** and pick the **Protocol**:
+Single sign-on has a page of its own: **Administration > Settings > Authentication > Single sign-on (SSO)**. A provider
+you add is not in use yet. Nobody signs in through it until you tested it and chose to use it.
+
+1. At your provider, register an application: a confidential OpenID Connect client, or a SAML app. The
+   [table below](#where-to-register-the-application) says where. Leave its redirect or reply address for now, or enter a
+   placeholder if the provider insists.
+2. In Locksmith, choose **Add identity provider** and pick the **Protocol**:
    - **OIDC**: enter the provider's **Issuer URL** (for example `https://login.example.com/realms/example`), the
      **Client ID** and the **Client secret**. The issuer URL must start with `https://` and have no query or fragment.
    - **SAML**: under **Metadata**, give the **URL** of the app's metadata, or choose **Paste XML** (at most 128 KiB).
-     The metadata must hold the provider's signing certificate.
-3. Choose whether **Add users as members** is on. It is off until you turn it on. On, a user who signs in through the
-   provider for the first time joins as a Member. Off, only users who were invited, or created by
+     The metadata must hold the provider's signing certificate. Prefer the URL: Locksmith can then read a renewed
+     certificate from it.
+3. Choose whether **Add users at first sign-in** is on. It is off until you turn it on. On, a user who signs in through
+   the provider for the first time joins as a Member. Off, only users who were invited, or created by
    [SCIM provisioning](#scim-provisioning), get in.
 4. For SAML, **Email attribute** names the attribute that carries the user's email. Leave it blank to use the usual one:
    the standard email claim, and on a self-hosted install a NameID in email format.
-5. Choose **Add**, then copy what the card shows into the application at your provider: the **Redirect URI** for OIDC,
+5. Choose **Add**, then copy what the page shows into the application at your provider: the **Redirect URI** for OIDC,
    or the **Reply URL (ACS URL)** and the **Entity ID (audience)** for SAML. On a self-hosted install the address looks
    like `https://auth.example.com/realms/locksmith/broker/<alias>/endpoint`.
+6. Give yourself access to the application at your provider, and choose **Test sign-in**. It opens in a new window, and
+   the page shows the email that came back or what went wrong. You can also copy the test link and open it in a private
+   window. A test signs nobody in to Locksmith.
+7. Choose **Use** and the provider's name. From now on users can sign in through it.
 
-The card says **Setting up** and then **Ready**, or **Failed** with the reason. The client secret is sent once to the
-sign-in service. Locksmith keeps only the date it was set.
+The client secret is sent to the sign-in service. Locksmith keeps only the date it was set.
 
 On the sign-in page, users choose **Continue with SSO** and enter their work email.
 
+### Where to register the application
+
+Providers rename their menus now and then, so a name may differ a little from what you see.
+
+| Provider | OpenID Connect | SAML |
+|---|---|---|
+| Okta | **Applications > Create App Integration**, then **OIDC - OpenID Connect** and **Web Application**. The Redirect URI goes in **Sign-in redirect URIs**. The client ID and secret are on the **General** tab. The issuer is your Okta address, such as `https://example.okta.com`. | **Create App Integration**, then **SAML 2.0**. The Reply URL goes in **Single sign-on URL**, the Entity ID in **Audience URI (SP Entity ID)**. Add an attribute statement for the email, see below. The metadata is on the **Sign On** tab. |
+| Microsoft Entra ID | **App registrations > New registration**. Add the Redirect URI for the **Web** platform, and make a client secret. The issuer is `https://login.microsoftonline.com/<tenant ID>/v2.0`. | **Enterprise apps**, your app, then **Single sign-on > SAML**. The Reply URL goes in **Reply URL (Assertion Consumer Service URL)**, the Entity ID in **Identifier (Entity ID)**. The federation metadata URL is under the SAML certificates. |
+| Google Workspace | Use SAML. | **Apps > Web and mobile apps > Add App > Add custom SAML app**. Download the **IDP metadata** and paste it. The Reply URL goes in **ACS URL**, the Entity ID in **Entity ID**. Map **Primary email**, see below, and turn the app on under **User access**. |
+
+Okta and Google Workspace send the email only under the name you give it. Name that attribute
+`http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress`, or choose a name of your own and enter the same one
+as **Email attribute** in Locksmith.
+
 ## 5. Try it, then require it
 
-Sign in through your provider yourself before you change any rule. Then, under **Rules**:
+Sign in through your provider yourself before you change any rule. Then open the **Access** tab:
 
 - **Require single sign-on** refuses every other way to sign in to the workspace. Only an owner turns it on or off, and
-  only after someone has signed in through the provider. Owners can still sign in with their password and a code, by
-  email or from their authenticator app, so a broken provider never locks the workspace out. If a self-hosted install
-  cannot send email, set up an [authenticator app](two-factor-authentication.md#use-an-authenticator-app) first.
+  only after someone has signed in through the provider. Before it turns on, you see which users have to change how they
+  sign in. Owners can still sign in with their password and a code, by email or from their authenticator app, so a broken
+  provider never locks the workspace out. If a self-hosted install cannot send email, set up an
+  [authenticator app](two-factor-authentication.md#use-an-authenticator-app) first.
 - **Also ask for a code by email** matters when the workspace
   [requires 2FA](two-factor-authentication.md#require-it-for-a-workspace). Off, your provider handles the second step and
   Locksmith asks for no code of its own after single sign-on.
 
 If the plan or licence ends, single sign-on goes on working and stays required if it was. You cannot add or change a
 provider until the plan is back.
+
+## See who signs in, and fix what was refused
+
+- **Overview** shows whether single sign-on works, and lists **issues**: each user who was refused and why. Open one to see
+  what happened and how to fix it. It closes by itself when that user signs in.
+- **Logs** lists the sign-ins of the last 30 days, done and refused.
+- **Settings** holds the provider, the verified domains and the removal.
+
+Owners and admins get a [notification](../users-and-access/notifications.md) when an issue stays open for an hour, at most
+once a day.
+
+### Change a provider's settings
+
+Under **Settings**, choose **Replace** next to the client secret or the metadata. In Locksmith Cloud you can test the new
+settings first, as you did for a new provider, while everyone goes on signing in with the current ones. On a self-hosted
+install they are used at once.
+
+### Renew a SAML certificate
+
+Your provider signs every sign-in with a certificate that expires. The page shows when, and owners and admins get a
+notification once it is 30 days away. Renew it at the provider first. Then choose **Read again** next to the metadata, or
+**Replace** if you pasted it.
 
 ## Move to another identity provider
 
@@ -150,21 +195,33 @@ With SCIM provisioning your directory creates and removes users and groups. It n
 an Enterprise licence. [Verify your domain](#3-verify-your-domain) and add your identity provider first: a user that the
 directory adds joins at their first single sign-on, and holds a seat until then.
 
-1. Open **Administration > Settings > Authentication** and choose **Set up** next to **SCIM provisioning**.
-2. Copy the **SCIM address**. On a self-hosted install it is your `LOCKSMITH_URL` with `/scim/v2`, for example
-   `https://locksmith.example.com/scim/v2`.
-3. Choose **Make a token** and copy it. It is shown once.
-4. Give both to your directory.
+1. Open **Administration > Settings > Authentication** and choose **SCIM provisioning**, then **Set up**.
+2. Pick your provider. The steps and the names on the screen then match what you see there.
+3. Choose **Create token**, and copy the address and the token to your provider. The token is shown once. On a self-hosted
+   install the address is your `LOCKSMITH_URL` with `/scim/v2`, for example `https://locksmith.example.com/scim/v2`.
+4. Follow the steps beside them. The screen says when the first call, and then the first users, arrive.
 
-To replace a token, choose **Make a new token**: the older ones keep working for 24 hours. **Revoke** ends one at once
-and leaves the members as they are.
+You can close the screen and come back: the page shows that setup is waiting. If you lost the token, make a new one
+there.
+
+| Provider | Where | Address | Token |
+|---|---|---|---|
+| Okta | The app **SCIM 2.0 Test App (OAuth Bearer Token)**, under **Provisioning** | **SCIM 2.0 Base Url** | **OAuth Bearer Token** |
+| Microsoft Entra ID | A non-gallery enterprise application, under **Provisioning** | **Tenant URL** | **Secret Token** |
+| OneLogin | The app **SCIM Provisioner with SAML (SCIM v2 Enterprise)**, under **Configuration** | **SCIM Base URL** | **SCIM Bearer Token** |
+| JumpCloud | Your app under **SSO Applications**, then **Identity Management** | **Base URL** | **Token Key** |
+
+Microsoft Entra ID sends changes about every 40 minutes. To send one user now, use its **Provision on demand**.
+
+A workspace has one SCIM setup. Your users can sign in with one company and be provisioned by another, as long as both
+send the same work email for each user.
 
 What the directory sends:
 
 - **Email:** each user needs a work email at one of your verified domains. The `userName` can be any unique name. A user
   whose `userName` is their email needs no separate `emails` value.
 - **Groups:** a directory group becomes a group in Locksmith, and you give it access to projects like any other. The
-  directory decides its name and who is in it. Under **Admins from your directory**, an owner can pick one group whose
+  directory decides its name and who is in it. Under **Workspace admins** on the **Access** tab, an owner can pick one group whose
   users are admins. The directory never makes an owner.
 - **Manager, title and department:** Locksmith reads these when your directory sends them. The manager can be the
   manager's SCIM id, `userName` or email, and can arrive after the user who reports to them. None of the three gives
@@ -173,6 +230,22 @@ What the directory sends:
 When the directory deactivates or removes a user, their membership ends and their agents stop. The last owner is never
 removed. While a token is active, you cannot invite an address that the directory manages. In Locksmith Cloud that is
 every address at your verified domains; on a self-hosted install it is every user the directory has added.
+
+### Run it
+
+- **Overview** lists **issues**: each user or group your provider sent that was refused, why, and how to fix it. Some you
+  fix there, such as linking a group that already exists in Locksmith. An issue closes by itself when the provider's next
+  try works. After you dismiss one, it stays hidden for 7 days.
+- **Logs** lists what your provider sent in the last 30 days. It never holds a token or the values of a user's fields.
+- **Access** shows what each directory group opens, and who is an admin.
+- **Settings** holds the address and the tokens. **Replace** makes a new token while the older one keeps working for 24
+  hours. **Revoke** ends one at once and leaves the users as they are.
+
+Owners and admins get a [notification](../users-and-access/notifications.md) when an issue stays open for an hour while
+your provider keeps calling, at most once a day.
+
+To start over, or to stop, an owner chooses **Remove setup** under **Settings**. The screen first shows what stays and what
+goes. Users the directory turned off stay blocked until an admin invites them, or a new directory turns them on.
 
 ## When it does not work
 

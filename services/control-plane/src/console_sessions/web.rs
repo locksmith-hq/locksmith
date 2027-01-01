@@ -171,6 +171,9 @@ struct Pending {
     tablet: bool,
     #[serde(rename = "p", default)]
     asked_again: bool,
+    /// The provider it was sent to, when the console named one.
+    #[serde(rename = "i", default)]
+    provider: Option<String>,
 }
 
 impl Drop for Pending {
@@ -250,6 +253,12 @@ impl ConsoleSessions {
             browser: digest_hex(&browser),
             tablet: hints.device.is_some(),
             asked_again: hints.prompt.as_deref() == Some("login"),
+            provider: hints
+                .identity_provider
+                .as_ref()
+                .or(hints.kc_idp_hint.as_ref())
+                .filter(|p| is_name(p))
+                .cloned(),
         };
         let challenge = {
             use base64::Engine as _;
@@ -314,6 +323,38 @@ impl ConsoleSessions {
         code: &str,
         browser: Option<&str>,
     ) -> Result<Finished, ApiError> {
+        let pending = self.take(state, browser).await?;
+        let tokens = self
+            .token_request(&[
+                ("grant_type", "authorization_code"),
+                ("code", code),
+                ("redirect_uri", &self.callback_url),
+                ("code_verifier", &pending.verifier),
+            ])
+            .await
+            .map_err(|e| match e {
+                IssuerError::Refused => ApiError::unauthenticated(),
+                IssuerError::Unavailable => unavailable(),
+            })?;
+        Ok(Finished {
+            tokens,
+            return_to: pending.return_to.clone(),
+            tablet: pending.tablet,
+            asked_again: pending.asked_again,
+        })
+    }
+
+    /// Ends a sign-in the issuer sent back without a code. Returns the provider it was sent to, when one was named.
+    pub(crate) async fn give_up(
+        &self,
+        state: &str,
+        browser: Option<&str>,
+    ) -> Result<Option<String>, ApiError> {
+        Ok(self.take(state, browser).await?.provider.clone())
+    }
+
+    /// Takes the sign-in `state` names, once, for the browser that started it.
+    async fn take(&self, state: &str, browser: Option<&str>) -> Result<Pending, ApiError> {
         let now = OffsetDateTime::now_utc();
         let pending = self
             .store
@@ -333,24 +374,7 @@ impl ConsoleSessions {
                 "This sign-in was started in another browser. Sign in again.",
             ));
         }
-        let tokens = self
-            .token_request(&[
-                ("grant_type", "authorization_code"),
-                ("code", code),
-                ("redirect_uri", &self.callback_url),
-                ("code_verifier", &pending.verifier),
-            ])
-            .await
-            .map_err(|e| match e {
-                IssuerError::Refused => ApiError::unauthenticated(),
-                IssuerError::Unavailable => unavailable(),
-            })?;
-        Ok(Finished {
-            tokens,
-            return_to: pending.return_to.clone(),
-            tablet: pending.tablet,
-            asked_again: pending.asked_again,
-        })
+        Ok(pending)
     }
 
     /// A new session for `user_id` holding `tokens`.

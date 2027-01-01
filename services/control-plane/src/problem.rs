@@ -55,6 +55,8 @@ pub enum Kind {
     AccountDeletionPending,
     /// The account is suspended ([`crate::account_suspension`]): nothing is open to its user until that is lifted.
     AccountSuspended,
+    /// The sign-in only tried a connection that is not in use yet, so it signs nobody in.
+    SignInTest,
     NotFound,
     Conflict,
     PayloadTooLarge,
@@ -83,7 +85,8 @@ impl Kind {
             | Kind::SignInMethodNotAllowed
             | Kind::NetworkNotAllowed
             | Kind::AccountDeletionPending
-            | Kind::AccountSuspended => StatusCode::FORBIDDEN,
+            | Kind::AccountSuspended
+            | Kind::SignInTest => StatusCode::FORBIDDEN,
             Kind::WorkspaceHeld => StatusCode::LOCKED,
             Kind::NotFound => StatusCode::NOT_FOUND,
             Kind::Conflict | Kind::NoWorkspace => StatusCode::CONFLICT,
@@ -117,6 +120,7 @@ impl Kind {
             Kind::NoWorkspace => "no-workspace",
             Kind::AccountDeletionPending => "account-deletion-pending",
             Kind::AccountSuspended => "account-suspended",
+            Kind::SignInTest => "sign-in-test",
             Kind::NotFound => "not-found",
             Kind::Conflict => "conflict",
             Kind::PayloadTooLarge => "payload-too-large",
@@ -148,6 +152,7 @@ impl Kind {
             Kind::NoWorkspace => "No workspace",
             Kind::AccountDeletionPending => "Account waiting to be deleted",
             Kind::AccountSuspended => "Account suspended",
+            Kind::SignInTest => "Test sign-in",
             Kind::NotFound => "Resource not found",
             Kind::Conflict => "Conflict",
             Kind::PayloadTooLarge => "Request body too large",
@@ -321,6 +326,15 @@ impl ApiError {
         Self::new(
             Kind::AccountSuspended,
             "This account is suspended. If you think this is a mistake, contact Locksmith support.",
+        )
+    }
+
+    /// `403` sign-in-test: it reached us, and that is all a test is for.
+    #[track_caller]
+    pub fn sign_in_test() -> Self {
+        Self::new(
+            Kind::SignInTest,
+            "This was a test sign-in. It worked, and it signs nobody in.",
         )
     }
 

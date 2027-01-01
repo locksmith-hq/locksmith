@@ -38,6 +38,8 @@ struct Connection {
     vouches: Mutex<bool>,
     /// The only address the owner workspace opens from.
     only_from: Mutex<Option<IpAddr>>,
+    /// The connection is not in use yet: a sign-in through it only tests it.
+    draft: Mutex<bool>,
     /// What the policy was told was refused: the email and why.
     refused: Mutex<Vec<(String, Kind)>>,
 }
@@ -47,6 +49,15 @@ fn through_connection(identity: &HumanIdentity) -> bool {
 }
 
 impl SignInPolicy for Connection {
+    fn only_tests<'a>(
+        &'a self,
+        _db: &'a Database,
+        identity: &'a HumanIdentity,
+    ) -> PolicyFuture<'a, bool> {
+        let test = through_connection(identity) && *self.draft.lock().unwrap();
+        Box::pin(async move { Ok(test) })
+    }
+
     fn refused<'a>(
         &'a self,
         _db: &'a Database,
@@ -831,6 +842,30 @@ async fn the_policy_hears_of_a_known_user_who_is_refused_and_never_of_a_suspende
         assert_eq!(r.body["type"], "urn:locksmith:problem:account-suspended");
     }
     assert!(policy.refused.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_sign_in_that_only_tests_a_connection_signs_nobody_in() {
+    let (w, policy) = world().await;
+    let (_, org) = acme(&w).await;
+    *policy.owner.lock().unwrap() = Some(org);
+    *policy.jit.lock().unwrap() = true;
+    *policy.draft.lock().unwrap() = true;
+
+    let claims = json!({ "email": "tess@acme.test", "email_verified": true, "identity_provider": CONNECTION });
+    let tester = || w.as_with("tess", claims.clone());
+    for path in ["/v1/me", "/v1/orgs"] {
+        let r = tester().get(path).await.expect(StatusCode::FORBIDDEN);
+        assert_eq!(r.body["type"], "urn:locksmith:problem:sign-in-test");
+    }
+    assert_eq!(users_named(&w, "tess").await, 0);
+    assert!(policy.signed_in.lock().unwrap().is_empty());
+    assert!(policy.refused.lock().unwrap().is_empty());
+
+    // In use: the same identity gets in.
+    *policy.draft.lock().unwrap() = false;
+    tester().get("/v1/me").await.expect(StatusCode::OK);
+    assert_eq!(role_of(&w, org, "tess").await.as_deref(), Some("member"));
 }
 
 #[tokio::test]

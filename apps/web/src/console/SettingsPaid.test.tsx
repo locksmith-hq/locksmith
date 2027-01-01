@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, expect, test } from "vitest";
+import type { Member } from "./data";
 import { paid } from "./paid";
 import { setPermissions } from "./permissions";
 import { PlanContext } from "./plans";
@@ -170,4 +171,19 @@ test("a provider's page opens where the build, the plan and the role have it", a
   paid.needs = { "settings/scim": "identity.view" };
   setPermissions([]);
   expect(settingPage(route, "Enterprise")).toBeUndefined();
+});
+
+test("a provider's page with no permission named, or seen as another member, is for whoever opens Authentication", async () => {
+  const { settingPage } = await import("./setting-page");
+  const route = ["settings", "scim"];
+  const Page = () => null;
+  paid.pages["settings/scim/page"] = Page;
+  setPermissions(["members.view"]);
+  expect(settingPage(route, "Enterprise")).toBeUndefined();
+  setPermissions(["sign_in.rules"]);
+  expect(settingPage(route, "Enterprise")).toBe(Page);
+  const member = { name: "Sam", email: "sam@example.com", role: "Member" } as Member;
+  expect(settingPage(route, "Enterprise", member)).toBeUndefined();
+  paid.needs = { "settings/scim": "identity.view" };
+  expect(settingPage(route, "Enterprise", member)).toBeUndefined();
 });

@@ -37,6 +37,11 @@ const SCREENS = {
 };
 const screens = opt.screens.split(",");
 const unknown = screens.filter((s) => !SCREENS[s]);
+const PLANS = ["Free", "Team", "Business", "Enterprise"];
+if (!PLANS.includes(opt.plan)) {
+  console.error(`shots: unknown plan: ${opt.plan} (${PLANS.join(", ")})`);
+  process.exit(2);
+}
 if (!pages.length || unknown.length) {
   console.error(
     unknown.length

@@ -987,7 +987,7 @@ export function Console() {
   // Settings that moved onto the page they act on (see movedSetting): an old address opens the new place, and the card
   // it named is brought into view there.
   const [settingsFocus, setSettingsFocus] = useState<string>();
-  const SettingPage = settingPage(route, planOf[at]!);
+  const SettingPage = settingPage(route, planOf[at]!, viewer);
   useEffect(() => {
     const moved = movedSetting(route, !!SettingPage);
     if (!moved) return;

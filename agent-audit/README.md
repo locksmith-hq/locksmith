@@ -273,9 +273,9 @@ recorder adds the calls to the recording as they come. An agent could write ther
 `sudo locksmith-agent-audit connect https://SERVER` asks for the token that `POST /v1/recorders` of the API gave this
 computer. From then on a recording goes to the server **when a secret left the computer in it, or may have** (*Sent* and
 *May have been sent*). Until then it is looked through here, and none of its lines leave. From the line that says so, all of
-it goes, from its first line to its end: new lines about every two seconds, and what is left when the computer is online
-again. A secret that an agent only read, or that was blocked, sends nothing. A recording that the server already has a part
-of goes on to its end.
+it goes, from its first line to its end: at once, then new lines about every 10 seconds, and the last ones at once. What is
+left goes when the computer is online again. A secret that an agent only read, or that was blocked, sends nothing. A
+recording that the server already has a part of goes on to its end.
 
 Before the first lines of each round the recorder asks the server without any, so nothing leaves once the plan has ended.
 `status` says when the server last answered, or why it does not. Recordings from before `connect` are not sent.

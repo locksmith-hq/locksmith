@@ -56,6 +56,14 @@ pub fn left(path: &Path) -> io::Result<bool> {
     Ok(!matches!(last(&mut f)?, Some(Act::Summary { .. })))
 }
 
+/// Whether it has its last row.
+pub fn finished(path: &Path) -> io::Result<bool> {
+    Ok(matches!(
+        last(&mut File::open(path)?)?,
+        Some(Act::Summary { .. })
+    ))
+}
+
 /// How many programs of the agent still ran when the recorder wrote the last row.
 pub fn still_running(path: &Path) -> io::Result<u64> {
     Ok(match last(&mut File::open(path)?)? {

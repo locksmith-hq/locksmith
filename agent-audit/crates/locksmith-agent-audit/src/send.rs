@@ -11,7 +11,7 @@
 use crate::place::Place;
 use crate::{Fail, record::is_admin, safe, service};
 use agent_audit_core::names::{SENT, names_of};
-use agent_audit_core::store::{left, still_running};
+use agent_audit_core::store::{finished, left, still_running};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -44,6 +44,10 @@ const DELETED: &str = "server.deleted";
 const MOST_DELETED: u64 = 64 << 10;
 /// How long a new line waits at most while the server answers.
 const EVERY: Duration = Duration::from_secs(2);
+/// How long the new lines of a recording are gathered once the server has all before them. An agent at work writes some all
+/// the time, and each round costs the server a question and a request for each recording. Not longer: until they are there,
+/// an agent with administrator rights can change them.
+const GATHER: Duration = Duration::from_secs(10);
 const DAY: Duration = Duration::from_secs(86_400);
 const MOST_WAIT: Duration = Duration::from_secs(300);
 /// How long the computer waits for the last lines when it shuts down.
@@ -398,6 +402,8 @@ struct Far {
     changed: Option<SystemTime>,
     /// When a part of it was last sent.
     served: Option<Instant>,
+    /// When the server last had all of it.
+    whole: Option<Instant>,
     /// Since when its next part does not get through, and how long until it is tried again.
     held: Option<(Instant, Duration)>,
     /// A secret left in it, or the server has a part of it already: it is sent to its end. The others stay here.
@@ -453,6 +459,8 @@ struct Sender {
     odd: BTreeSet<String>,
     /// How long one round takes at most, before the next looks for new recordings. None is until all is sent.
     most: Option<Duration>,
+    /// How long the new lines of one that the server had all of wait, if they do.
+    gather: Option<Duration>,
     /// The last round had no time for everything.
     more: bool,
     /// Whether a recording with this line goes to the server.
@@ -471,6 +479,7 @@ impl Sender {
             stopped: BTreeSet::new(),
             odd: BTreeSet::new(),
             most: None,
+            gather: None,
             more: false,
             matters: left_in,
         }
@@ -564,7 +573,7 @@ impl Sender {
         };
         self.deleted(&files);
         let new = |(n, (size, _)): (&String, &(u64, _))| match self.far.get(n) {
-            Some(f) => !f.over && !f.waits() && !f.done(*size),
+            Some(f) => !f.over && !f.waits() && !f.done(*size) && !self.gathers(n, f, self.gather),
             None => *size > 0,
         };
         !self.cut.is_empty()
@@ -577,6 +586,13 @@ impl Sender {
                 .far
                 .iter()
                 .any(|(n, f)| f.lost(files.contains_key(n)) && !f.waits())
+    }
+
+    /// Whether the new lines of this one wait for more of them. None come after its last.
+    fn gathers(&self, name: &str, far: &Far, gather: Option<Duration>) -> bool {
+        far.whole
+            .is_some_and(|at| gather.is_some_and(|g| at.elapsed() < g))
+            && !finished(&self.folder.join(name)).unwrap_or(false)
     }
 
     /// How many recordings have a part that does not get through.
@@ -660,6 +676,14 @@ impl Sender {
             let served = self.far.get(*n).and_then(|f| f.served);
             (!self.cut.contains(*n), served, std::cmp::Reverse(f.1))
         });
+        // Once one of them goes, the others go with it: the question before the first line is then for all.
+        let gather = self.gather.filter(|_| {
+            !files.iter().any(|(n, (size, _))| {
+                let f = &self.far[n];
+                let due = !f.over && !f.waits() && !f.done(*size);
+                f.goes && due && !self.gathers(n, f, self.gather)
+            })
+        });
         let (began, mut did) = (Instant::now(), false);
         self.more = false;
         'time: while !left.is_empty() {
@@ -673,6 +697,10 @@ impl Sender {
                 if far.over || far.done(file.0) || far.waits() {
                     continue;
                 }
+                if self.gathers(name, &self.far[name], gather) {
+                    continue;
+                }
+                let far = self.far.entry(name.clone()).or_default();
                 if !far.goes {
                     did = true;
                     match far.look(&self.folder.join(name), self.matters) {
@@ -717,13 +745,17 @@ impl Sender {
                 if part.is_empty() {
                     continue;
                 }
-                let before = far.lines;
+                let (before, start) = (far.lines, far.at.unwrap_or(0));
                 match far.send(name, &part, &mut self.packs, ask)? {
                     Took::Yes => {}
                     Took::Another => return self.ask_again(name, since, sent, ask),
                     Took::Held => continue,
                 }
                 (far.served, did) = (Some(Instant::now()), true);
+                // The agent can have written more in the meantime, and the end of a line can be missing.
+                let read_to_end = start.saturating_add(most) >= file.0;
+                let all = read_to_end && far.at == Some(start + part.len() as u64);
+                far.whole = all.then_some(Instant::now());
                 // One that is refused as too long, or as changed, is taken no further.
                 #[cfg(unix)]
                 if far.lines > before {
@@ -1172,6 +1204,7 @@ pub fn start(folder: PathBuf, always: bool) -> Sending {
             }
             // Agents that start while much is waiting are not to wait for all of it.
             sender.most = (!ends).then_some(EVERY);
+            sender.gather = (!ends).then_some(GATHER);
             let day = |g: SystemTime| g.elapsed().is_ok_and(|e| e < DAY);
             let hello = always && !ends && !greeted.is_some_and(day);
             if let Some(s) = &server
@@ -1409,6 +1442,72 @@ mod tests {
         round(&mut s, &mut f).unwrap();
         assert!(s.far[NAME].over && no_more(NAME));
         assert_eq!((&*f.kept[NAME], &*f.kept[other]), ("a\n", "c\n"));
+    }
+
+    #[test]
+    fn new_lines_are_gathered_and_all_go_after_one_question() {
+        let since = "2026-12-25";
+        let other = "2026-12-25T100001-x-1.jsonl";
+        let d = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(d.path().join(name), text).unwrap();
+        let (mut s, mut f) = (all(d.path().into()), Fake::default());
+        s.gather = Some(GATHER);
+        let asks = std::cell::RefCell::new(Vec::<bool>::new());
+        let mut go = |s: &mut Sender| {
+            asks.borrow_mut().clear();
+            s.round(since, &mut |p, b| {
+                asks.borrow_mut().push(b.is_some());
+                f.ask(p, b)
+            })
+            .unwrap();
+            (f.kept.clone(), asks.borrow().clone())
+        };
+        write(NAME, "a\n");
+        go(&mut s);
+        // The server has all of it, so what comes next waits, also when a round begins for another reason.
+        write(NAME, "a\nb\n");
+        assert!(!s.news(since));
+        assert!(go(&mut s).1.is_empty());
+        // One that is new does not wait.
+        write(other, "c\n");
+        assert!(s.news(since));
+        assert_eq!(go(&mut s).0[other], "c\n");
+        write(other, "c\nd\n");
+        write(NAME, "a\nb\nc\n");
+        assert!(!s.news(since));
+        // The time of one is over, and the other goes along.
+        s.far.get_mut(NAME).unwrap().whole = Instant::now().checked_sub(GATHER);
+        assert!(s.news(since));
+        let (kept, asked) = go(&mut s);
+        assert_eq!((&*kept[NAME], &*kept[other]), ("a\nb\nc\n", "c\nd\n"));
+        assert_eq!(asked, [false, true, true]);
+        // One that grows while it is sent has been sent as far as it was then, so it waits too.
+        s.far.get_mut(NAME).unwrap().whole = None;
+        write(NAME, "a\nb\nc\nd\n");
+        let path = d.path().join(NAME);
+        let listed = s.files(since).unwrap()[NAME].0;
+        s.round(since, &mut |p, b| {
+            if b.is_none() {
+                std::fs::write(&path, "a\nb\nc\nd\ne\n")?;
+            }
+            f.ask(p, b)
+        })
+        .unwrap();
+        assert!(std::fs::metadata(&path).unwrap().len() > listed);
+        assert!(!s.news(since));
+        // When the recorder stops, nothing waits.
+        s.gather = None;
+        assert!(s.news(since));
+        s.round(since, &mut |p, b| f.ask(p, b)).unwrap();
+        assert_eq!(f.kept[NAME], "a\nb\nc\nd\ne\n");
+        // Nor does one whose agent has ended.
+        s.gather = Some(GATHER);
+        let end =
+            r#"{"t":1,"pid":1,"do":"summary","rows":5,"lost":0,"still_running":0,"chain":"x"}"#;
+        write(NAME, &format!("a\nb\nc\nd\ne\n{end}\n"));
+        assert!(s.news(since));
+        s.round(since, &mut |p, b| f.ask(p, b)).unwrap();
+        assert!(f.kept[NAME].ends_with(&format!("{end}\n")));
     }
 
     #[cfg(unix)]

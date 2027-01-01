@@ -4,6 +4,12 @@
 use crate::api;
 use crate::session::Session;
 use serde::Deserialize;
+use std::time::Duration;
+
+/// It is read when the server says that something changed, and this often in any case: not every server says it.
+const AGAIN: Duration = Duration::from_secs(6 * 60 * 60);
+/// After a read that failed.
+pub const SOON: Duration = Duration::from_secs(60);
 
 #[derive(Deserialize)]
 struct Page {
@@ -38,6 +44,15 @@ pub fn by(session: &Session) -> Option<Option<String>> {
     )
 }
 
+/// How long until it is read again. While nobody is signed in there is nothing to read; a sign-in is heard.
+pub fn wait(session: &Session, known: bool) -> Duration {
+    if known || !session.view().is_ok_and(|v| v.signed_in) {
+        AGAIN
+    } else {
+        SOON
+    }
+}
+
 /// Whether what the server said changed (a `live` event; no topics: anything) can change the answer.
 pub fn touches(topics: &str) -> bool {
     serde_json::from_str::<Vec<String>>(topics)
@@ -67,13 +82,19 @@ mod tests {
             (200, "<html>", None),
         ] {
             server.answer(PATH, &[(status, body)]);
-            assert_eq!(by(&session), expected, "{status} {body}");
+            let found = by(&session);
+            assert_eq!(found, expected, "{status} {body}");
+            // A read that failed is tried again soon: on a server that tells no changes nothing else would.
+            let soon = expected.is_none();
+            assert_eq!(wait(&session, found.is_some()) == SOON, soon, "{status}");
         }
     }
 
     #[test]
     fn nobody_signed_in_is_not_known() {
-        assert_eq!(by(&Session::new(Mem::default())), None);
+        let session = Session::new(Mem::default());
+        assert_eq!(by(&session), None);
+        assert_eq!(wait(&session, false), AGAIN);
     }
 
     #[test]

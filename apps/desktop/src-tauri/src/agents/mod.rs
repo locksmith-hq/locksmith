@@ -24,9 +24,6 @@ use watch::{Hooks, View, Watch};
 const EVERY: Duration = Duration::from_secs(5);
 /// While an agent runs, how often its request for an identity is looked for. It waits 10 seconds for the answer.
 const ANSWER: Duration = Duration::from_secs(1);
-/// Whether a workspace keeps the hooks on is read when the server says that something changed, and this often in any case:
-/// not every server says it.
-const KEPT: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// The agents as the window shows them; none before the first look and while nobody is signed in.
 #[derive(Default)]
@@ -96,8 +93,7 @@ pub fn init() -> TauriPlugin<Wry> {
                 .name("agent hooks".into())
                 .spawn(move || {
                     loop {
-                        ask(&asking, &mine);
-                        std::thread::park_timeout(KEPT);
+                        std::thread::park_timeout(ask(&asking, &mine));
                     }
                 })?;
             app.listen_any("live", move |e| {
@@ -129,14 +125,19 @@ pub fn init() -> TauriPlugin<Wry> {
         .build()
 }
 
-/// Asks the server whether a workspace keeps the hooks on.
-fn ask(app: &AppHandle, watch: &Shared) {
+/// Asks the server whether a workspace keeps the hooks on, and says how long to wait before asking again.
+fn ask(app: &AppHandle, watch: &Shared) -> Duration {
+    let Some(session) = app.try_state::<Arc<Session>>() else {
+        return kept::SOON;
+    };
     // Not held while the server is asked.
-    let by = app.try_state::<Arc<Session>>().and_then(|s| kept::by(&s));
+    let by = kept::by(&session);
+    let wait = kept::wait(&session, by.is_some());
     if by.is_some_and(|by| held(watch).keep_on(by)) {
         look(app, watch);
         let _ = app.emit("agents", ());
     }
+    wait
 }
 
 fn look(app: &AppHandle, watch: &Shared) {

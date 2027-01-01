@@ -177,7 +177,8 @@ there was a choice added the hooks without asking; where they still are, they st
 **A workspace can keep agent hooks on** (`src-tauri/src/agents/kept.rs`). Its owners and admins set that in the console under
 Agent Gateway > Policies. The app reads it from `GET /v1/orgs`, for all of the user's workspaces: while one asks for it the
 hooks are added without asking, the switch is locked and names the workspace, and Rust refuses to turn them off. What was last
-heard counts while the server cannot be reached. When no workspace asks any more, the user's own choice counts again. The app
+heard counts while the server cannot be reached. A change arrives with the live updates; on a server without them it can take up
+to 6 hours. When no workspace asks any more, the user's own choice counts again. The app
 enforces this while it runs; somebody who administers the computer can still quit or remove the app.
 
 `recordings/guard.rs` turns the blocking of secret files on and off, where the recorder can do it.

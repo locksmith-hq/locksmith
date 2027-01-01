@@ -333,6 +333,9 @@ test("every page sits in exactly one tree: one sidebar item or one menu, never t
       expect([project, page, homes.length]).toEqual([project, page, 1]);
     }
   expect(where("upgrade")).toEqual(["Administration", "Plan and billing", "Plan and billing"]);
+  // Without the billing module there is no such page: the plans sit under Home.
+  const open = current(navModel(input({ billing: false })), ["upgrade"]);
+  expect([open?.product, open?.page.label]).toEqual([undefined, "Home"]);
   expect(menuOf(["account"])).toBe("user");
   expect(menuOf(["welcome"])).toBe("workspace");
 });

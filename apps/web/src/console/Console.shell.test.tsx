@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import * as seed from "./data";
 import { paid, registerPaid } from "./paid";
@@ -15,7 +15,6 @@ test.each([
   ["#/activity", /^Activity/],
   ["#/settings/general", /^Settings/],
   ["#/account", /^User settings/],
-  ["#/billing", /^Plan and billing/],
   ["#/upgrade", /^Upgrade/],
   ["#/access/sessions", /^Sessions/],
   ["#/access/grants", /^Grants/],
@@ -27,12 +26,15 @@ test.each([
   expect((await page().findAllByRole("heading", { name: title }))[0]).toBeInTheDocument();
 });
 
-test.each(["#/nope", "#/projects/acme-api/nope", "#/app/nope"])("%s says the page is not there", async (at) => {
-  const { user } = await openConsole(at);
-  expect(await page().findByText("Page not found")).toBeInTheDocument();
-  await user.click(page().getByRole("link", { name: "Back to home" }));
-  expect(location.hash).toBe("#/home");
-});
+test.each(["#/nope", "#/projects/acme-api/nope", "#/app/nope", "#/billing"])(
+  "%s says the page is not there",
+  async (at) => {
+    const { user } = await openConsole(at);
+    expect(await page().findByText("Page not found")).toBeInTheDocument();
+    await user.click(page().getByRole("link", { name: "Back to home" }));
+    expect(location.hash).toBe("#/home");
+  },
+);
 
 test.each([
   ["secrets", "secrets-lobby/made", "#/sm/made", "#/sm/overview"],
@@ -137,4 +139,19 @@ test("a connection is removed only after naming what stops", async () => {
   await waitFor(() => expect(page().queryByText("Production account")).toBeNull());
   await user.click(page().getByRole("radio", { name: /^Databases/ }));
   expect(page().queryByText(/GitHub organization/)).toBeNull();
+});
+
+test("the open console has no billing page and no link to one; a build that brings the page gets both", async () => {
+  const link = () => document.querySelector('a[href="#/billing"]');
+  await openConsole("#/members");
+  expect(link()).toBeNull();
+  cleanup();
+  registerPaid({ billing: () => <h1>The bill</h1> });
+  try {
+    await openConsole("#/billing");
+    expect(page().getByRole("heading", { name: "The bill" })).toBeInTheDocument();
+    expect(link()).not.toBeNull();
+  } finally {
+    delete paid.billing;
+  }
 });

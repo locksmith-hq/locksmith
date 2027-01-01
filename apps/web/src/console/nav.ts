@@ -52,8 +52,7 @@ export interface NavInput {
   /** Whether the viewer opens a paid page, by its key; `undefined` when the build names no permission for it. */
   opensPaid?: (page: string) => boolean | undefined;
   /**
-   * Whether Administration has a Plan and billing page: for owners and admins, and not on a self-hosted install, which
-   * has no bill.
+   * Whether Administration has a Plan and billing page: only in a build with the billing module, for whoever may see it.
    */
   billing?: boolean;
   /** A self-hosted install: its billing page is the licence page, so it is called Licence. */
@@ -345,9 +344,10 @@ export function current(nav: Nav, route: string[]): Here | undefined {
     if (leads(section.href) && (!best || len > best.len)) best = { page: nav.projectPage!, section, len };
   }
   if (best) return { product: best.product, page: best.page, section: best.section };
-  // A page reached from another one sits in that one's tree: the plans to upgrade to, under Plan and billing.
+  // A page reached from another one sits in that one's tree: the plans to upgrade to, under Plan and billing,
+  // or Home where the console has no such page (the open build) or the viewer may not see it.
   const home = HOMES[path[0] ?? ""];
-  if (home) return current(nav, home);
+  if (home) return current(nav, home) ?? current(nav, ["home"]);
   // A product's bare address (#/access, #/secrets/<p>, #/app/<id>) is its first page.
   for (const product of [...nav.products, ...nav.planned]) {
     const page = product.pages[0];

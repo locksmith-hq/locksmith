@@ -611,4 +611,12 @@ async fn a_monthly_limit_can_grow_with_the_users() {
     assert_eq!(month(members).await, (json!(100), json!(50)));
     // A contract's own number, or none, stands.
     assert_eq!(month(contract).await, (json!(7), Value::Null));
+    // A contract's own number for each user counts for the month, and "no limit" for each user means none for the month.
+    w.exec(
+        r#"UPDATE org_plans SET limits = '{"kms_operations_per_user": 1000, "relayed_requests_per_user": null}'
+           WHERE org_id = $1"#,
+        &[contract],
+    )
+    .await;
+    assert_eq!(month(contract).await, (json!(4000), Value::Null));
 }

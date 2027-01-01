@@ -372,11 +372,18 @@ pub async fn read(c: &mut PgConnection, org_id: Uuid) -> Result<Entitlements, Ap
     };
     let seats: Option<i32> = row.try_get("seats")?;
     let mut limits = Limits::from_json(&row.try_get::<String, _>("limits")?);
+    // The workspace's own limits (an Enterprise contract's quota) over the plan's. What each user adds goes in first, so
+    // the month is counted from it; a number of its own for the month, or none, stands.
+    let own: String = row.try_get("own_limits")?;
+    let mut with_own = limits;
+    with_own.apply_overrides(&own);
+    for (_, each) in POOLED {
+        *limits.slot(each) = with_own.get(each);
+    }
     if limits.pools() {
         limits.pool(people(c, seats).await?);
     }
-    // The workspace's own limits (an Enterprise contract's quota) over the plan's.
-    limits.apply_overrides(&row.try_get::<String, _>("own_limits")?);
+    limits.apply_overrides(&own);
     // A plan sold per seat: the seats bought are the user limit, up to what the plan allows.
     limits.users = seat_limit(seats, limits.users);
     let features: Vec<String> = row.try_get("features")?;

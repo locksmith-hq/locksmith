@@ -2487,6 +2487,7 @@ pub async fn create_sync(
                 let m = manifest(&conn.provider)?;
                 let scope = check_plain(&m.scope.fields, &input.scope, "scope")?;
                 check_settings(&m, &input.options)?;
+                crate::plans::room(c, org_id, crate::plans::Counted::Syncs).await?;
                 let id: Uuid = sql::query_scalar(
                     "INSERT INTO integration_syncs \
                          (org_id, project_id, environment_id, connection_id, name, scope, options, auto_sync, created_by) \

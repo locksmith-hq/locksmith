@@ -21,7 +21,7 @@ export function salesLink(env: Record<string, unknown> = import.meta.env): strin
 /** Whether the console offers to change the workspace's plan: never on a self-hosted install (it has no billing). */
 export const offersUpgrade = (env: Record<string, unknown> = import.meta.env) => !selfHosted(env);
 
-export type PlanId = "Free" | "Team" | "Enterprise";
+export type PlanId = "Free" | "Team" | "Business" | "Enterprise";
 
 export interface Plan {
   id: PlanId;
@@ -44,7 +44,7 @@ export interface Plan {
   features: string[];
 }
 
-const RANK: Record<PlanId, number> = { Free: 0, Team: 1, Enterprise: 2 };
+const RANK: Record<PlanId, number> = { Free: 0, Team: 1, Business: 2, Enterprise: 3 };
 
 /** What is not in every plan: the plan that has it, its key in the API's entitlements, its name, and one line on what it does. */
 export const FEATURES = {
@@ -189,6 +189,9 @@ export const livePlan: {
   features?: readonly string[];
   users?: number | null;
   projects?: number | null;
+  /** The longest a new share link may live, in days, and the most it may open. Null is no limit of the plan's. */
+  shareDays?: number | null;
+  shareViews?: number | null;
 } = {};
 
 /**
@@ -200,14 +203,25 @@ export const lacks = (plan: PlanId, feature: Feature) =>
     ? !livePlan.features.includes(FEATURES[feature].key)
     : RANK[plan] < RANK[FEATURES[feature].plan];
 
-const PLAN_IDS: Record<string, PlanId> = { free: "Free", team: "Team", enterprise: "Enterprise" };
+const PLAN_IDS: Record<string, PlanId> = {
+  free: "Free",
+  team: "Team",
+  business: "Business",
+  enterprise: "Enterprise",
+};
 
 /** Takes the API's answer; an answer it cannot read leaves the console on Free with no limits. */
 export function setLivePlan(
   e: {
     plan: { id: string };
     features: readonly string[];
-    limits: { users: number | null; projects: number | null };
+    limits: {
+      users: number | null;
+      projects: number | null;
+      // An older API does not say.
+      share_link_days?: number | null;
+      share_link_views?: number | null;
+    };
   } | null,
 ) {
   for (const k of Object.keys(livePlan)) delete livePlan[k as keyof typeof livePlan];
@@ -217,6 +231,8 @@ export function setLivePlan(
     features: e.features,
     users: e.limits.users,
     projects: e.limits.projects,
+    shareDays: e.limits.share_link_days,
+    shareViews: e.limits.share_link_views,
   });
 }
 

@@ -11,7 +11,7 @@ company's security and compliance need. Each plan has everything in the one befo
 | | Free | Team | Enterprise |
 |---|---|---|---|
 | On your own server | Yes, with no limits | Its features come with the Enterprise licence | Yes, in the [Enterprise image with a licence](../self-hosting/enterprise.md) |
-| In Locksmith Cloud, once it opens | One project with two environments, and up to three users | Yes | Yes |
+| In Locksmith Cloud, once it opens | Three projects with three environments each, and up to three users | Yes | Yes |
 
 Locksmith Cloud is [not open yet](locksmith-cloud.md), and prices are not published. Reading, writing, unlocking and
 exporting secrets never depend on a plan. Only a [renewal that is not paid](#when-a-renewal-is-not-paid) stops writing,

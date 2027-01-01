@@ -33,12 +33,13 @@ import { Dropdown, Option } from "../Dropdown";
 import * as seed from "./data";
 import { Head, Icon, NOW, When, ago, inTime } from "./kit";
 import { SecretValueField, takeSecretValue } from "./SecretValueField";
+import { livePlan } from "./plans";
 import { isLive, linkFor, openSharedLink, send, sharedLinkOpens } from "./live";
 import { DocsLink } from "./docs";
 import { FormSteps } from "./FormSteps";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 
-/** The limits the API takes: a link lives one minute to five years, and opens 1 to 999 times. */
+/** The limits the API takes: a link lives one minute to five years, and opens 1 to 999 times. A plan may allow less. */
 const MIN_TTL = 60;
 const MAX_TTL_DAYS = 5 * 365;
 const MAX_VIEWS = 999;
@@ -111,7 +112,11 @@ export function ShareSheet({
   const [noViewLimit, setNoViewLimit] = useState(false);
   const [, redraw] = useState(0);
   const at = new Date(`${day}T${time || "00:00"}`);
-  const latest = new Date(Date.now() + MAX_TTL_DAYS * 86_400_000);
+  // A plan that names a limit has no links without one.
+  const { shareDays, shareViews } = livePlan;
+  const maxDays = Math.min(shareDays ?? MAX_TTL_DAYS, MAX_TTL_DAYS);
+  const maxViews = Math.min(shareViews ?? MAX_VIEWS, MAX_VIEWS);
+  const latest = new Date(Date.now() + maxDays * 86_400_000);
   const expiryProblem = noExpiry
     ? ""
     : !day || !time || Number.isNaN(at.getTime())
@@ -119,12 +124,14 @@ export function ShareSheet({
       : at.getTime() < Date.now() + MIN_TTL * 1000
         ? "Pick a time at least one minute from now."
         : at > latest
-          ? "Pick a date within five years, or choose No expiration."
+          ? shareDays == null
+            ? "Pick a date within five years, or choose No expiration."
+            : `Pick a date within ${maxDays} days. That is the longest on your plan.`
           : "";
   const viewsProblem =
-    noViewLimit || (Number.isInteger(views) && views >= 1 && views <= MAX_VIEWS)
+    noViewLimit || (Number.isInteger(views) && views >= 1 && views <= maxViews)
       ? ""
-      : `Enter a whole number from 1 to ${MAX_VIEWS}.`;
+      : `Enter a whole number from 1 to ${maxViews}.`;
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -154,10 +161,10 @@ export function ShareSheet({
     const ttl = noExpiry ? null : Math.floor((at.getTime() - Date.now()) / 1000);
     // Drawing again shows the field's own message.
     if (ttl !== null && ttl < MIN_TTL) return redraw((n) => n + 1);
-    const maxViews = noViewLimit ? null : views;
+    const most = noViewLimit ? null : views;
     setError(undefined);
     setBusy(true);
-    const base = { label, ttl, views: maxViews };
+    const base = { label, ttl, views: most };
     const made = s
       ? send((r) => r.shareSecret({ ...base, secretId: s.id, project: s.project, env: s.env, confirmProduction: prod }))
       : send((r) => r.shareValue({ ...base, value, project }));
@@ -171,7 +178,7 @@ export function ShareSheet({
           created: NOW,
           expires: ttl === null ? null : NOW + ttl,
           views: 0,
-          maxViews,
+          maxViews: most,
           ...(s
             ? { project: s.project, secret: { project: s.project, env: s.env, name: s.name }, version: s.version }
             : project
@@ -340,7 +347,7 @@ export function ShareSheet({
                         value={noExpiry ? "" : day}
                         min={ymd(new Date())}
                         max={ymd(latest)}
-                        presets={[1, 7, 30]}
+                        presets={[1, 7, 30].filter((d) => d <= maxDays)}
                         disabled={busy || noExpiry}
                         onChange={setDay}
                       />
@@ -363,16 +370,18 @@ export function ShareSheet({
                         />
                       </div>
                     </div>
-                    <div>
-                      <Label className="w-fit font-normal">
-                        <Checkbox
-                          checked={noExpiry}
-                          disabled={busy}
-                          onCheckedChange={(on) => setNoExpiry(on === true)}
-                        />
-                        No expiration
-                      </Label>
-                    </div>
+                    {shareDays == null && (
+                      <div>
+                        <Label className="w-fit font-normal">
+                          <Checkbox
+                            checked={noExpiry}
+                            disabled={busy}
+                            onCheckedChange={(on) => setNoExpiry(on === true)}
+                          />
+                          No expiration
+                        </Label>
+                      </div>
+                    )}
                     {!noExpiry && (
                       <p
                         className={`m-0 text-[13px] ${expiryProblem ? "text-(--destructive-text)" : "text-muted-foreground"}`}
@@ -387,23 +396,25 @@ export function ShareSheet({
                       required={!noViewLimit}
                       value={noViewLimit ? Number.NaN : views}
                       min={1}
-                      max={MAX_VIEWS}
+                      max={maxViews}
                       step={1}
                       disabled={busy || noViewLimit}
                       error={viewsProblem || undefined}
-                      help={noViewLimit ? undefined : `1 to ${MAX_VIEWS}.`}
+                      help={noViewLimit ? undefined : `1 to ${maxViews}.`}
                       onChange={setViews}
                     />
-                    <div>
-                      <Label className="w-fit font-normal">
-                        <Checkbox
-                          checked={noViewLimit}
-                          disabled={busy}
-                          onCheckedChange={(on) => setNoViewLimit(on === true)}
-                        />
-                        No view limit
-                      </Label>
-                    </div>
+                    {shareViews == null && (
+                      <div>
+                        <Label className="w-fit font-normal">
+                          <Checkbox
+                            checked={noViewLimit}
+                            disabled={busy}
+                            onCheckedChange={(on) => setNoViewLimit(on === true)}
+                          />
+                          No view limit
+                        </Label>
+                      </div>
+                    )}
                   </div>
                   {s && prod && (
                     <Field>

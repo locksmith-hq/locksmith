@@ -53,17 +53,27 @@ async fn the_catalog_is_seeded_and_a_workspace_with_no_plan_is_on_free_with_no_l
         .await
         .unwrap();
     let ids: Vec<String> = rows.iter().map(|r| r.get("id")).collect();
-    assert_eq!(ids, ["free", "team", "enterprise"]);
+    assert_eq!(ids, ["free", "team", "business", "enterprise"]);
     let features: Vec<Vec<String>> = rows.iter().map(|r| r.get("features")).collect();
     // Each plan includes the one before it; the open build names no limit.
     assert!(features[0].is_empty());
-    assert!(features[1].iter().all(|f| features[2].contains(f)));
+    for plan in 1..rows.len() {
+        let (less, more) = (&features[plan - 1], &features[plan]);
+        assert!(less.iter().all(|f| more.contains(f)));
+    }
     assert!(features[1].contains(&"groups".to_owned()));
-    assert!(features[2].contains(&"scim".to_owned()) && !features[1].contains(&"scim".to_owned()));
+    for f in [
+        "scim",
+        "custom_roles",
+        "approval_policies",
+        "audit_streaming",
+    ] {
+        assert!(features[2].contains(&f.to_owned()) && !features[1].contains(&f.to_owned()));
+    }
     // MCP stewards and access requests are Enterprise only; Team keeps its approvals for secrets.
     assert!(
-        features[2].contains(&"mcp_approvals".to_owned())
-            && !features[1].contains(&"mcp_approvals".to_owned())
+        features[3].contains(&"mcp_approvals".to_owned())
+            && !features[2].contains(&"mcp_approvals".to_owned())
     );
     assert!(features[1].contains(&"approvals".to_owned()));
     // Every feature key a plan names is one the code knows.
@@ -85,11 +95,12 @@ async fn the_catalog_is_seeded_and_a_workspace_with_no_plan_is_on_free_with_no_l
     assert_eq!(e["features"], json!([]));
     assert_eq!((&e["seats"], &e["ends_at"]), (&Value::Null, &Value::Null));
     let limits = e["limits"].as_object().unwrap();
-    assert_eq!(limits.len(), 15);
+    assert_eq!(limits.len(), ls_entitlements::Limit::ALL.len());
     assert!(limits.values().all(Value::is_null));
     assert_eq!(
         e["usage"],
-        json!({ "users": 0, "projects": 4, "agents": 0, "workload_identities": 0, "service_accounts": 0, "kms_keys": 0, "kms_operations_this_month": 0, "scan_repositories": 0 })
+        json!({ "users": 0, "projects": 4, "agents": 0, "workload_identities": 0, "service_accounts": 0, "kms_keys": 0, "kms_operations_this_month": 0, "scan_repositories": 0,
+            "share_links": 0, "syncs": 0, "mcp_servers": 0, "certificate_authorities": 0, "active_certificates": 0 })
     );
     let anonymous = w.anonymous().get(ENTITLEMENTS).await;
     anonymous.expect(StatusCode::UNAUTHORIZED);
@@ -427,7 +438,7 @@ async fn the_app_role_reads_the_catalog_but_cannot_add_or_remove_a_plan() {
         .await
         .map_err(|e: sql::Error| e)
         .unwrap();
-    assert_eq!((plans, org_plans), (3, 0));
+    assert_eq!((plans, org_plans), (4, 0));
 }
 
 /// A paid build can hold seats outside memberships and open invites (people a company's directory added who have not
@@ -562,4 +573,42 @@ async fn a_plan_that_comes_from_another_workspace_says_so() {
     assert_eq!(e["source"], "linked");
     let features = e["features"].as_array().unwrap();
     assert!(features.contains(&json!("linked_workspaces")));
+}
+
+#[tokio::test]
+async fn a_monthly_limit_can_grow_with_the_users() {
+    let w = World::start().await;
+    let (seats, members, contract) = (
+        org(&w, "A").await,
+        w.person("ada").await.org,
+        org(&w, "C").await,
+    );
+    w.exec(
+        r#"UPDATE plans SET limits = '{"kms_operations_per_user": 100, "relayed_requests_per_user": 50}' WHERE id = 'team'"#,
+        &[],
+    )
+    .await;
+    w.exec(
+        "INSERT INTO org_plans (org_id, plan_id, seats) VALUES ($1, 'team', 4), ($2, 'team', NULL)",
+        &[seats, members],
+    )
+    .await;
+    w.exec(
+        r#"INSERT INTO org_plans (org_id, plan_id, seats, limits)
+           VALUES ($1, 'team', 4, '{"kms_operations_per_month": 7, "relayed_requests_per_month": null}')"#,
+        &[contract],
+    )
+    .await;
+    let month = async |org: Uuid| {
+        let limits = entitlements(&w, org).await["limits"].clone();
+        (
+            limits["kms_operations_per_month"].clone(),
+            limits["relayed_requests_per_month"].clone(),
+        )
+    };
+    assert_eq!(month(seats).await, (json!(400), json!(200)));
+    // With no seats bought, the members count.
+    assert_eq!(month(members).await, (json!(100), json!(50)));
+    // A contract's own number, or none, stands.
+    assert_eq!(month(contract).await, (json!(7), Value::Null));
 }

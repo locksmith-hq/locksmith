@@ -16,6 +16,7 @@
 //! - Revoking drops the data key sealed to the link (`wrapped_dek`), so the link can never open again.
 //! - The maker picks how long a link lives (a minute to five years, or no expiration) and how often it opens (1 to
 //!   999 views, or no view limit). A link stops at whichever limit it reaches first, and when it is revoked.
+//! - A plan may allow less: a shorter life, fewer views, and so many open links at once (`403 plan-limit`).
 //! - `POST /v1/shares/open` is the link's page: no sign-in, the lookup only. It counts a view and returns the
 //!   blobs, or `404` for every share that is unknown, expired, used up or revoked.
 //!
@@ -28,6 +29,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD};
+use ls_entitlements::Limit;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use time::{Duration, OffsetDateTime};
@@ -42,6 +44,7 @@ use crate::audit::{self, ShareFacts};
 use crate::auth::{OrgBinding, ServiceOrgBinding};
 use crate::authz::Permission;
 use crate::db::sql::{self, PgRow, Row};
+use crate::plans::{self, Counted};
 use crate::policy;
 use crate::problem::{ApiError, Kind};
 use crate::project_access::Access;
@@ -250,6 +253,20 @@ fn check(input: &NewShare) -> Result<([u8; 32], Vec<u8>), ApiError> {
     Ok((hash, public))
 }
 
+/// What the workspace's plan says about a new link: how long it lives, how often it opens, and how many are open. A
+/// link that exists keeps the limits it was made with.
+async fn plan_allows(
+    c: &mut sql::PgConnection,
+    org_id: Uuid,
+    expires_in: Option<Duration>,
+    max_views: Option<i32>,
+) -> Result<(), ApiError> {
+    let days = expires_in.map(|d| (d.whole_seconds() + 86_399) / 86_400);
+    plans::within(c, org_id, Limit::ShareLinkDays, days).await?;
+    plans::within(c, org_id, Limit::ShareLinkViews, max_views.map(i64::from)).await?;
+    plans::room(c, org_id, Counted::ShareLinks).await
+}
+
 fn state_of(row: &PgRow, now: OffsetDateTime) -> sql::Result<String> {
     let revoked: Option<OffsetDateTime> = row.try_get("revoked_at")?;
     let wrapped: bool = row.try_get("has_key")?;
@@ -441,6 +458,7 @@ pub async fn create(
                     if let Some(p) = project {
                         access.require_open(c, p).await?;
                     }
+                    plan_allows(c, org_id, expires_in, max_views).await?;
                     let id: Uuid = sql::query_scalar(
                         "INSERT INTO secret_shares (org_id, lookup_hash, label, bind_id, version, \
                              link_public_key, ciphertext, wrapped_dek, max_views, expires_at, created_by, project_id) \
@@ -522,6 +540,7 @@ pub async fn create(
                     )
                     .await?;
                 }
+                plan_allows(c, org_id, expires_in, max_views).await?;
                 let row = sql::query(
                     "SELECT version, ciphertext FROM secret_versions \
                      WHERE secret_id = $1 ORDER BY version DESC LIMIT 1",

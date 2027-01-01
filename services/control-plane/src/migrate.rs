@@ -1007,6 +1007,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "agent hooks required",
         include_str!("../migrations/0203_agent_hooks_required.sql"),
     ),
+    (
+        204,
+        "business plan",
+        include_str!("../migrations/0204_business_plan.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

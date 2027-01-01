@@ -807,7 +807,8 @@ pub(crate) async fn end_membership(
     Ok(())
 }
 
-/// How many invites one workspace may make in a day (abuse control, launch gap C-6): each may send an email.
+/// How many invites one workspace may make in a day (abuse control, launch gap C-6): each may send an email. A plan may
+/// allow fewer.
 const MAX_INVITES_PER_DAY: i64 = 100;
 
 /// `POST /v1/orgs/current/invites`: an owner or admin invites an address. Only the token's hash
@@ -964,12 +965,15 @@ pub(crate) async fn open_invite(
     .bind(org_id)
     .fetch_one(&mut *c)
     .await?;
-    if lately >= MAX_INVITES_PER_DAY {
+    let most = plans::read(c, org_id)
+        .await?
+        .limits
+        .invites_per_day
+        .map_or(MAX_INVITES_PER_DAY, |n| n.min(MAX_INVITES_PER_DAY));
+    if lately >= most {
         return Err(ApiError::new(
             Kind::TooManyRequests,
-            format!(
-                "a workspace can send at most {MAX_INVITES_PER_DAY} invites a day; try again tomorrow"
-            ),
+            format!("a workspace can send at most {most} invites a day; try again tomorrow"),
         ));
     }
     // An open invite holds a place: accepting it later is never refused.

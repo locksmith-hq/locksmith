@@ -3847,3 +3847,32 @@ async fn a_provider_sign_in_nobody_finished_ends_without_its_verifier() {
         ]
     );
 }
+
+#[tokio::test]
+async fn a_plan_can_limit_syncs_and_the_ones_there_keep_running() {
+    let s = setup("int-sync-limit").await;
+    let conn = make_connection(&s).await;
+    make_sync(&s, conn).await;
+    s.w.exec("UPDATE integration_syncs SET name = 'The first'", &[])
+        .await;
+    make_sync(&s, conn).await;
+    s.w.exec(
+        r#"UPDATE plans SET limits = '{"syncs": 1}' WHERE id = 'free'"#,
+        &[],
+    )
+    .await;
+    let as_org = || s.w.anonymous().dev(s.org);
+    let refused = as_org()
+        .post(
+            "/v1/syncs",
+            json!({
+                "project_id": s.project, "environment_id": s.env, "connection_id": conn, "name": "One more",
+                "scope": { "service_id": "srv-abc123" }, "options": { "prefix": "", "deletion": "keep" },
+            }),
+        )
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(refused.body["type"], "urn:locksmith:problem:plan-limit");
+    assert_eq!(refused.body["detail"], "The Free plan includes 1 sync");
+    assert_eq!(s.w.count("integration_syncs", s.org, "true").await, 2);
+}

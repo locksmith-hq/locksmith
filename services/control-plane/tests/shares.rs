@@ -797,3 +797,58 @@ async fn revoking_drops_the_links_key_and_keeps_the_gateway_out() {
         .await;
     assert!(err.is_err());
 }
+
+#[tokio::test]
+async fn a_plan_can_shorten_links_cap_their_views_and_how_many_are_open() {
+    let s = setup("share-plan").await;
+    let post = async |body: Value| s.w.anonymous().dev(s.org).post("/v1/shares", body).await;
+    // Made while the plan had no limit: it keeps what it was made with.
+    let mut lasting = pasted(70, 1);
+    lasting["expires_in_seconds"] = Value::Null;
+    lasting["max_views"] = Value::Null;
+    post(lasting.clone()).await.expect(StatusCode::CREATED);
+    s.w.exec(
+        r#"UPDATE plans SET limits = '{"share_link_days": 30, "share_link_views": 100, "share_links": 2}' WHERE id = 'free'"#,
+        &[],
+    )
+    .await;
+    open(&s.w, 70).await.expect(StatusCode::OK);
+
+    let refused = async |ttl: Value, views: Value| {
+        let mut body = pasted(71, 1);
+        body["expires_in_seconds"] = ttl;
+        body["max_views"] = views;
+        let r = post(body).await.expect(StatusCode::FORBIDDEN);
+        assert_eq!(r.body["type"], "urn:locksmith:problem:plan-limit");
+        r.body["detail"].as_str().unwrap().to_owned()
+    };
+    let days = "The Free plan includes 30 days for a share link";
+    assert_eq!(refused(Value::Null, json!(1)).await, days);
+    assert_eq!(refused(json!(30 * 86_400 + 1), json!(1)).await, days);
+    let views = "The Free plan includes 100 views of a share link";
+    assert_eq!(refused(json!(60), Value::Null).await, views);
+    assert_eq!(refused(json!(60), json!(101)).await, views);
+    // A saved secret's link follows the same plan, and the gateway is not asked to seal one that is refused.
+    let mut long = saved(72, &s, s.env, s.secret, false);
+    long["expires_in_seconds"] = json!(31 * 86_400);
+    post(long).await.expect(StatusCode::FORBIDDEN);
+    assert!(s.gw.asked.lock().unwrap().is_empty());
+
+    // The longest the plan allows is allowed, and it takes the second place.
+    let mut most = pasted(73, 100);
+    most["expires_in_seconds"] = json!(30 * 86_400);
+    let id = post(most).await.expect(StatusCode::CREATED).body["id"].clone();
+    let full = post(pasted(74, 1)).await.expect(StatusCode::FORBIDDEN);
+    assert_eq!(
+        full.body["detail"],
+        "The Free plan includes 2 open share links"
+    );
+    // A revoked link gives its place back, and so does one that is used up.
+    let path = format!("/v1/shares/{}", id.as_str().unwrap());
+    let gone = s.w.anonymous().dev(s.org).delete(&path).await;
+    assert!(gone.status.is_success(), "{}", gone.body);
+    post(pasted(74, 1)).await.expect(StatusCode::CREATED);
+    post(pasted(75, 1)).await.expect(StatusCode::FORBIDDEN);
+    open(&s.w, 74).await.expect(StatusCode::OK);
+    post(pasted(75, 1)).await.expect(StatusCode::CREATED);
+}

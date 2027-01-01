@@ -24,8 +24,8 @@ make a link for something that is not saved as a secret. Any member can.
 - **Expiration date**: from one minute to five years ahead, or **No expiration**. It starts at one day.
 - **Maximum views**: from 1 to 999, or **No view limit**. It starts at one.
 
-A link stops at whichever limit it reaches first. Release 0.1.1 offers a few fixed choices instead; these limits need
-0.2.0.
+A link stops at whichever limit it reaches first. In Locksmith Cloud a plan may allow less, and the form then offers only
+what it allows. Release 0.1.1 offers a few fixed choices instead; these limits need 0.2.0.
 
 ## Open a link
 

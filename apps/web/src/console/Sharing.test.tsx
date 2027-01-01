@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type { Client } from "@locksmith/control-plane-client";
 import * as seed from "./data";
+import { setLivePlan } from "./plans";
 import { ShareSheet, SharedLinkPage, Sharing } from "./Sharing";
 
 const prod = seed.secrets.find((s) => seed.isProd(s.project, s.env))!;
@@ -118,6 +119,28 @@ test("the view limit is a whole number from 1 to 999 and the expiration a time a
   fireEvent.change(screen.getByLabelText("Time"), { target: { value: "" } });
   expect(screen.getByText("Pick a date and time.")).toBeTruthy();
   expect(create.disabled).toBe(true);
+});
+
+test("a plan's limits on links are the form's, and a link without an end is not offered", () => {
+  setLivePlan({
+    plan: { id: "free" },
+    features: [],
+    limits: { users: 3, projects: 3, share_link_days: 30, share_link_views: 100 },
+  });
+  try {
+    render(<ShareSheet open onClose={() => undefined} secrets={[]} secret={dev} />);
+    next();
+    expect(screen.queryByRole("checkbox", { name: "No expiration" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "No view limit" })).toBeNull();
+    const views = screen.getByLabelText("Maximum views");
+    fireEvent.change(views, { target: { value: "101" } });
+    expect(screen.getByText("Enter a whole number from 1 to 100.")).toBeTruthy();
+    fireEvent.change(views, { target: { value: "100" } });
+    const create = screen.getByRole("button", { name: "Create link" }) as HTMLButtonElement;
+    expect(create.disabled).toBe(false);
+  } finally {
+    setLivePlan(null);
+  }
 });
 
 test("a link with no limits is listed as such", () => {

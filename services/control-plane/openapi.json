@@ -7496,6 +7496,14 @@
       "Limits": {
         "description": "One entry per limit key. Null is unlimited.",
         "properties": {
+          "active_certificates": {
+            "description": "Certificates that are neither revoked nor past their end. Renewing one counts once.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "agents": {
             "format": "int64",
             "type": [
@@ -7504,6 +7512,14 @@
             ]
           },
           "audit_days": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "certificate_authorities": {
+            "description": "Certificate authorities that are not disabled.",
             "format": "int64",
             "type": [
               "integer",
@@ -7524,6 +7540,14 @@
               "null"
             ]
           },
+          "invites_per_day": {
+            "description": "Invites the workspace may send in a day, under the cap every server keeps.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "kms_keys": {
             "format": "int64",
             "type": [
@@ -7538,8 +7562,24 @@
               "null"
             ]
           },
+          "kms_operations_per_user": {
+            "description": "What each user adds to the workspace's monthly key operations, pooled.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "linked_workspaces": {
             "description": "Workspaces linked to this one (counted by the paid build, which has them).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "mcp_servers": {
+            "description": "Connected MCP servers, under the cap every server keeps.",
             "format": "int64",
             "type": [
               "integer",
@@ -7553,7 +7593,23 @@
               "null"
             ]
           },
+          "recording_gigabytes_per_user": {
+            "description": "Gigabytes of recordings each user adds to what the workspace keeps. The open build keeps none.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "relayed_requests_per_month": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "relayed_requests_per_user": {
+            "description": "What each user adds to the workspace's monthly relayed requests, pooled.",
             "format": "int64",
             "type": [
               "integer",
@@ -7584,8 +7640,40 @@
               "null"
             ]
           },
+          "share_link_days": {
+            "description": "The longest a new share link may live, in days. A plan that names it makes no link without an end.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "share_link_views": {
+            "description": "The most times a new share link may open. A plan that names it makes no link without a view limit.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "share_links": {
+            "description": "Share links that still open, across the workspace.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "sso_connections": {
             "description": "Single sign-on connections (counted by the paid build, which has them).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "syncs": {
+            "description": "Syncs of an environment to another system.",
             "format": "int64",
             "type": [
               "integer",
@@ -7622,7 +7710,18 @@
           "sso_connections",
           "restore_days",
           "scan_repositories",
-          "linked_workspaces"
+          "linked_workspaces",
+          "share_links",
+          "share_link_days",
+          "share_link_views",
+          "invites_per_day",
+          "syncs",
+          "mcp_servers",
+          "certificate_authorities",
+          "active_certificates",
+          "kms_operations_per_user",
+          "relayed_requests_per_user",
+          "recording_gigabytes_per_user"
         ],
         "type": "object"
       },
@@ -14918,7 +15017,7 @@
         "description": "A plan of the catalog.",
         "properties": {
           "id": {
-            "description": "`free`, `team` or `enterprise`.",
+            "description": "`free`, `team`, `business` or `enterprise`.",
             "type": "string"
           },
           "name": {
@@ -19118,7 +19217,17 @@
       "Usage": {
         "description": "How many the workspace has now, for the limits the API counts.",
         "properties": {
+          "active_certificates": {
+            "description": "Certificates that are neither revoked nor past their end.",
+            "format": "int64",
+            "type": "integer"
+          },
           "agents": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "certificate_authorities": {
+            "description": "Certificate authorities that are not disabled.",
             "format": "int64",
             "type": "integer"
           },
@@ -19132,6 +19241,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "mcp_servers": {
+            "description": "Connected MCP servers.",
+            "format": "int64",
+            "type": "integer"
+          },
           "projects": {
             "format": "int64",
             "type": "integer"
@@ -19142,6 +19256,16 @@
             "type": "integer"
           },
           "service_accounts": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "share_links": {
+            "description": "Share links that still open.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "syncs": {
+            "description": "Syncs of an environment to another system.",
             "format": "int64",
             "type": "integer"
           },
@@ -19163,7 +19287,12 @@
           "service_accounts",
           "kms_keys",
           "kms_operations_this_month",
-          "scan_repositories"
+          "scan_repositories",
+          "share_links",
+          "syncs",
+          "mcp_servers",
+          "certificate_authorities",
+          "active_certificates"
         ],
         "type": "object"
       },

@@ -1921,3 +1921,28 @@ async fn tool_row(c: &mut sqlx_postgres::PgConnection, server: Uuid) -> sqlx_pos
     .await
     .unwrap()
 }
+
+#[tokio::test]
+async fn a_plan_can_limit_mcp_servers_and_the_ones_there_stay() {
+    let w = world().await;
+    let x = workspace(&w, "Servers").await;
+    connect(&w, x.id, open_server("one")).await;
+    connect(&w, x.id, open_server("two")).await;
+    w.exec(
+        r#"UPDATE plans SET limits = '{"mcp_servers": 1}' WHERE id = 'enterprise'"#,
+        &[],
+    )
+    .await;
+    let refused = as_in(&w, "olga", x.id)
+        .post(SERVERS, open_server("three"))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(refused.body["type"], "urn:locksmith:problem:plan-limit");
+    assert_eq!(
+        refused.body["detail"],
+        "The Enterprise plan includes 1 MCP server"
+    );
+    let list = as_in(&w, "olga", x.id).get(SERVERS).await;
+    let list = list.expect(StatusCode::OK).body;
+    assert_eq!(list["items"].as_array().unwrap().len(), 2);
+}

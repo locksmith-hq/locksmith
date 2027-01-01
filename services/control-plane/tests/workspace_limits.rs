@@ -234,6 +234,41 @@ async fn a_workspace_makes_at_most_a_hundred_invites_a_day() {
         .expect(StatusCode::CREATED);
 }
 
+#[tokio::test]
+async fn a_plan_can_allow_fewer_invites_a_day_and_never_more_than_the_cap() {
+    let w = World::start().await;
+    w.person("ada").await;
+    let invite = async |to: &str| {
+        let body = json!({ "email": format!("{to}@acme.test"), "role": "member" });
+        w.as_("ada").post(INVITES, body).await
+    };
+    w.exec(
+        r#"UPDATE plans SET limits = '{"invites_per_day": 2}' WHERE id = 'free'"#,
+        &[],
+    )
+    .await;
+    invite("ben").await.expect(StatusCode::CREATED);
+    invite("dora").await.expect(StatusCode::CREATED);
+    let refused = invite("cleo").await.expect(StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        refused.body["detail"],
+        "a workspace can send at most 2 invites a day; try again tomorrow"
+    );
+    w.exec(
+        r#"UPDATE plans SET limits = '{"invites_per_day": 100000}' WHERE id = 'free'"#,
+        &[],
+    )
+    .await;
+    w.exec(
+        "INSERT INTO invites (org_id, email, role, token_hash, invited_by, expires_at, revoked_at) \
+         SELECT i.org_id, 'x' || n || '@acme.test', 'member', sha256(('t' || n)::bytea), i.invited_by, now(), now() \
+         FROM invites i, generate_series(1, 99) n WHERE i.email = 'ben@acme.test'",
+        &[],
+    )
+    .await;
+    invite("cleo").await.expect(StatusCode::TOO_MANY_REQUESTS);
+}
+
 async fn limits_of(w: &World, org: uuid::Uuid) -> serde_json::Value {
     w.as_("ada")
         .org(org)

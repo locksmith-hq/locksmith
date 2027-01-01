@@ -14,6 +14,7 @@ import {
 export type Agent = components["schemas"]["Agent"];
 export type AgentEnrollment = components["schemas"]["AgentEnrollment"];
 export type AgentSignIn = components["schemas"]["AgentSignIn"];
+export type AgentHooks = components["schemas"]["AgentHooks"];
 /** Rules on what an agent may call through the gateway (method, host, path): allow, wait for approval, or deny. */
 export type Limits = components["schemas"]["AgentLimits"];
 export type LimitRule = components["schemas"]["LimitRule"];
@@ -871,6 +872,10 @@ export interface Client {
   getAgentSignIn(): Promise<AgentSignIn>;
   /** Pick the agent sign-in length (30, 60, 90, 180 or 365 days; owners and admins). Applies to the next sign-in. */
   setAgentSignIn(days: number): Promise<AgentSignIn>;
+  /** Whether every member's desktop app keeps agent hooks on. */
+  getAgentHooks(): Promise<AgentHooks>;
+  /** Keep agent hooks on for every member, or leave it to each of them (owners and admins). */
+  setAgentHooks(required: boolean): Promise<AgentHooks>;
   listHolds(): Promise<WorkspaceHold[]>;
   /** Place or change an admin hold (`admin.*` keys only, owners and admins); returns the live holds. */
   placeHold(key: string, hold: { stops: string[]; reason: string }): Promise<WorkspaceHold[]>;
@@ -2108,6 +2113,8 @@ export function createClient(
     revokeAllAgentSessions: async () => (await run(c.POST("/v1/agent-sessions/revoke-all"))).revoked,
     getAgentPause: async () => (await run(c.GET("/v1/orgs/current/agent-pause"))).paused,
     setAgentPause: async (paused) => (await run(c.PUT("/v1/orgs/current/agent-pause", { body: { paused } }))).paused,
+    getAgentHooks: () => run(c.GET("/v1/orgs/current/agent-hooks")),
+    setAgentHooks: (required) => run(c.PUT("/v1/orgs/current/agent-hooks", { body: { required } })),
     getAgentSignIn: () => run(c.GET("/v1/orgs/current/agent-sign-in")),
     setAgentSignIn: (days) => run(c.PUT("/v1/orgs/current/agent-sign-in", { body: { days } })),
     listHolds: async () => (await run(c.GET("/v1/orgs/current/holds"))).items,

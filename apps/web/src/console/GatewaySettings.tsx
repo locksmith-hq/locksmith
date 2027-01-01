@@ -10,6 +10,7 @@ import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Switch } from "@locksmith-hq/ui/switch";
 import { toast } from "sonner";
 import { blockOf } from "./AgentBlock";
+import { AgentHooksCard } from "./AgentHooksCard";
 import { AgentSignInCard } from "./AgentSignInCard";
 import { policies, type Agent, type PolicyState, type Secret } from "./data";
 import { Head, Icon, plural, warn } from "./kit";
@@ -150,6 +151,8 @@ export function GatewaySettings({
           <span className="set-fixed">Never sent</span>
         </SettingRow>
       </Card>
+
+      <AgentHooksCard canManage={admin} />
 
       <Card variant="panel" className="panel danger-zone block" role="region" aria-labelledby="gw-pause">
         <h2 id="gw-pause">Pause all agents</h2>

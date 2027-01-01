@@ -1,3 +1,4 @@
+import type { Hooks } from "./hooks";
 import type { Agent } from "./computer";
 
 const ago = (minutes: number) => Math.floor(Date.now() / 1000) - minutes * 60;
@@ -26,7 +27,7 @@ const agents = () => [
 
 export default {
   "plugin:agents|agents": (): Agent[] => agents().map((a) => (hooks ? a : { ...a, protected: "off" })),
-  "plugin:agents|hooks": () => hooks,
+  "plugin:agents|hooks": (): Hooks => ({ on: hooks, kept_by: null }),
   "plugin:agents|set_hooks": ({ on }: { on: boolean }) => {
     hooks = on;
   },

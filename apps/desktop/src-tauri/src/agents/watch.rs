@@ -28,7 +28,7 @@ pub enum Protected {
     HooksOff,
     /// The hook is there, but nobody has seen this agent obey it yet.
     Unconfirmed,
-    /// No hook, because the user did not turn the hooks on.
+    /// No hook, because neither the user nor a workspace turned the hooks on.
     Off,
     /// The hooks are on, and this agent has none.
     No,
@@ -64,12 +64,23 @@ struct Memory {
 }
 
 /// Whether the user wants our hook and MCP server in the agents' settings. Kept in `hooks.json`.
-#[derive(Serialize, Deserialize, Clone, Copy)]
+#[derive(Serialize, Deserialize)]
 struct Choice {
     on: bool,
     /// Turned off, and some of ours may still be in a settings file.
     #[serde(default)]
     left: bool,
+    /// The workspace that keeps them on, as last heard from the server: it counts while that cannot be reached too.
+    #[serde(default)]
+    kept_by: Option<String>,
+}
+
+/// Whether the hooks are on, as the window shows it.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct Hooks {
+    pub on: bool,
+    /// The name of the workspace that keeps them on. The user cannot turn them off then.
+    pub kept_by: Option<String>,
 }
 
 pub struct Watch {
@@ -85,6 +96,8 @@ pub struct Watch {
     /// [`Choice::left`], and when it was last tried to take that out.
     left: bool,
     tried: Option<Instant>,
+    /// [`Choice::kept_by`].
+    kept_by: Option<String>,
     memory: BTreeMap<String, Memory>,
     saved: BTreeMap<String, Memory>,
     checked: BTreeMap<&'static str, (Instant, Vec<u32>, Report)>,
@@ -110,6 +123,7 @@ impl Watch {
             on: None,
             left: false,
             tried: None,
+            kept_by: None,
             saved: memory.clone(),
             memory,
             checked: BTreeMap::new(),
@@ -125,6 +139,7 @@ impl Watch {
             Ok(text) => {
                 let choice: Choice = serde_json::from_slice(&text).ok()?;
                 self.left = !choice.on && choice.left;
+                self.kept_by = choice.kept_by;
                 Some(choice.on)
             }
             Err(e) if e.kind() == ErrorKind::NotFound => {
@@ -145,22 +160,67 @@ impl Watch {
     fn keep(&self, on: bool, left: bool) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.data)?;
         let new = self.data.join("hooks.json.new");
-        std::fs::write(&new, serde_json::to_vec(&Choice { on, left })?)?;
+        let kept_by = self.kept_by.clone();
+        std::fs::write(&new, serde_json::to_vec(&Choice { on, left, kept_by })?)?;
         std::fs::rename(new, self.data.join("hooks.json"))
     }
 
-    pub fn is_on(&self) -> Result<bool> {
-        self.on.ok_or_else(|| {
+    /// On by the user's choice or the workspace's. None when that is not known.
+    fn wanted(&self) -> Option<bool> {
+        if self.kept_by.is_some() {
+            Some(true)
+        } else {
+            self.on
+        }
+    }
+
+    pub fn hooks(&self) -> Result<Hooks> {
+        let on = self.wanted().ok_or_else(|| {
             err(
                 Kind::Unavailable,
                 "Locksmith cannot read whether agent hooks are on.",
             )
+        })?;
+        Ok(Hooks {
+            on,
+            kept_by: self.kept_by.clone(),
         })
+    }
+
+    /// A workspace of the user keeps the hooks on, or none does any more: then the user's own choice counts again.
+    /// Whether that changed anything.
+    pub fn keep_on(&mut self, by: Option<String>) -> bool {
+        if self.kept_by == by {
+            return false;
+        }
+        self.kept_by = by;
+        self.checked.clear();
+        if let Some(on) = self.on {
+            self.left = !on && self.kept_by.is_none();
+            // Not kept, the server says it again after the next start.
+            let _ = self.keep(on, self.left);
+            if self.left {
+                self.forget_hooked();
+                // What fails is tried again by the next looks.
+                self.take_out(Instant::now());
+            }
+        }
+        true
+    }
+
+    fn forget_hooked(&mut self) {
+        for m in self.memory.values_mut() {
+            m.hooked = None;
+        }
+        self.save();
     }
 
     /// Turned on, the next look adds them. Turned off, they are taken out of every agent's settings here, also of an
     /// agent that is not found any more.
     pub fn turn(&mut self, on: bool) -> Result<()> {
+        if let Some(by) = self.kept_by.as_ref().filter(|_| !on) {
+            return Err(err(Kind::Denied, format!("{by} keeps agent hooks on.")));
+        }
         if on && self.programs().is_none() {
             return Err(err(
                 Kind::Unavailable,
@@ -176,10 +236,7 @@ impl Watch {
         if on {
             return Ok(());
         }
-        for m in self.memory.values_mut() {
-            m.hooked = None;
-        }
-        self.save();
+        self.forget_hooked();
         let failed = self.take_out(Instant::now());
         if failed.is_empty() {
             return Ok(());
@@ -223,7 +280,10 @@ impl Watch {
 
     fn look(&mut self, found: &[Found], now: u64, at: Instant) -> Vec<View> {
         let programs = self.programs();
-        if self.left && self.tried.is_none_or(|t| at.duration_since(t) >= CHECK) {
+        if self.left
+            && self.wanted() == Some(false)
+            && self.tried.is_none_or(|t| at.duration_since(t) >= CHECK)
+        {
             self.take_out(at);
         }
         let views = found
@@ -257,7 +317,7 @@ impl Watch {
     fn set_up(&mut self, f: &Found, with: Option<&Programs>, now: u64, at: Instant) -> Report {
         let id = f.agent.id();
         let pids: Vec<u32> = f.running.iter().map(|r| r.pid).collect();
-        let Some(programs) = with.filter(|_| self.on == Some(true)) else {
+        let Some(programs) = with.filter(|_| self.wanted() == Some(true)) else {
             self.checked.insert(id, (at, pids, Report::default()));
             return Report::default();
         };
@@ -278,6 +338,7 @@ impl Watch {
     }
 
     fn view(&mut self, f: &Found, report: &Report, usable: bool, now: u64) -> View {
+        let off = self.wanted() == Some(false);
         let memory = self.memory.entry(f.agent.id().to_owned()).or_default();
         let since = f.running.iter().map(|r| r.started_at).min();
         if since.is_some() {
@@ -289,7 +350,7 @@ impl Watch {
         View {
             id: f.agent.id(),
             name: f.agent.name(),
-            protected: if !hook && self.on == Some(false) {
+            protected: if !hook && off {
                 Protected::Off
             } else {
                 protected(f.agent, hook, &report.notes, memory.hooked, since)
@@ -482,14 +543,14 @@ pub mod tests {
         let start = Instant::now();
         let v = watch.look(&quiet, 100, start);
         assert_eq!(v[0].protected, Protected::Off);
-        assert!(!watch.is_on().unwrap());
+        assert!(!watch.hooks().unwrap().on);
         assert_eq!(fs::read_dir(dir.0.join("home")).unwrap().count(), 0);
 
         // Turned on, there is no wait for the next check, and it stays on after a restart.
         watch.turn(true).unwrap();
         let v = watch.look(&quiet, 101, start);
         assert_eq!(v[0].protected, Protected::Yes);
-        assert!(dir.untouched().is_on().unwrap());
+        assert!(dir.untouched().hooks().unwrap().on);
     }
 
     #[test]
@@ -531,18 +592,75 @@ pub mod tests {
     }
 
     #[test]
+    fn hooks_a_workspace_keeps_on_cannot_be_turned_off() {
+        let dir = Folder::new();
+        dir.programs("app", "one");
+        let quiet = [found(CLAUDE, &[])];
+        let acme = || Some("Acme".to_owned());
+        let start = Instant::now();
+        let mut watch = dir.untouched();
+        // The user never turned them on.
+        assert!(watch.keep_on(acme()));
+        assert!(!watch.keep_on(acme()));
+        assert_eq!(watch.look(&quiet, 100, start)[0].protected, Protected::Yes);
+        let refused = watch.turn(false).unwrap_err();
+        assert_eq!(refused.message, "Acme keeps agent hooks on.");
+
+        // After a restart too, before the server answered; what was removed comes back.
+        let mut watch = dir.untouched();
+        let kept = Hooks {
+            on: true,
+            kept_by: acme(),
+        };
+        assert_eq!(watch.hooks().unwrap(), kept);
+        assert!(watch.turn(false).is_err());
+        fs::write(dir.hooks(), "{}").unwrap();
+        assert_eq!(watch.look(&quiet, 200, start)[0].protected, Protected::Yes);
+
+        // No longer kept on, the user's own choice counts: here it was off, so ours goes.
+        assert!(watch.keep_on(None));
+        assert!(!watch.hooks().unwrap().on);
+        assert!(!computer::has_hook(&watch.settings, CLAUDE));
+        assert_eq!(watch.look(&quiet, 300, start)[0].protected, Protected::Off);
+
+        // Where the user had turned them on, they stay, and can be turned off again.
+        watch.turn(true).unwrap();
+        watch.keep_on(acme());
+        watch.keep_on(None);
+        assert_eq!(watch.look(&quiet, 400, start)[0].protected, Protected::Yes);
+        watch.turn(false).unwrap();
+        assert!(!dir.untouched().hooks().unwrap().on);
+    }
+
+    #[test]
+    fn a_workspace_keeps_them_on_also_when_the_choice_cannot_be_read() {
+        let dir = Folder::new();
+        dir.programs("app", "one");
+        fs::create_dir_all(dir.0.join("data")).unwrap();
+        fs::write(dir.0.join("data/hooks.json"), "{").unwrap();
+        let mut watch = dir.untouched();
+        watch.keep_on(Some("Acme".into()));
+        let v = watch.look(&[found(CLAUDE, &[])], 100, Instant::now());
+        assert_eq!(v[0].protected, Protected::Yes);
+        // Not known again: nothing is changed.
+        watch.keep_on(None);
+        assert!(watch.hooks().is_err());
+        assert!(computer::has_hook(&watch.settings, CLAUDE));
+    }
+
+    #[test]
     fn hooks_of_an_app_from_before_there_was_a_choice_stay() {
         let dir = Folder::new();
         dir.programs("app", "one");
         dir.watch().look(&[found(CLAUDE, &[])], 100, Instant::now());
         let choice = dir.0.join("data/hooks.json");
         fs::remove_file(&choice).unwrap();
-        assert!(dir.untouched().is_on().unwrap());
+        assert!(dir.untouched().hooks().unwrap().on);
         assert!(choice.exists());
         // Where the user took them out, they stay out.
         fs::remove_file(&choice).unwrap();
         fs::write(dir.hooks(), "{}").unwrap();
-        assert!(!dir.untouched().is_on().unwrap());
+        assert!(!dir.untouched().hooks().unwrap().on);
     }
 
     #[test]
@@ -554,14 +672,14 @@ pub mod tests {
         let hooks = fs::read_to_string(dir.hooks()).unwrap();
         fs::write(dir.0.join("data/hooks.json"), "{").unwrap();
         let mut watch = dir.untouched();
-        assert!(watch.is_on().is_err());
+        assert!(watch.hooks().is_err());
         assert_eq!(
             watch.look(&quiet, 200, Instant::now())[0].protected,
             Protected::Yes
         );
         assert_eq!(fs::read_to_string(dir.hooks()).unwrap(), hooks);
         watch.turn(false).unwrap();
-        assert!(!watch.is_on().unwrap());
+        assert!(!watch.hooks().unwrap().on);
     }
 
     #[test]
@@ -570,7 +688,7 @@ pub mod tests {
         // A build without the two programs has nothing to add.
         let e = dir.untouched().turn(true).unwrap_err();
         assert!(e.message.contains("came without its hook"), "{}", e.message);
-        assert!(!dir.untouched().is_on().unwrap());
+        assert!(!dir.untouched().hooks().unwrap().on);
 
         dir.programs("app", "one");
         let mut watch = dir.watch();
@@ -586,7 +704,7 @@ pub mod tests {
             assert!(e.message.contains(file), "{}", e.message);
         }
         assert!(!e.message.contains("private"));
-        assert!(!watch.is_on().unwrap());
+        assert!(!watch.hooks().unwrap().on);
 
         // Once a file can be changed, ours goes by itself: while the app runs, and after a restart.
         let quiet = [found(CLAUDE, &[])];

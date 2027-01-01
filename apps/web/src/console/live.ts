@@ -1945,6 +1945,10 @@ export const remote = {
     seed.holds.items = await api!.listHolds();
     return seed.holds.items;
   },
+  /** Whether every member's desktop app keeps agent hooks on. */
+  agentHooks: () => api!.getAgentHooks(),
+  /** Keeps them on, or leaves it to each member (owners and admins). */
+  setAgentHooks: (required: boolean) => api!.setAgentHooks(required),
   /** How long an MCP client's agent sign-in lasts here. */
   agentSignIn: () => api!.getAgentSignIn(),
   /** Picks the agent sign-in length in days (owners and admins); answers what the server keeps. */

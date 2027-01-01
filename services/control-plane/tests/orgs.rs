@@ -173,11 +173,9 @@ async fn a_signed_in_person_creates_a_team_org_owns_it_lists_it_and_acts_in_it()
     assert_eq!(c.w.count("memberships", id, "true").await, 1);
     let owner = format!("user_id = '{}' AND role = 'owner'", c.alice.id);
     assert_eq!(c.w.count("memberships", id, &owner).await, 1);
-    assert!(
-        c.mine("alice")
-            .await
-            .contains(&json!({ "id": pid, "name": "Acme", "role": "owner" }))
-    );
+    assert!(c.mine("alice").await.contains(
+        &json!({ "id": pid, "name": "Acme", "role": "owner", "agent_hooks_required": false })
+    ));
     let current = c.w.as_("alice").org(id).get("/v1/orgs/current").await;
     assert_eq!(current.expect(StatusCode::OK).body, res.body);
     assert_eq!(
@@ -252,7 +250,7 @@ async fn the_dev_auth_create_is_unchanged_no_token_no_member_no_ledger_event() {
     let list = c.w.anonymous().dev(id).get("/v1/orgs").await;
     assert_eq!(
         list.expect(StatusCode::OK).body,
-        json!({ "items": [{ "id": pid, "name": "Dev", "role": "owner" }] })
+        json!({ "items": [{ "id": pid, "name": "Dev", "role": "owner", "agent_hooks_required": false }] })
     );
 }
 

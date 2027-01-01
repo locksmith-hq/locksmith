@@ -35,7 +35,7 @@ beforeEach(() => {
   recorded = null;
   mockApp((command, args) => {
     if (command === "plugin:recordings|working_here") return recorded;
-    if (command === "plugin:agents|hooks") return hooks;
+    if (command === "plugin:agents|hooks") return { on: hooks, kept_by: null };
     if (command === "plugin:agents|set_hooks") {
       if (refused) throw { kind: "unavailable", message: refused };
       hooks = (args as { on: boolean }).on;

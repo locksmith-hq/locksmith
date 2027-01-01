@@ -191,6 +191,8 @@ pub struct OrgListItem {
     pub name: String,
     /// The caller's role in it.
     pub role: OrgRole,
+    /// The workspace keeps agent hooks on: the caller cannot turn them off in the desktop app.
+    pub agent_hooks_required: bool,
 }
 
 /// `GET /v1/orgs`: the orgs the signed-in person belongs to, with their role in each (T6
@@ -233,7 +235,7 @@ pub async fn list(
             Box::pin(async move {
                 let Some(user) = user else {
                     let rows = sql::query(
-                        "SELECT id, public_id, name, 'owner' AS role FROM orgs \
+                        "SELECT id, public_id, name, 'owner' AS role, agent_hooks_required FROM orgs \
                          WHERE id = $1 AND ($2::uuid IS NULL OR id > $2)",
                     )
                     .bind(org_id)
@@ -247,7 +249,7 @@ pub async fn list(
                     .execute(&mut *c)
                     .await?;
                 let rows = sql::query(
-                    "SELECT o.id, o.public_id, o.name, m.role \
+                    "SELECT o.id, o.public_id, o.name, m.role, o.agent_hooks_required \
                      FROM memberships m \
                      JOIN orgs o ON o.id = m.org_id \
                      WHERE m.user_id = $1 AND o.deleted_at IS NULL \
@@ -273,6 +275,7 @@ pub async fn list(
                 name: r.try_get("name")?,
                 role: OrgRole::parse(r.try_get("role")?)
                     .ok_or_else(|| sql::Error::Decode("unknown org role".into()))?,
+                agent_hooks_required: r.try_get("agent_hooks_required")?,
             },
         ))
     })?;

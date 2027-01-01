@@ -16,7 +16,7 @@ test("agent hooks are off until the user turns them on, and go again", async () 
   let left = "";
   mockApp((command, args) => {
     if (command === "plugin:settings|starts_at_login") return true;
-    if (command === "plugin:agents|hooks") return on;
+    if (command === "plugin:agents|hooks") return { on, kept_by: null };
     if (command === "plugin:agents|set_hooks") {
       on = (args as { on: boolean }).on;
       if (left) throw { kind: "unavailable", message: left };
@@ -36,4 +36,18 @@ test("agent hooks are off until the user turns them on, and go again", async () 
   await userEvent.click(hooks);
   expect(await screen.findByText(left)).toBeVisible();
   await waitFor(() => expect(hooks).not.toBeChecked());
+});
+
+test("agent hooks a workspace keeps on cannot be turned off", async () => {
+  mockApp((command) => {
+    if (command === "plugin:settings|starts_at_login") return true;
+    if (command === "plugin:agents|hooks") return { on: true, kept_by: "Acme" };
+    if (command === "plugin:sandbox|sandbox") return { on: false, env: false, agents: [] };
+    return { status: 503, body: "{}" };
+  });
+  render(<Page />);
+  expect(await screen.findByText(/^Acme keeps this on\./)).toBeVisible();
+  const hooks = screen.getByRole("switch", { name: "Agent hooks", checked: true });
+  expect(hooks).toBeDisabled();
+  expect(screen.queryByText(/Turning this off/)).toBeNull();
 });

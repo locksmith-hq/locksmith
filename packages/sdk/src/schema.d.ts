@@ -3831,6 +3831,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/current/agent-hooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the workspace keeps agent hooks on */
+        get: operations["get_agent_hooks"];
+        /**
+         * Keep agent hooks on for every member, or leave it to each of them
+         * @description While `required` is set, the desktop app of every member adds Locksmith's hook and MCP server to the settings of the agents on their computer, and they cannot turn it off. Unset, each member's own choice counts again.
+         */
+        put: operations["set_agent_hooks"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/current/agent-pause": {
         parameters: {
             query?: never;
@@ -6205,6 +6226,10 @@ export interface components {
             /** Format: uuid */
             agent_id: string;
             items: components["schemas"]["ActiveGrant"][];
+        };
+        /** @description Whether every member's desktop app keeps agent hooks on. */
+        AgentHooks: {
+            required: boolean;
         };
         /**
          * @description Whose agent it is (agent data model v2, DM-1).
@@ -10476,6 +10501,8 @@ export interface components {
         };
         /** @description One org of `GET /v1/orgs`. */
         OrgListItem: {
+            /** @description The workspace keeps agent hooks on: the caller cannot turn them off in the desktop app. */
+            agent_hooks_required: boolean;
             /** @description The org's public id: the value of `X-Locksmith-Org` that selects it. */
             id: string;
             name: string;
@@ -10853,6 +10880,8 @@ export interface components {
         /** @description One page of a list. `next` is absent on the last page. */
         Paged_OrgListItem: {
             items: {
+                /** @description The workspace keeps agent hooks on: the caller cannot turn them off in the desktop app. */
+                agent_hooks_required: boolean;
                 /** @description The org's public id: the value of `X-Locksmith-Org` that selects it. */
                 id: string;
                 name: string;
@@ -30356,6 +30385,149 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_agent_hooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentHooks"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_agent_hooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentHooks"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentHooks"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };

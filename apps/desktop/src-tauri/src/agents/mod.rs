@@ -1,10 +1,11 @@
 //! Part of the app: the agents on this computer. They are found by themselves; there is nothing to
 //! register. Once the user turns agent hooks on, each gets Locksmith's hook and MCP server in its own settings, and what is
-//! removed is put back; turned off, all of it is taken out again (`ls-agents`).
+//! removed is put back; turned off, all of it is taken out again (`ls-agents`). A workspace can keep them on (`kept`).
 //!
 //! A Tauri plugin; its commands are named in `commands.txt`. The window hears `agents` when the list changed.
 
 mod identity;
+mod kept;
 mod programs;
 pub mod watch;
 
@@ -17,7 +18,7 @@ use std::time::Duration;
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Emitter, Listener, Manager, State, Wry};
 pub use watch::short;
-use watch::{View, Watch};
+use watch::{Hooks, View, Watch};
 
 /// A program that starts tells nobody without administrator rights, so the user's own processes are listed this often.
 const EVERY: Duration = Duration::from_secs(5);
@@ -56,11 +57,11 @@ fn held(watch: &Shared) -> MutexGuard<'_, Watch> {
     watch.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether the user turned the hooks on.
+/// Whether the hooks are on, and who keeps them on.
 #[tauri::command]
-async fn hooks(watch: State<'_, Shared>) -> Result<bool> {
+async fn hooks(watch: State<'_, Shared>) -> Result<Hooks> {
     let watch = watch.inner().clone();
-    crate::blocking(move || held(&watch).is_on()).await
+    crate::blocking(move || held(&watch).hooks()).await
 }
 
 #[tauri::command]
@@ -87,6 +88,19 @@ pub fn init() -> TauriPlugin<Wry> {
                 app.path().app_local_data_dir()?,
             )));
             app.manage(watch.clone());
+            let (asking, mine) = (app.clone(), watch.clone());
+            let keeps = std::thread::Builder::new()
+                .name("agent hooks".into())
+                .spawn(move || {
+                    loop {
+                        std::thread::park_timeout(ask(&asking, &mine));
+                    }
+                })?;
+            app.listen_any("live", move |e| {
+                if kept::touches(e.payload()) {
+                    keeps.thread().unpark();
+                }
+            });
             let looking = app.clone();
             std::thread::Builder::new()
                 .name("agents".into())
@@ -109,6 +123,21 @@ pub fn init() -> TauriPlugin<Wry> {
             Ok(())
         })
         .build()
+}
+
+/// Asks the server whether a workspace keeps the hooks on, and says how long to wait before asking again.
+fn ask(app: &AppHandle, watch: &Shared) -> Duration {
+    let Some(session) = app.try_state::<Arc<Session>>() else {
+        return kept::SOON;
+    };
+    // Not held while the server is asked.
+    let by = kept::by(&session);
+    let wait = kept::wait(&session, by.is_some());
+    if by.is_some_and(|by| held(watch).keep_on(by)) {
+        look(app, watch);
+        let _ = app.emit("agents", ());
+    }
+    wait
 }
 
 fn look(app: &AppHandle, watch: &Shared) {

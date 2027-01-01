@@ -64,6 +64,7 @@ const KIND_LABEL: Record<string, string> = {
   "agent.sign_in_ending": "Agent sign-in ends soon",
   "org.agent_sign_in_changed": "Agent sign-in length changed",
   "org.agent_idle_changed": "Agent idle sign-out changed",
+  "org.agent_hooks_changed": "Agent hooks requirement changed",
   "org.credential_days_changed": "Agent identity credential length changed",
   "api_key.created": "API key created",
   "api_key.replaced": "API key replaced",

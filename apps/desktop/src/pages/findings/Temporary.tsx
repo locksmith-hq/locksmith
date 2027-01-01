@@ -1,6 +1,6 @@
 // The secrets that agents saved in temporary files. Nothing is left to do about most of them, so each can be dismissed.
 import { useState } from "react";
-import { RotateCcw, X } from "lucide-react";
+import { RotateCcw, SquareArrowOutUpRight, X, type LucideIcon } from "lucide-react";
 import { ActionBar } from "@locksmith-hq/ui/action-bar";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
@@ -9,6 +9,7 @@ import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { PagerBar } from "@locksmith-hq/ui/pager-bar";
 import { Pill } from "@locksmith-hq/ui/pill";
+import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
@@ -16,7 +17,8 @@ import { messageOf } from "../../lib/bridge";
 import type { Read } from "../../lib/read";
 import { readsFrom } from "../recordings/recordings-search";
 import { AgentIcon, FIRST_PAGE } from "../recordings/recordings-table";
-import { STATES, dismiss, lookOfSecret, moreOf, partsOf, pathOf, runOf, secretOf, type Saved } from "./saved";
+import { STATES, dismiss, isLeft, lookOfSecret, moreOf, partsOf, pathOf, runOf, secretOf, type Saved } from "./saved";
+import { useFile } from "./TakeOut";
 
 const SIZES = [25, 50, 100];
 
@@ -35,12 +37,25 @@ function Secret({ of: s }: { of: Saved }) {
   );
 }
 
+function Do(p: { label: string; name: string; icon: LucideIcon; run: () => void }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={`${p.label} ${p.name}`} onClick={p.run}>
+          <p.icon />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{p.label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 export function Temporary({ read, go }: { read: Read<Saved[] | null>; go: (page: string) => void }) {
   const { data, error, again } = read;
   const [picked, setPicked] = useState(new Set<string>());
   const [old, setOld] = useState(false);
   const [at, setAt] = useState(FIRST_PAGE);
-  const [failed, setFailed] = useState<string>();
+  const { open, remove, failed, setFailed, dialog } = useFile(again);
   if (data === undefined && !error) return <Loader label="Reading the recordings" />;
 
   const hidden = data?.filter((s) => s.dismissed) ?? [];
@@ -199,7 +214,7 @@ export function Temporary({ read, go }: { read: Read<Saved[] | null>; go: (page:
                     </span>
                   </TableCell>
                   <TableCell>
-                    <Pill tone={s.state === "deleted" ? undefined : "warning"}>{STATES[s.state]}</Pill>
+                    <Pill tone={isLeft(s) ? "warning" : undefined}>{STATES[s.state]}</Pill>
                     {moreOf(s) && (
                       <span
                         className="mt-0.5 block max-w-40 truncate in-data-resized:max-w-none text-xs text-muted-foreground"
@@ -213,20 +228,23 @@ export function Temporary({ read, go }: { read: Read<Saved[] | null>; go: (page:
                     <TimeStamp at={s.at} />
                   </TableCell>
                   <TableCell>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`${verb} ${name}`}
-                          onClick={() => void put([s])}
-                        >
-                          {past ? <RotateCcw /> : <X />}
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>{verb}</TooltipContent>
-                    </Tooltip>
+                    <div className="flex justify-end">
+                      {s.state === "there" ? (
+                        <>
+                          <Do label="Open file" name={name} icon={SquareArrowOutUpRight} run={() => open(s)} />
+                          <RowActions
+                            name={name}
+                            className="w-max"
+                            actions={[
+                              { label: verb, run: () => void put([s]) },
+                              { label: "Remove secret", danger: true, run: () => remove(s) },
+                            ]}
+                          />
+                        </>
+                      ) : (
+                        <Do label={verb} name={name} icon={past ? RotateCcw : X} run={() => void put([s])} />
+                      )}
+                    </div>
                   </TableCell>
                 </TableRow>
               );
@@ -234,6 +252,7 @@ export function Temporary({ read, go }: { read: Read<Saved[] | null>; go: (page:
           </TableBody>
         </Table>
       )}
+      {dialog}
       {rows.length > SIZES[0]! && (
         <PagerBar
           className="mt-3 border-0 px-0"

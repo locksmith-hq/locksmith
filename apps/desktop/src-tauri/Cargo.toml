@@ -29,6 +29,8 @@ ls-envelope = { path = "../../../crates/ls-envelope", default-features = false }
 ls-core = { path = "../../../crates/ls-core" }
 # The rules of `smith scan`.
 ls-hooks = { path = "../../../crates/ls-hooks" }
+# The forms of the recorder's kinds of keys (`src/findings/left.rs`). `ls-hooks` brings it already.
+regex = "1.13.1"
 # Which files the recorder watches.
 ls-secret-files = { path = "../../../crates/ls-secret-files" }
 ls-http = { path = "../../../crates/ls-http", features = ["blocking"] }

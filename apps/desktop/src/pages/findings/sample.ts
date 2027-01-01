@@ -301,6 +301,9 @@ export default {
   "plugin:recordings|temporary_here": () => saved,
   "plugin:recordings|temporary_file": ({ key }: { key: string }) => story(key),
   "plugin:recordings|temporary_open": () => undefined,
+  "plugin:recordings|temporary_remove": ({ key }: { key: string }) => {
+    saved = saved.map((s) => (s.key === key ? { ...s, state: "removed" } : s));
+  },
   "plugin:recordings|temporary_dismiss": ({ keys, on }: { keys: string[]; on: boolean }) => {
     saved = saved.map((s) => (keys.includes(s.key) ? { ...s, dismissed: on } : s));
   },

@@ -2625,6 +2625,7 @@ dependencies = [
  "objc2-foundation",
  "open",
  "plist",
+ "regex",
  "reqwest",
  "robius-authentication",
  "rusqlite",

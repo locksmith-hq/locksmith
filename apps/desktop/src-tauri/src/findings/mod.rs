@@ -9,6 +9,10 @@
 mod around;
 mod blocks;
 mod history;
+/// This one file of the recorder's crate, without what the rest of it brings.
+#[path = "../../../../../agent-audit/crates/agent-audit-core/src/kinds.rs"]
+mod kinds;
+pub(crate) mod left;
 mod place;
 mod refusals;
 mod scan;

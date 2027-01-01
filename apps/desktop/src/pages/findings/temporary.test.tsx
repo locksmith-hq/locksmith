@@ -79,6 +79,11 @@ beforeEach(() => {
         saved = saved!.map((s) => (keys.includes(s.key) ? { ...s, dismissed: on } : s));
         return undefined;
       }
+      if (command === "plugin:recordings|temporary_remove") {
+        const { key } = args as { key: string };
+        saved = saved!.map((s) => (s.key === key ? { ...s, state: "removed" } : s));
+        return undefined;
+      }
       if (command === "plugin:recordings|temporary_open") return void opened.push(args);
       if (command === "plugin:findings|found") return { at: AT, files: 1, folders: [], findings, resolved: [] };
       if (command === "plugin:findings|refused") return [];
@@ -235,7 +240,7 @@ test("a Hebrew title reads from right to left on its page, and a path with Hebre
 test("the page of a file that is still there, was moved, or was dismissed", async () => {
   about = { size: 2048, text: null, events: [] };
   render(<Item item="temporary-k2" go={go} />);
-  expect(await screen.findByText(/Delete it if nothing needs it/)).toBeInTheDocument();
+  expect(await screen.findByText(/delete the file if nothing needs it/)).toBeInTheDocument();
   expect(await screen.findByText("What else was in the file was not recorded.")).toBeInTheDocument();
   expect(screen.getByText("2.0 KB")).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "What happened to the file" })).toBeNull();
@@ -262,6 +267,46 @@ test("a file that is still there can be opened from its page, and no other", asy
   expect(await screen.findByText("That did not work.")).toBeInTheDocument();
   await waitFor(() => expect(screen.queryByRole("button", { name: "Open file" })).toBeNull());
   expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+});
+
+test("a secret in a file that is still there can be opened and removed from the list", async () => {
+  saved = [STRIPE, { ...GITHUB, name: "GH_TOKEN", from: "/Users/dana/.env" }];
+  await openTab();
+  const name = "GH_TOKEN in /tmp/gh.json";
+  await press(`Open file ${name}`);
+  expect(opened).toEqual([{ key: "k2" }]);
+  // Of a file that is gone there is nothing to open.
+  expect(screen.queryByRole("button", { name: "Open file STRIPE_KEY in /tmp/tmp.x1" })).toBeNull();
+
+  const choose = async () => {
+    await press(`Actions for ${name}`);
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove secret" }));
+  };
+  await choose();
+  const dialog = await screen.findByRole("alertdialog", { name: "Remove GH_TOKEN from /tmp/gh.json?" });
+  expect(dialog).toHaveTextContent("The one in ~/.env stays.");
+  await press("Cancel");
+  expect(screen.getByText("Still there")).toBeInTheDocument();
+  refuse = "plugin:recordings|temporary_remove";
+  await choose();
+  await press("Remove secret");
+  expect(await screen.findByText("That did not work.")).toBeInTheDocument();
+  refuse = undefined;
+  await choose();
+  await press("Remove secret");
+  expect(await screen.findByText("Removed")).toBeInTheDocument();
+  expect(screen.queryByText("That did not work.")).toBeNull();
+  expect(screen.queryByRole("button", { name: `Open file ${name}` })).toBeNull();
+  // None of this opened the page of the row.
+  expect(go).not.toHaveBeenCalled();
+});
+
+test("a secret is removed from its page, which then says so", async () => {
+  render(<Item item="temporary-k2" go={go} />);
+  await press("Remove secret");
+  await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove secret" }));
+  expect(await screen.findByText(/The secret is no longer in this file/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Remove secret" })).toBeNull();
 });
 
 test("the page says when nothing is known any more, and when reading or dismissing failed", async () => {

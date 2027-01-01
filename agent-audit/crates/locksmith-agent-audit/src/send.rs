@@ -1529,9 +1529,14 @@ mod tests {
         };
         let (mut s, mut f) = (all(d.path().into()), Fake::default());
         s.gather = Some(GATHER);
-        // Both grow with each part that is sent, and go once all the same.
         add(NAME, "a\n").unwrap();
         add(other, "b\n").unwrap();
+        s.round(since, &mut |p, b| f.ask(p, b)).unwrap();
+        // Their time is over. Both grow with each part that is sent, and go once all the same.
+        for name in [NAME, other] {
+            add(name, "c\n").unwrap();
+            s.far.get_mut(name).unwrap().whole = Instant::now().checked_sub(GATHER);
+        }
         let mut sent = 0;
         s.round(since, &mut |p, b| {
             if b.is_some() {

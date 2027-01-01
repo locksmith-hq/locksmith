@@ -220,6 +220,7 @@ const KIND_LABEL: Record<string, string> = {
   "sso.connection_changed": "Single sign-on connection changed",
   "sso.connection_removed": "Single sign-on connection removed",
   "sso.settings_changed": "Single sign-on settings changed",
+  "sso.issue_dismissed": "Single sign-on issue dismissed",
   "scim.token.created": "SCIM token made",
   "scim.token.revoked": "SCIM token revoked",
   "scim.user.provisioned": "User added by SCIM provisioning",

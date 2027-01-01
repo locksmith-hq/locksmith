@@ -380,6 +380,36 @@ fn sample(kind: Kind) -> (&'static str, &'static str, &'static str, Sent, Vec<Ca
                 &|c| c.object("Slack"),
             ),
         ),
+        Kind::ScimNeedsAttention => (
+            WORKSPACE,
+            "SCIM provisioning needs attention",
+            MANAGERS,
+            On,
+            vec![
+                case("Refused for an hour").count(3),
+                case("One refused").count(1),
+            ],
+        ),
+        Kind::SsoNeedsAttention => (
+            WORKSPACE,
+            "Single sign-on needs attention",
+            MANAGERS,
+            On,
+            vec![
+                case("Users refused for an hour").reason("refused").count(2),
+                case("Certificate, 30 days")
+                    .host("login.acme.test")
+                    .reason("certificate")
+                    .count(30),
+                case("Certificate, tomorrow")
+                    .host("login.acme.test")
+                    .reason("certificate")
+                    .count(1),
+                case("Certificate expired")
+                    .host("login.acme.test")
+                    .reason("expired"),
+            ],
+        ),
         Kind::AgentQuarantined => (
             SECURITY,
             "Agent quarantined",
@@ -1147,6 +1177,7 @@ fn email_catalog_samples_hold_only_what_the_fan_out_fills() {
                 | Kind::SsoConnectionAdded
                 | Kind::SsoConnectionChanged
                 | Kind::SsoConnectionRemoved
+                | Kind::SsoNeedsAttention
         );
         let count = matches!(
             kind,
@@ -1158,6 +1189,8 @@ fn email_catalog_samples_hold_only_what_the_fan_out_fills() {
                 | Kind::ApiKeyShortened
                 | Kind::ApiKeyEnding
                 | Kind::ProjectRestored
+                | Kind::ScimNeedsAttention
+                | Kind::SsoNeedsAttention
         );
         for c in sample(kind).4 {
             let at = format!("{kind:?}, {}", c.when);

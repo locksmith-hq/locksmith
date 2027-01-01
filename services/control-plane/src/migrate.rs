@@ -1012,6 +1012,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "business plan",
         include_str!("../migrations/0204_business_plan.sql"),
     ),
+    (
+        205,
+        "directory attention notifications",
+        include_str!("../migrations/0205_directory_attention_notifications.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

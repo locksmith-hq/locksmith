@@ -6734,6 +6734,8 @@
           "workspace.released",
           "audit_stream.failing",
           "notification_channel.failing",
+          "scim.needs_attention",
+          "sso.needs_attention",
           "agent.quarantined",
           "certificate.expiring",
           "mcp.server_needs_attention",

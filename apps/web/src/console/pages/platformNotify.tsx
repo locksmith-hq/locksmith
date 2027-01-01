@@ -647,6 +647,20 @@ const KINDS: {
     about: "Alerts no longer reach a Slack or Microsoft Teams channel. Owners and admins are told.",
   },
   {
+    kind: "scim.needs_attention",
+    product: "Organization",
+    label: "SCIM provisioning needs attention",
+    about:
+      "What your identity provider asks for was refused for over an hour. Owners and admins are told, at most once a day.",
+  },
+  {
+    kind: "sso.needs_attention",
+    product: "Organization",
+    label: "Single sign-on needs attention",
+    about:
+      "Users were refused for over an hour, or the identity provider's certificate expires within 30 days. Owners and admins are told.",
+  },
+  {
     kind: "mcp.server_needs_attention",
     product: "Agent Gateway",
     label: "MCP server needs attention",

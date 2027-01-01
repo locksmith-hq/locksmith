@@ -176,6 +176,8 @@ async fn process_org(
                             | Kind::SyncFailing
                             | Kind::LeaseCleanupFailed
                             | Kind::NotificationChannelFailing
+                            | Kind::ScimNeedsAttention
+                            | Kind::SsoNeedsAttention
                     ) =>
                 {
                     owners_and_admins.clone()
@@ -1050,6 +1052,11 @@ pub(super) async fn payload(
             int_attr(ev.try_get("attrs")?, "days_left")
         }
         Kind::ProjectRestored => int_attr(ev.try_get("attrs")?, "changes"),
+        Kind::ScimNeedsAttention => int_attr(ev.try_get("attrs")?, "count"),
+        Kind::SsoNeedsAttention => {
+            let attrs: &str = ev.try_get("attrs")?;
+            int_attr(attrs, "days_left").or_else(|| int_attr(attrs, "count"))
+        }
         _ => None,
     };
     // Gateway events: which secret (by name), the host the gateway recorded, and why it refused.
@@ -1221,6 +1228,12 @@ pub(super) async fn payload(
     ) {
         // The destination or the sign-in provider, by host only.
         (None, host_attr(ev.try_get("attrs")?, "host"), None)
+    } else if kind == Kind::SsoNeedsAttention {
+        // Why, as a code the words switch on, and for a certificate the provider it belongs to.
+        let attrs: &str = ev.try_get("attrs")?;
+        let why = code_attr(attrs, "reason")
+            .filter(|r| ["refused", "certificate", "expired"].contains(&r.as_str()));
+        (None, host_attr(attrs, "host"), why)
     } else if matches!(kind, Kind::SecurityAlert | Kind::AgentQuarantined) {
         // The rule, as a code the words switch on.
         let rule =

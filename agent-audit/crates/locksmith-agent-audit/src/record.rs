@@ -684,6 +684,9 @@ impl Sink {
                     let made = made.or_else(|| is_secret(from, None).then_some(0));
                     if let Some(by) = made.filter(|_| is_temporary(path)) {
                         o.made.insert(path.clone(), by);
+                    } else if let Some(by) = o.made.get_mut(path) {
+                        // Another file is there now, which that process did not write.
+                        *by = 0;
                     }
                 }
                 _ => {}
@@ -3153,6 +3156,8 @@ mod tests {
         let own = file("t/.env", "OTHER_PASSWORD=green-parrot-cage/7\n");
         let twice = file("t/b/.env", "OTHER_PASSWORD=green-parrot-cage/8\n");
         let taken = file("t/c/.env", &format!("API_KEY={value}\n"));
+        let moved = file("t/d/.env", "OTHER_PASSWORD=green-parrot-cage/9\n");
+        let new = file("w/settings.new", "OTHER_PASSWORD=blue-parrot-cage/1\n");
         let mut s = Sink::new(d.path().join("r"), Keep::default());
         s.begin(5, "x", 1);
         let mut t = 1;
@@ -3186,6 +3191,13 @@ mod tests {
         for p in [&own, &twice, &taken] {
             see(9, read(p));
         }
+        // A file from elsewhere takes the place of one that it wrote.
+        see(9, create(&moved));
+        see(9, saved(&moved));
+        std::fs::rename(&new, &moved).unwrap();
+        let (from, path) = (new.clone(), moved.clone());
+        see(10, Act::Rename { from, path });
+        see(9, read(&moved));
         // Somebody else reads what was made up, which nobody knows.
         see(11, read(&own));
         // The clone is gone before its files are.
@@ -3207,6 +3219,7 @@ mod tests {
             (8, &copied),
             (9, &twice),
             (9, &taken),
+            (9, &moved),
             (11, &own),
         ];
         assert_eq!(told, is.map(|(pid, p)| (pid, p.as_str())));

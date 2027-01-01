@@ -831,8 +831,7 @@ impl Sender {
                     far.whole = Some(Instant::now());
                     continue;
                 }
-                let (before, start) = (far.lines, far.at.unwrap_or(0));
-                let rows = far.rows;
+                let (rows, start) = (far.rows, far.at.unwrap_or(0));
                 match far.send(name, &part, &mut self.packs, ask)? {
                     Took::Yes => {}
                     Took::Another => return self.ask_again(name, since, sent, ask),
@@ -846,7 +845,7 @@ impl Sender {
                 far.whole = all.then_some(Instant::now());
                 // One that is refused as too long, or as changed, is taken no further.
                 #[cfg(unix)]
-                if far.lines > before {
+                if far.rows > rows {
                     crate::local::tell_of(&self.folder, name, crate::local::SENT);
                 }
                 sent += far.rows - rows;

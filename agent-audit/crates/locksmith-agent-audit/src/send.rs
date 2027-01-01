@@ -703,8 +703,16 @@ impl Sender {
             // It may be a newer one by now.
             self.packs = self.packs.filter(|p| *p);
         }
+        let parts = self.parts;
         let ask: Ask = &mut |path: &str, body: Option<&[u8]>| {
             if body.is_some() && !takes {
+                // While a server is replaced, the old one can still answer after the new one has started. So one that took
+                // no parts is asked each time whether it does now, or whole recordings would go to it for a day.
+                if !parts && ask("?from=9&parts=true", None)?.0 == 200 {
+                    // As when it has another number of lines: how far each one got is asked anew, and then only parts go.
+                    takes = true;
+                    return Ok((409, String::new()));
+                }
                 let (code, said) = ask("?from=9", None)?;
                 if code != 200 {
                     return Err(refused(code, &said).into());
@@ -914,6 +922,8 @@ impl Sender {
             if !self.far[&name].over {
                 let (code, said) = ask(&format!("/{name}/cut"), Some(b"{}"))?;
                 if code != 200 {
+                    // The next round asks first how far each one got.
+                    self.asked &= code != 409;
                     return Err(refused(code, &said).into());
                 }
             }
@@ -1630,7 +1640,8 @@ mod tests {
         assert!(s.news(since));
         let (kept, asked) = go(&mut s);
         assert_eq!((&*kept[NAME], &*kept[other]), ("a\nb\nc\n", "c\nd\n"));
-        assert_eq!(asked, [false, true, true]);
+        // The first question is whether the server takes parts by now.
+        assert_eq!(asked, [false, false, true, true]);
         // One that grows while it is sent has been sent as far as it was then, so it waits too.
         s.far.get_mut(NAME).unwrap().whole = None;
         write(NAME, "a\nb\nc\nd\n");
@@ -2840,6 +2851,68 @@ mod tests {
         s.asked = false;
         round(&mut s, &mut f).unwrap();
         assert_eq!(f.kept[NAME], text);
+    }
+
+    /// 2027-01-01: the server was emptied while the one before it still answered, and whole recordings went to the new one.
+    #[test]
+    fn a_server_replaced_after_it_was_asked_gets_only_parts_from_the_next_line_on() {
+        let d = tempfile::tempdir().unwrap();
+        let sent = serde_json::json!([{ "pid": 1, "do": "may_send", "to": "192.0.2.1:443", "holds": ["/p/.env"] }]);
+        let mut rows = work();
+        rows.extend(acts(sent.clone()));
+        let (mut w, text) = recorded(&d.path().join(NAME), &rows, false);
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        round(&mut s, &mut f).unwrap();
+        assert_eq!(f.kept[NAME], text);
+        // Emptied, and the old one answers once more: it gets all of it again.
+        f.kept.clear();
+        let mut t = 1_798_700_900_000_000_000;
+        let mut put = || {
+            for (pid, act) in acts(sent.clone()) {
+                t += 1_000_000_000;
+                let (ppid, linked) = (0, false);
+                w.put(Row {
+                    t,
+                    pid,
+                    ppid,
+                    linked,
+                    act,
+                })
+                .unwrap();
+            }
+            w.flush().unwrap();
+        };
+        put();
+        round(&mut s, &mut f).unwrap();
+        assert!(!s.parts && f.kept[NAME].contains("/p/src/"));
+        // The new one takes over and has that. Nobody tells the recorder, which asks before its next line.
+        f.parts = true;
+        put();
+        round(&mut s, &mut f).unwrap();
+        assert!(s.parts && s.asked);
+        // Once it is emptied again, only the parts come.
+        f.kept.clear();
+        put();
+        round(&mut s, &mut f).unwrap();
+        let kept = &f.kept[NAME];
+        assert!(
+            !kept.contains("/p/src/") && kept.contains("may_send"),
+            "{kept}"
+        );
+    }
+
+    #[test]
+    fn a_server_replaced_before_it_hears_of_an_interruption_is_asked_first() {
+        let d = tempfile::tempdir().unwrap();
+        recorded(&d.path().join(NAME), &work(), false);
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        s.matters = |_| true;
+        round(&mut s, &mut f).unwrap();
+        f.parts = true;
+        s.cut.insert(NAME.into());
+        assert!(round(&mut s, &mut f).is_err() && !s.asked);
+        round(&mut s, &mut f).unwrap();
+        assert!(s.parts && s.cut.is_empty());
     }
 
     #[test]

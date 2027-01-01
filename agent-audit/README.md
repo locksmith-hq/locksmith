@@ -289,7 +289,8 @@ The first lines go at once, new ones about every 10 seconds, and the last ones a
 What is left goes when the computer is online again. A server from before it took parts gets what it got then: a whole recording
 once a secret left in it, or may have, and nothing of the others.
 
-Before the first lines of each round the recorder asks the server without any, so nothing leaves once the plan has ended.
+Before the first lines of each round the recorder asks the server without any, so nothing leaves once the plan has ended. A server
+that took no parts is asked then whether it does now, so a server that is updated gets whole recordings no longer.
 `status` says when the server last answered, or why it does not. Recordings from before `connect` are not sent.
 `disconnect` ends it.
 A part that does not get through because a proxy or security program on the way refuses it (a 403 that is not Locksmith's)

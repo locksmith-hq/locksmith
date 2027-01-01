@@ -52,8 +52,7 @@ export interface NavInput {
   /** Whether the viewer opens a paid page, by its key; `undefined` when the build names no permission for it. */
   opensPaid?: (page: string) => boolean | undefined;
   /**
-   * Whether Administration has a Plan and billing page: for owners and admins, and not on a self-hosted install, which
-   * has no bill.
+   * Whether Administration has a Plan and billing page: only in a build with the billing module, for whoever may see it.
    */
   billing?: boolean;
   /** A self-hosted install: its billing page is the licence page, so it is called Licence. */

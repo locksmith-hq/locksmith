@@ -127,7 +127,6 @@ import { can, opensByGrantOnly, opensPaid, type PermissionKey } from "./permissi
 import { paid, type AccessPick, type HeldRole, type RoleChoice } from "./paid";
 import { agentStopper, shownHolds } from "./holds";
 import { UpdateNotice } from "./UpdateNotice";
-import { PlanAndBilling } from "./PlanAndBilling";
 import { StepUpDialog } from "./stepUp";
 import { PageSearch } from "./PageSearch";
 import { searchEntries } from "./page-search";
@@ -904,7 +903,7 @@ export function Console() {
   const created = seed.account.workspaces;
   const wsLimit = created && created.max !== null && created.created >= created.max ? created.max : null;
   const gate = gateOf(route); // the feature this address needs, when it is not in every plan
-  const Billing = paid.billing ?? PlanAndBilling; // the billing module replaces the open page when a build has it
+  const Billing = paid.billing; // only a build with the billing module has the page; the open console has none
   const [viewerAt, preview] = useState(0);
   const [pm, setPm] = useState(seed.projectMembers);
   const viewer = seed.members[viewerAt]!;
@@ -1022,8 +1021,8 @@ export function Console() {
     managesProjects: visible.some((p) => acl.roleIn(p.id) === "Admin"),
     can: acl.can,
     opensPaid: (key) => opensPaid(key, viewer),
-    // A self-hosted install has no bill: its billing page is the licence page, when the build has one.
-    billing: seesBilling && (!selfHosted() || !!paid.billing),
+    // The open console has no bill and no page for one. A self-hosted paid build's is its licence page.
+    billing: seesBilling && !!paid.billing,
     selfHosted: selfHosted(),
     mcpRequests: "mcp/requests" in paid.pages,
     menu: paid.menu,
@@ -1727,7 +1726,7 @@ export function Console() {
                         }}
                         say={say}
                       />
-                    ) : page === "billing" ? (
+                    ) : page === "billing" && Billing ? (
                       <Billing
                         ws={at}
                         name={ws.name}

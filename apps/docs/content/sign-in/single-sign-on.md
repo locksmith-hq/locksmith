@@ -180,7 +180,7 @@ On a self-hosted install, an account is never linked to a new provider by its em
 provider can take over an account that way. Users who joined through the old provider are therefore asked for a password
 the first time they sign in through the new one, and most of them never had one:
 
-1. Add the new identity provider, and sign in through it yourself. While both are there, **Continue with SSO** opens the
+1. Add the new identity provider, test it, and choose **Use** and its name. Then sign in through it yourself. While both are in use, **Continue with SSO** opens the
    older one. The new one has a button on the sign-in service's own page, which **Continue with email** opens.
 2. Ask your users to choose **Forgot your password?** on that page and set one. If the install cannot send email, open
    each user under **Administration > User Management** and choose **Make a reset link**.
@@ -251,10 +251,10 @@ goes. Users the directory turned off stay blocked until an admin invites them, o
 
 | Message | What to do |
 |---|---|
-| "Single sign-on isn't set up for this address" | No provider is **Ready** or, in Locksmith Cloud, the email's domain is not verified. |
+| "Single sign-on isn't set up for this address" | No provider is in use, or the one you added still waits for **Use**. In Locksmith Cloud, also check that the email's domain is verified. |
 | "Locksmith could not sign in to the sign-in service" | `LOCKSMITH_SSO_ADMIN_CLIENT_SECRET` is missing in one of the two containers, differs, or is shorter than 32 characters. Fix `.env`, run `docker compose up -d`, and check `docker compose logs keycloak \| grep "single sign-on"`. |
 | "The sign-in service could not read the identity provider's discovery document" | The issuer URL is wrong, the `keycloak` container cannot reach it, or it does not trust the provider's certificate (see [step 2](#2-trust-your-providers-certificate)). |
 | "The sign-in service could not read the identity provider's SAML metadata" | As above for the metadata URL, or the metadata has no sign-in address or signing certificate. |
 | "The issuer URL must start with https://." | Use the provider's https address. |
-| "Enter the client secret again" | The sign-in service lost the provider's secret, for example after the settings above changed. On the identity provider, choose **Replace secret**, enter **New client secret** and save. |
+| "Enter the client secret again" | The sign-in service lost the provider's secret, for example after the settings above changed. Under **Settings** on the single sign-on page, choose **Replace** next to the client secret and enter it again. |
 | The provider stays **Failed** after you fixed the settings | Choose **Try again** on it. |

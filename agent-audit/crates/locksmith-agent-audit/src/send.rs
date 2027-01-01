@@ -1,15 +1,18 @@
 //! The copy on the server. An agent with administrator rights can change every file on the computer, this program's
 //! included. It cannot change what already arrived there: the server only takes lines that follow the ones it has.
 //!
-//! Only a recording in which a secret left this computer, or may have left it, goes there, and then all of it: what came
-//! before says how the secret got there, and the server takes no line without the ones before it. A recording in which an
-//! agent only read a secret stays here. Of that one the server hears no more than that somebody changed or deleted it, or
-//! stopped the recorder, with its name.
+//! Only the lines about a secret that an agent read, sent or may have sent go there, with what led to it: see
+//! [`agent_audit_core::exposed`]. All the others stay here, and the server hears how many they are. Of a recording without
+//! such a line it hears no more than that somebody changed or deleted it, or stopped the recorder, with its name.
+//!
+//! A server from before that takes no line without the ones before it. It gets a recording in which a secret left this
+//! computer, or may have, and then all of it.
 //!
 //! The lines are sent as they are in the file, so secrets were taken out before. The system's own `curl` sends them,
 //! which brings the computer's trusted certificates and no TLS code of ours.
 use crate::place::Place;
 use crate::{Fail, record::is_admin, safe, service};
+use agent_audit_core::exposed::{Picker, STAYS, counted, stands_for};
 use agent_audit_core::names::{SENT, names_of};
 use agent_audit_core::store::{finished, left, still_running};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -359,7 +362,7 @@ pub fn connect(place: &Place, url: &str, from: Option<&Path>) -> Result<(), Fail
     }
     service::network(true)?;
     println!(
-        "Of the recordings that start from now on, those in which a secret left this computer or may have left it are also kept at {url}."
+        "Of the recordings that start from now on, the parts in which an agent read a secret, or sent one or may have, are also kept at {url}."
     );
     Ok(())
 }
@@ -393,7 +396,12 @@ pub fn now(place: &Place) -> Result<(), Fail> {
 /// How far one recording got.
 #[derive(Default)]
 struct Far {
+    /// How many the server has, or knows to have stayed here.
     lines: u64,
+    /// The hash of the last of them, when the server says it.
+    head: String,
+    /// How many were sent.
+    rows: u64,
     /// Where the next line starts in the file, once it was looked for.
     at: Option<u64>,
     ended: bool,
@@ -411,6 +419,8 @@ struct Far {
     /// How far one that stays was looked through for that, in whole lines, and how long the file was then.
     looked: u64,
     seen: Option<u64>,
+    /// What of it goes to a server that takes parts.
+    picker: Option<Picker>,
 }
 
 /// How a recording that stays here was found.
@@ -418,6 +428,8 @@ enum Looked {
     Whole,
     /// Shorter than it was.
     Cut,
+    /// A line does not follow the one before.
+    Broken,
 }
 
 /// Whether a secret left the computer in what this line tells, or may have left it (see `agent_audit_core::maybe`).
@@ -447,6 +459,8 @@ struct Sender {
     far: HashMap<String, Far>,
     /// Whether the server said how far each one got.
     asked: bool,
+    /// Whether the server takes parts of a recording.
+    parts: bool,
     /// Whether the server unpacks what comes packed; `None` until it answered to that.
     packs: Option<bool>,
     /// Whether the server had another number of lines than this sender thought, and was asked again.
@@ -473,6 +487,7 @@ impl Sender {
             folder,
             far: HashMap::new(),
             asked: false,
+            parts: false,
             packs: None,
             clash: false,
             cut: BTreeSet::new(),
@@ -573,6 +588,7 @@ impl Sender {
         };
         self.deleted(&files);
         let new = |(n, (size, _)): (&String, &(u64, _))| match self.far.get(n) {
+            Some(f) if self.parts && f.seen != Some(*size) => !f.over && !f.waits(),
             Some(f) => !f.over && !f.waits() && !f.done(*size) && !self.gathers(n, f, self.gather),
             None => *size > 0,
         };
@@ -595,6 +611,37 @@ impl Sender {
             && !finished(&self.folder.join(name)).unwrap_or(false)
     }
 
+    /// Looks through what is new in all of them, for a server that takes parts. Whether time ran out.
+    fn scan(&mut self, files: &BTreeMap<String, (u64, Option<SystemTime>)>) -> bool {
+        let began = Instant::now();
+        // The newest first: what an agent does now is not to wait for what others did before.
+        for (name, (size, _)) in files.iter().rev() {
+            let far = self.far.entry(name.clone()).or_default();
+            if far.over || far.waits() || far.seen == Some(*size) {
+                continue;
+            }
+            if self.most.is_some_and(|m| began.elapsed() >= m) {
+                return true;
+            }
+            let path = self.folder.join(name);
+            match far.scan(&path) {
+                Ok(Looked::Whole) => {}
+                Ok(Looked::Broken) if far.lines == 0 => {
+                    // The power may have gone while it was written. The server has nothing that this would change.
+                    far.over = true;
+                    eprintln!("{name}: not sent: one of its lines does not follow the one before");
+                }
+                Ok(Looked::Cut | Looked::Broken) => replaced(&path),
+                Err(e) => {
+                    if self.odd.insert(name.clone()) {
+                        eprintln!("{name}: not looked at: {e}");
+                    }
+                }
+            }
+        }
+        false
+    }
+
     /// How many recordings have a part that does not get through.
     fn held(&self) -> usize {
         self.far
@@ -609,17 +656,35 @@ impl Sender {
         // before the first one of each round, without any.
         let mut takes = !self.asked;
         if !self.asked {
-            let (code, text) = ask(&format!("?from={since}"), None)?;
+            let (mut code, mut text) = ask(&format!("?from={since}&parts=true"), None)?;
+            let parts = code == 200;
+            if matches!(code, 400 | 422) {
+                // A server from before it took parts does not know the word.
+                (code, text) = ask(&format!("?from={since}"), None)?;
+            }
             if code != 200 {
                 return Err(refused(code, &text).into());
             }
             let known: serde_json::Value = serde_json::from_str(&text)?;
+            // What is no longer there is sent anew, as all is that another kind of server gets.
+            let other = std::mem::replace(&mut self.parts, parts) != parts;
+            for (name, f) in &mut self.far {
+                let all = known.as_array().into_iter().flatten();
+                let has = all
+                    .filter(|k| k["name"] == **name)
+                    .find_map(|k| k["lines"].as_u64());
+                if other || has.unwrap_or(0) != f.lines {
+                    (f.lines, f.at, f.goes) = (0, None, false);
+                    (f.looked, f.seen, f.picker) = (0, None, None);
+                }
+            }
             for k in known.as_array().into_iter().flatten() {
                 let f = self
                     .far
                     .entry(k["name"].as_str().unwrap_or_default().into())
                     .or_default();
                 f.lines = k["lines"].as_u64().unwrap_or(0);
+                k["head"].as_str().unwrap_or("").clone_into(&mut f.head);
                 f.goes |= f.lines > 0;
                 f.ended = k["ended"].as_bool().unwrap_or(false) || !f.goes && f.ended;
                 f.at = None;
@@ -649,6 +714,7 @@ impl Sender {
             ask(path, body)
         };
         let mut sent = 0;
+        let unfinished = self.parts && self.scan(&self.files(since)?);
         // Before anything of the file that is there now is sent.
         for name in self.touched(since) {
             let far = self.far.entry(name.clone()).or_default();
@@ -681,11 +747,13 @@ impl Sender {
             !files.iter().any(|(n, (size, _))| {
                 let f = &self.far[n];
                 let due = !f.over && !f.waits() && !f.done(*size);
+                // Of one that was not looked through yet nobody knows.
+                let due = due && (!self.parts || f.wants());
                 f.goes && due && !self.gathers(n, f, self.gather)
             })
         });
         let (began, mut did) = (Instant::now(), false);
-        self.more = false;
+        self.more = unfinished;
         'time: while !left.is_empty() {
             let mut more = vec![];
             for (name, file) in left {
@@ -694,7 +762,7 @@ impl Sender {
                     break 'time;
                 }
                 let far = self.far.entry(name.clone()).or_default();
-                if far.over || far.done(file.0) || far.waits() {
+                if far.over || far.done(file.0) || far.waits() || self.parts && !far.wants() {
                     continue;
                 }
                 // One that went in this round already can have grown since: that waits for the next.
@@ -709,7 +777,7 @@ impl Sender {
                     match far.look(&self.folder.join(name), self.matters) {
                         Ok(Looked::Whole) => {}
                         // As one that was sent and is shorter now: the server marks it.
-                        Ok(Looked::Cut) => {
+                        Ok(Looked::Cut | Looked::Broken) => {
                             match far.send(name, GONE, &mut self.packs, ask)? {
                                 Took::Yes => far.over = true,
                                 Took::Another => return self.ask_again(name, since, sent, ask),
@@ -735,8 +803,19 @@ impl Sender {
                 } else {
                     PART
                 };
-                let part = match next(&self.folder.join(name), far, most) {
+                let path = self.folder.join(name);
+                let part = match &mut far.picker {
+                    Some(p) => safe::open(&path).and_then(|mut f| p.part(&mut f, most as usize)),
+                    None => next(&path, far, most),
+                };
+                let part = match part {
                     Ok(p) => p,
+                    Err(e) if self.parts && e.kind() == std::io::ErrorKind::InvalidData => {
+                        // Since it was looked through, somebody changed it. The next round tells the server.
+                        replaced(&path);
+                        far.over = far.lines == 0;
+                        continue;
+                    }
                     Err(e) => {
                         // The others are still sent.
                         if self.odd.insert(name.clone()) {
@@ -753,6 +832,7 @@ impl Sender {
                     continue;
                 }
                 let (before, start) = (far.lines, far.at.unwrap_or(0));
+                let rows = far.rows;
                 match far.send(name, &part, &mut self.packs, ask)? {
                     Took::Yes => {}
                     Took::Another => return self.ask_again(name, since, sent, ask),
@@ -762,13 +842,14 @@ impl Sender {
                 // The agent can have written more in the meantime, and the end of a line can be missing.
                 let read_to_end = start.saturating_add(most) >= file.0;
                 let all = read_to_end && far.at == Some(start + part.len() as u64);
+                let all = if self.parts { !far.wants() } else { all };
                 far.whole = all.then_some(Instant::now());
                 // One that is refused as too long, or as changed, is taken no further.
                 #[cfg(unix)]
                 if far.lines > before {
                     crate::local::tell_of(&self.folder, name, crate::local::SENT);
                 }
-                sent += far.lines - before;
+                sent += far.rows - rows;
                 more.push((name, file));
             }
             left = more;
@@ -804,8 +885,8 @@ impl Sender {
     fn arrived(&self, files: &BTreeMap<String, (u64, Option<SystemTime>)>) {
         let done = files.iter().filter_map(|(name, (size, _))| {
             let far = self.far.get(name)?;
-            // Of one that stayed here and was changed, the server has only the name.
-            let copy = if far.lines > 0 {
+            // Of one that stayed here and was changed, the server has only the name, and of others no more than parts.
+            let copy = if far.lines > 0 && !self.parts {
                 Copy::There
             } else {
                 Copy::None
@@ -852,7 +933,50 @@ impl Far {
 
     /// Whether there is nothing to do for it as long as its file is this long.
     fn done(&self, size: u64) -> bool {
+        if self.picker.is_some() {
+            return self.seen == Some(size) && !self.wants();
+        }
         (if self.goes { self.at } else { self.seen }) == Some(size)
+    }
+
+    /// Whether something of it is to go to a server that takes parts.
+    fn wants(&self) -> bool {
+        self.picker.as_ref().is_some_and(Picker::wants)
+    }
+
+    /// Looks through what is new, for what a server that takes parts is to get.
+    fn scan(&mut self, path: &Path) -> std::io::Result<Looked> {
+        let picker = self
+            .picker
+            .get_or_insert_with(|| Picker::new(self.lines, &self.head));
+        let mut f = BufReader::with_capacity(PART as usize, safe::open(path)?);
+        let size = f.get_ref().metadata()?.len();
+        if self.looked > size {
+            return Ok(Looked::Cut);
+        }
+        f.seek(SeekFrom::Start(self.looked))?;
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            f.read_until(b'\n', &mut line)?;
+            // The end of a line that is still being written waits.
+            let Some(text) = line.strip_suffix(b"\n") else {
+                break;
+            };
+            let fits = std::str::from_utf8(text).is_ok_and(|t| picker.feed(t, self.looked).is_ok());
+            if !fits {
+                return Ok(Looked::Broken);
+            }
+            self.looked += line.len() as u64;
+        }
+        if picker.lines() < self.lines {
+            return Ok(Looked::Cut);
+        }
+        self.seen = Some(size);
+        self.goes = self.lines > 0 || picker.wants();
+        // The server says when it has the last line of one that goes.
+        self.ended |= !self.goes && picker.ended();
+        Ok(Looked::Whole)
     }
 
     /// Looks through what is new in one that stayed here so far, up to a line with which it goes.
@@ -912,7 +1036,11 @@ impl Far {
             }
             200 => {
                 let v: serde_json::Value = serde_json::from_str(&text)?;
-                self.lines += part.lines().count() as u64;
+                self.lines += counted(part);
+                self.rows += part.lines().filter(|l| !l.starts_with(STAYS)).count() as u64;
+                if let Some(p) = &mut self.picker {
+                    p.took(part);
+                }
                 self.at = self.at.map(|a| a + part.len() as u64);
                 self.ended = v["ended"].as_bool().unwrap_or(false);
             }
@@ -957,7 +1085,14 @@ fn gzip(plain: &[u8]) -> std::io::Result<Vec<u8>> {
 /// As many of these lines as one request can hold, at least one, and that request.
 fn request(after: u64, mut part: &str, pack: bool) -> std::io::Result<(&str, Vec<u8>)> {
     loop {
-        let first = part.find('\n').map_or(part.len(), |i| i + 1);
+        // What is told again counts for nothing, so it goes with the line after it.
+        let mut first = 0;
+        for l in part.split_inclusive('\n') {
+            first += l.len();
+            if stands_for(l.trim_end_matches('\n')) > 0 {
+                break;
+            }
+        }
         let plain = serde_json::json!({ "after": after, "lines": part }).to_string();
         let (mut size, mut most) = (plain.len(), if pack { UNPACKED } else { REQUEST });
         if size <= most || first == part.len() {
@@ -973,7 +1108,7 @@ fn request(after: u64, mut part: &str, pack: bool) -> std::io::Result<(&str, Vec
         }
         // A bit less than its share: some lines take more room than others.
         let keep = part.floor_char_boundary(part.len() * most / size * 9 / 10);
-        part = &part[..part[..keep].rfind('\n').map_or(first, |i| i + 1)];
+        part = &part[..part[..keep].rfind('\n').map_or(first, |i| first.max(i + 1))];
     }
 }
 
@@ -1373,10 +1508,15 @@ mod tests {
         at: String,
         /// Lines with this do not get past the proxy.
         stops: Option<&'static str>,
+        /// It takes parts.
+        parts: bool,
     }
 
     impl Fake {
         fn ask(&mut self, path: &str, body: Option<&[u8]>) -> Result<(u16, String), Fail> {
+            if path.ends_with("&parts=true") && !self.parts && self.refuse.is_none() {
+                return Ok((400, String::new()));
+            }
             self.calls += 1;
             if let Some(c) = self.refuse {
                 return if c == 0 {
@@ -1385,12 +1525,16 @@ mod tests {
                     Ok((c, self.said.clone()))
                 };
             }
-            let count = |s: &String| s.lines().count() as u64;
+            let count = |s: &String| counted(s);
             let Some(body) = body else {
                 let all: Vec<_> = self
                     .kept
                     .iter()
-                    .map(|(n, s)| serde_json::json!({ "name": n, "lines": count(s), "ended": s.contains("\"summary\""), "updated_at": self.at }))
+                    .map(|(n, s)| {
+                        let head = s.trim_end().rsplit_once("\"chain\":\"").map_or("", |(_, h)| h.trim_end_matches("\"}"));
+                        let head = if self.parts { head } else { "" };
+                        serde_json::json!({ "name": n, "lines": count(s), "head": head, "ended": s.contains("\"summary\""), "updated_at": self.at })
+                    })
                     .collect();
                 return Ok((200, serde_json::json!(all).to_string()));
             };
@@ -1731,7 +1875,7 @@ mod tests {
             f.ask(p, b)
         })
         .unwrap();
-        let early = order[1..3].iter().any(|o| o.contains("100001"));
+        let early = order[2..4].iter().any(|o| o.contains("100001"));
         assert!(early && order.len() > 5, "{order:?}");
         assert_eq!(f.kept[NAME], long);
     }
@@ -1909,11 +2053,11 @@ mod tests {
         std::fs::write(d.path().join(cut), &long).unwrap();
         let (mut s, mut f) = (all(d.path().into()), Fake::default());
         s.cut.insert(cut.into());
-        // There is time for the list, one part of each and one word more.
+        // There is time for the list, asked for twice, one part of each and one word more.
         let mut calls = 0;
         let r = s.round("2026-12-25", &mut |p, b| {
             calls += 1;
-            if calls > 4 {
+            if calls > 5 {
                 return Err("no more time".into());
             }
             f.ask(p, b)
@@ -2016,6 +2160,10 @@ mod tests {
             text.len()
         )
         .unwrap();
+        if code == 400 && path.ends_with("&parts=true") {
+            // It asks again, as the server did not know that.
+            return one(listener, fake);
+        }
         !body.is_empty()
     }
 
@@ -2547,5 +2695,193 @@ mod tests {
         std::fs::write(&path, format!("{READ}{READ}")).unwrap();
         sending.finish();
         assert_eq!(State::read(d.path()), State::default());
+    }
+
+    /// A recording with these rows, one second after each other, and its text.
+    fn recorded(
+        path: &Path,
+        rows: &[(u32, Act)],
+        end: bool,
+    ) -> (Writer<impl Write + use<>>, String) {
+        let mut w = Writer::create(path).unwrap();
+        for (t, (pid, act)) in rows.iter().enumerate() {
+            let (t, pid, act) = (
+                1_798_700_000_000_000_000 + t as u64 * 1_000_000_000,
+                *pid,
+                act.clone(),
+            );
+            w.put(Row {
+                t,
+                pid,
+                ppid: 0,
+                linked: false,
+                act,
+            })
+            .unwrap();
+        }
+        w.flush().unwrap();
+        if end {
+            w.finish(0).unwrap();
+        }
+        (w, std::fs::read_to_string(path).unwrap())
+    }
+
+    fn acts(rows: serde_json::Value) -> Vec<(u32, Act)> {
+        let all = rows.as_array().unwrap().iter();
+        all.map(|r| {
+            (
+                u32::try_from(r["pid"].as_u64().unwrap()).unwrap(),
+                serde_json::from_value(r.clone()).unwrap(),
+            )
+        })
+        .collect()
+    }
+
+    /// An agent (pid 1) that reads a secret with `cat` (pid 3) between much other work.
+    fn work() -> Vec<(u32, Act)> {
+        let mut all = acts(serde_json::json!([
+            { "pid": 1, "do": "recording", "agent": "codex", "platform": "linux", "version": "1" },
+            { "pid": 1, "do": "args", "args": ["codex"] },
+        ]));
+        let other = |n: usize| {
+            (
+                1,
+                Act::Read {
+                    path: format!("/p/src/{n}.rs"),
+                },
+            )
+        };
+        all.extend((0..50).map(other));
+        all.extend(acts(serde_json::json!([
+            { "pid": 1, "do": "start", "child": 3 },
+            { "pid": 3, "do": "args", "args": ["cat", ".env"] },
+            { "pid": 3, "do": "read", "path": "/p/.env" },
+            { "pid": 3, "do": "secret_read", "path": "/p/.env", "program": "cat" },
+            { "pid": 3, "do": "end", "code": 0 },
+        ])));
+        all.extend((50..100).map(other));
+        all
+    }
+
+    fn takes_parts() -> Fake {
+        Fake {
+            parts: true,
+            ..Fake::default()
+        }
+    }
+
+    #[test]
+    fn a_server_that_takes_parts_gets_what_is_about_the_secret_and_how_much_stays() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join(NAME);
+        let (mut w, text) = recorded(&path, &work(), false);
+        let (mut s, mut f) = (Sender::new(d.path().into()), takes_parts());
+        assert!(s.news("2026-12-25"));
+        // The recording, the agent, the program, its command, the read and its end.
+        assert_eq!(round(&mut s, &mut f).unwrap(), 6);
+        let kept = f.kept[NAME].clone();
+        assert!(!kept.contains("/p/src/"), "{kept}");
+        assert_eq!(counted(&kept), 57);
+        // All but the lines that stand for others are the ones of the file.
+        let of_file = kept.lines().filter(|l| !l.starts_with(STAYS));
+        assert!(of_file.clone().all(|l| text.contains(l)) && of_file.count() == 6);
+        // What does not matter is no news for the server.
+        let calls = f.calls;
+        w.put(row(1_798_700_999_000_000_000)).unwrap();
+        w.flush().unwrap();
+        assert!(s.news("2026-12-25"));
+        assert_eq!(round(&mut s, &mut f).unwrap(), 0);
+        assert!(!s.news("2026-12-25") && f.calls == calls);
+        // A recorder that starts again sends nothing twice, and the last line goes with the number of all.
+        w.finish(0).unwrap();
+        let mut again = Sender::new(d.path().into());
+        assert_eq!(round(&mut again, &mut f).unwrap(), 1);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(counted(&f.kept[NAME]), text.lines().count() as u64);
+        assert!(f.kept[NAME].starts_with(&kept));
+        assert_eq!(round(&mut s, &mut f).unwrap(), 0);
+        // The whole recording is only here, so it does not go before the others when there is no more room.
+        assert_eq!(names(&ARRIVED)[d.path()][NAME].1, Copy::None);
+    }
+
+    #[test]
+    fn a_recording_without_a_secret_stays_and_one_that_the_server_lost_is_sent_again() {
+        let d = tempfile::tempdir().unwrap();
+        let other = "2026-12-25T100001-x-1.jsonl";
+        recorded(&d.path().join(NAME), &work(), true);
+        recorded(&d.path().join(other), &work()[..40], true);
+        let (mut s, mut f) = (Sender::new(d.path().into()), takes_parts());
+        round(&mut s, &mut f).unwrap();
+        assert_eq!(f.kept.keys().collect::<Vec<_>>(), [NAME]);
+        let was = f.kept.clone();
+        // It was emptied there. The daily question tells.
+        f.kept.clear();
+        s.asked = false;
+        round(&mut s, &mut f).unwrap();
+        assert_eq!(f.kept, was);
+    }
+
+    #[test]
+    fn a_server_that_learns_to_take_parts_and_was_emptied_gets_only_those() {
+        let d = tempfile::tempdir().unwrap();
+        let mut rows = work();
+        rows.extend(acts(serde_json::json!([
+            { "pid": 1, "do": "may_send", "to": "192.0.2.1:443", "holds": ["/p/.env"] },
+        ])));
+        let (_w, text) = recorded(&d.path().join(NAME), &rows, false);
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        round(&mut s, &mut f).unwrap();
+        assert_eq!(f.kept[NAME], text);
+        (f.parts, s.asked) = (true, false);
+        f.kept.clear();
+        round(&mut s, &mut f).unwrap();
+        assert!(!f.kept[NAME].contains("/p/src/") && f.kept[NAME].contains("may_send"));
+        // And one that still has all of it gets nothing more until something matters.
+        f.kept.insert(NAME.into(), text.clone());
+        s.asked = false;
+        round(&mut s, &mut f).unwrap();
+        assert_eq!(f.kept[NAME], text);
+    }
+
+    #[test]
+    fn what_was_changed_is_told_to_a_server_that_takes_parts() {
+        for how in ["changed", "cut", "gone", "changed before a restart"] {
+            let d = tempfile::tempdir().unwrap();
+            let path = d.path().join(NAME);
+            let (_w, text) = recorded(&path, &work(), false);
+            let (mut s, mut f) = (Sender::new(d.path().into()), takes_parts());
+            round(&mut s, &mut f).unwrap();
+            let was = f.kept[NAME].clone();
+            let lines: Vec<&str> = text.lines().collect();
+            match how {
+                "gone" => std::fs::remove_file(&path).unwrap(),
+                "cut" => std::fs::write(&path, lines[..30].join("\n") + "\n").unwrap(),
+                // With every hash right, and nothing in it that the server is still to get.
+                "changed before a restart" => {
+                    let mut rows = work();
+                    rows.remove(7);
+                    std::fs::remove_file(&path).unwrap();
+                    recorded(&path, &rows, false);
+                }
+                _ => std::fs::write(&path, text.replace("/p/src/7.rs", "/p/src/8.rs") + "{}\n")
+                    .unwrap(),
+            }
+            if how.ends_with("restart") {
+                s = Sender::new(d.path().into());
+            }
+            assert!(s.news("2026-12-25"), "{how}");
+            round(&mut s, &mut f).unwrap();
+            assert!(s.far[NAME].over, "{how}");
+            assert_eq!(f.kept[NAME], was);
+            assert!(!s.news("2026-12-25"), "{how}");
+        }
+        // Nobody has anything of one that the power cut while it was written: no alarm, and the others go on.
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join(NAME), "\0\0\n").unwrap();
+        let other = "2026-12-25T100001-x-1.jsonl";
+        recorded(&d.path().join(other), &work(), true);
+        let (mut s, mut f) = (Sender::new(d.path().into()), takes_parts());
+        round(&mut s, &mut f).unwrap();
+        assert_eq!(f.kept.keys().collect::<Vec<_>>(), [other]);
     }
 }

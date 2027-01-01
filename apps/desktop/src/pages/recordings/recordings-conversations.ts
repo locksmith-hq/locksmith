@@ -392,6 +392,7 @@ function* parts(had: Read, runs: Part[]): Generator<void, Told> {
     sources: [...new Set(all.flatMap((s) => s.sources))],
     conversations: all.flatMap((s) => s.conversations),
     lost: all.reduce((n, s) => n + s.lost, 0),
+    elsewhere: all.reduce((n, s) => n + s.elsewhere, 0),
     unread: all.reduce((n, s) => n + s.unread, 0),
   };
   delete story.since;

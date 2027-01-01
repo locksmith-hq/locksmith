@@ -121,6 +121,8 @@ export interface Story {
   conversations: { t: number; id: string }[];
   /** Actions that were too fast to be written down. */
   lost: number;
+  /** Lines that only the computer has: a server gets the ones about a secret. */
+  elsewhere: number;
   /** Lines that could not be read. */
   unread: number;
   /** What came before this moment is not loaded, so the story leaves it out. In seconds. */
@@ -945,6 +947,7 @@ const nothing = (since: number): Known => ({
     sources: [],
     conversations: [],
     lost: 0,
+    elsewhere: 0,
     unread: 0,
     ...(since > 0 && { since }),
   },
@@ -1167,6 +1170,9 @@ function learn(k: Known, rows: Row[]) {
         break;
       case "gap":
         story.lost += num(r.lost);
+        break;
+      case "stays":
+        story.elsewhere += num(r.lines);
         break;
       case "summary":
         story.ended = true;

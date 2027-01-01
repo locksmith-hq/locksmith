@@ -11,9 +11,9 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, Write};
 use std::path::Path;
 
-const MARK: &str = ",\"chain\":\"";
+pub(crate) const MARK: &str = ",\"chain\":\"";
 
-fn link(prev: &str, body: impl AsRef<[u8]>) -> String {
+pub(crate) fn link(prev: &str, body: impl AsRef<[u8]>) -> String {
     let mut h = Sha256::new();
     h.update(prev.as_bytes());
     h.update(body);

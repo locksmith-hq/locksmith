@@ -19,6 +19,8 @@
 //!   makes it a member itself, just-in-time or from the company's directory ([`SignInPolicy::admits`]);
 //! - hear of a sign-in that was refused while its user was looked for, so the workspace's admins can see why
 //!   ([`SignInPolicy::refused`]);
+//! - take a sign-in that only tries a connection nobody uses yet, which then signs nobody in
+//!   ([`SignInPolicy::only_tests`], [`SignInPolicy::test_failed`]);
 //! - name the workspace whose own connection this sign-in came through, so a console opens it first
 //!   ([`SignInPolicy::connection_workspace`]).
 //!
@@ -102,6 +104,32 @@ pub trait SignInPolicy: Send + Sync {
         &'a self,
         _db: &'a Database,
         _identity: &'a HumanIdentity,
+    ) -> PolicyFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
+    /// Whether this sign-in only tries a connection that is not in use yet. It then signs nobody in: it is refused
+    /// (`403` sign-in-test) before anyone looks for a user, makes none, joins nothing, and starts no session. The policy
+    /// writes down what came back while it answers. Asked first, on every signed-in request, so answer from the token
+    /// where possible. `false` in the open build.
+    fn only_tests<'a>(
+        &'a self,
+        _db: &'a Database,
+        _identity: &'a HumanIdentity,
+    ) -> PolicyFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
+    /// The issuer sent a browser back without a sign-in, from `provider` (the issuer's name for it, as the console asked for
+    /// it), saying `why`: its own text, or nothing. Whether that was a test of a connection that is not in use yet; the
+    /// policy writes the reason down for whoever is testing it. Nobody is signed in here, so the policy believes neither
+    /// argument: only the browser that started the sign-in gets this far, and it chose the provider. `false` in the open
+    /// build.
+    fn test_failed<'a>(
+        &'a self,
+        _db: &'a Database,
+        _provider: &'a str,
+        _why: Option<&'a str>,
     ) -> PolicyFuture<'a, bool> {
         Box::pin(async { Ok(false) })
     }
@@ -271,6 +299,9 @@ pub async fn resolve_leaving(
     admission: Admission,
 ) -> Result<ResolvedUser, ApiError> {
     let policy: Arc<dyn SignInPolicy> = state.sign_in_policy();
+    if policy.only_tests(state.db(), identity).await? {
+        return Err(ApiError::sign_in_test());
+    }
     let vouched = vouched(state, identity).await?;
     let identity = vouched.as_ref();
     let user = match users::resolve_linking(

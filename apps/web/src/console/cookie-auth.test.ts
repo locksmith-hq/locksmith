@@ -228,6 +228,20 @@ test("a sign-in the API's callback refused says why, and the reason leaves the a
   expect(calls.filter((c) => c.url === "/v1/me")).toHaveLength(0);
 });
 
+test("back from a test of a connection: how it went, and nobody is asked who they are", async () => {
+  for (const [came, worked] of [
+    ["tested", true],
+    ["test-failed", false],
+  ] as const) {
+    window.history.replaceState(null, "", `/?sign_in=${came}`);
+    const a = mk();
+    await a.start();
+    expect(a.getState()).toEqual({ status: "tested", worked });
+    expect(window.location.search).toBe("");
+  }
+  expect(calls).toHaveLength(0);
+});
+
 test("back to a setup or invite link before the install admits the person: signed in, so the link can let them in", async () => {
   window.history.replaceState(null, "", "/#/setup/tok-1");
   me = () => json({ type: "urn:locksmith:problem:not-invited", detail: "Ask for an invite." }, 403);

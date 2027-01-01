@@ -21020,6 +21020,8 @@ export interface operations {
                 state?: string;
                 /** @description Set by the issuer when the person did not sign in (cancelled, refused). */
                 error?: string;
+                /** @description The issuer's reason for `error`, in its own words. */
+                error_description?: string;
             };
             header?: never;
             path?: never;
@@ -21027,7 +21029,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Signed in: to the return path, with the session cookie set. Signed out from another device since: back to the issuer, to enter the password. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified`, `suspended` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store) */
+            /** @description Signed in: to the return path, with the session cookie set. Signed out from another device since: back to the issuer, to enter the password. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified`, `suspended`, `tested` or `test-failed` (a test of a connection that is not in use yet), or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store) */
             302: {
                 headers: {
                     [name: string]: unknown;

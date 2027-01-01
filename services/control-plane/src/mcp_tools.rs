@@ -1355,6 +1355,7 @@ pub async fn client_revoked(state: &AppState, principal: &McpPrincipal) -> Resul
                     | Kind::NoWorkspace
                     | Kind::AccountDeletionPending
                     | Kind::AccountSuspended
+                    | Kind::SignInTest
             ) =>
         {
             return Ok(false);

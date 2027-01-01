@@ -173,6 +173,11 @@ async function open(): Promise<boolean> {
     startOverWhenRestored();
     return false;
   }
+  if (s.status === "tested") {
+    const { TestedPage } = await import("./TestedPage");
+    root.render(<TestedPage worked={s.worked} />);
+    return false;
+  }
   if (s.status !== "signed-in") {
     page(s.notice ?? takeDeletedNotice());
     return false;

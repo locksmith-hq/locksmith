@@ -47,6 +47,8 @@ export type Provider = "github" | "google" | "email";
 type AuthState =
   | { status: "loading" }
   | { status: "signed-out"; notice?: string }
+  /** Back from trying a single sign-on connection that is not in use yet: nobody signed in, whichever way it went. */
+  | { status: "tested"; worked: boolean }
   | { status: "signed-in"; user: SignedInUser };
 interface SignedInUser {
   accessToken: string;
@@ -618,6 +620,8 @@ export function createCookieAuth(cfg: CookieAuthConfig): AuthService {
           "",
           `${window.location.pathname}${rest ? `?${rest}` : ""}${window.location.hash}`,
         );
+        if (refused === "tested" || refused === "test-failed")
+          return set({ status: "tested", worked: refused === "tested" });
         return set({ status: "signed-out", notice: REFUSALS[refused] ?? REFUSALS.failed });
       }
       try {

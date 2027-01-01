@@ -11,12 +11,15 @@ use axum::http::{Method, StatusCode};
 use base64::Engine as _;
 use common::people::{Reply, World};
 use ls_control_plane::app::AppState;
+use ls_control_plane::auth::human::HumanIdentity;
 use ls_control_plane::console_sessions::web::{ClientConfig, ConsoleSessions};
 use ls_control_plane::console_sessions::{
     Live, MemorySessions, Session, SessionId, SessionStore, Unavailable,
 };
+use ls_control_plane::db::Database;
 use ls_control_plane::install::SingleWorkspace;
 use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
+use ls_control_plane::sign_in_policy::{PolicyFuture, SignInPolicy};
 use serde_json::json;
 use sha2::Digest as _;
 use url::Url;
@@ -728,6 +731,89 @@ async fn a_refused_sign_in_goes_back_to_the_console_with_its_reason() {
     let started = s.login("/").await;
     let r = s.callback(&started, "c0de").await.expect(StatusCode::FOUND);
     assert_eq!(r.headers["location"], "/?sign_in=email-unverified");
+}
+
+/// A policy with one connection that is not in use yet, and what it was told went wrong there.
+#[derive(Default)]
+struct Draft(Mutex<Vec<(String, Option<String>)>>);
+
+impl SignInPolicy for Draft {
+    fn only_tests<'a>(
+        &'a self,
+        _db: &'a Database,
+        identity: &'a HumanIdentity,
+    ) -> PolicyFuture<'a, bool> {
+        let test = identity.subject == "tess";
+        Box::pin(async move { Ok(test) })
+    }
+
+    fn test_failed<'a>(
+        &'a self,
+        _db: &'a Database,
+        provider: &'a str,
+        why: Option<&'a str>,
+    ) -> PolicyFuture<'a, bool> {
+        let told = (provider.to_owned(), why.map(str::to_owned));
+        self.0.lock().unwrap().push(told);
+        Box::pin(async move { Ok(provider == "ws-acme-1") })
+    }
+}
+
+fn starts_a_session(r: &Reply) -> bool {
+    r.headers
+        .get_all("set-cookie")
+        .iter()
+        .any(|v| v.to_str().unwrap().starts_with("__Host-ls_session="))
+}
+
+#[tokio::test]
+async fn a_test_of_a_connection_says_how_it_went_and_starts_no_session() {
+    let policy = Arc::new(Draft::default());
+    let installed: Arc<dyn SignInPolicy> = policy.clone();
+    let s = setup_with(move |state| state.with_sign_in_policy(installed)).await;
+    s.issue("tess", 600).await;
+    let started = s.login("/").await;
+    let r = s.callback(&started, "c0de").await.expect(StatusCode::FOUND);
+    assert_eq!(r.headers["location"], "/?sign_in=tested");
+    assert!(!starts_a_session(&r));
+
+    // The issuer sends the browser back with an error: the policy hears of the provider it was sent to, and why.
+    let failed = async |provider: &str, browser: Option<&str>| {
+        let login = s
+            .world
+            .anonymous()
+            .get(&format!("/v1/auth/login?identity_provider={provider}"))
+            .await
+            .expect(StatusCode::FOUND);
+        let started = Started::of(&login);
+        let r = s
+            .world
+            .anonymous()
+            .header("cookie", browser.unwrap_or(&started.browser))
+            .get(&format!(
+                "/v1/auth/callback?error=invalid_request&error_description=No+email+claim&state={}",
+                started.state
+            ))
+            .await
+            .expect(StatusCode::FOUND);
+        assert!(!starts_a_session(&r));
+        r.headers["location"].to_str().unwrap().to_owned()
+    };
+    assert_eq!(failed("ws-acme-1", None).await, "/?sign_in=test-failed");
+    assert_eq!(failed("Google", None).await, "/?sign_in=failed");
+    let why = Some("No email claim".to_owned());
+    assert_eq!(
+        *policy.0.lock().unwrap(),
+        [
+            ("ws-acme-1".to_owned(), why.clone()),
+            ("Google".to_owned(), why)
+        ]
+    );
+    // Another browser says nothing about it.
+    policy.0.lock().unwrap().clear();
+    let other = failed("ws-acme-1", Some("__Host-ls_signin=another")).await;
+    assert_eq!(other, "/?sign_in=failed");
+    assert!(policy.0.lock().unwrap().is_empty());
 }
 
 // The user's devices (design signed-in-devices).

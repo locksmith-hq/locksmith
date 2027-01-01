@@ -73,6 +73,8 @@ pub struct Callback {
     state: Option<String>,
     /// Set by the issuer when the person did not sign in (cancelled, refused).
     error: Option<String>,
+    /// The issuer's reason for `error`, in its own words.
+    error_description: Option<String>,
 }
 
 /// `GET /v1/auth/callback`: the issuer sends the person back here with a code.
@@ -84,7 +86,7 @@ pub struct Callback {
     summary = "Finish a cookie sign-in",
     params(Callback),
     responses(
-        (status = 302, description = "Signed in: to the return path, with the session cookie set. Signed out from another device since: back to the issuer, to enter the password. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified`, `suspended` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store)"),
+        (status = 302, description = "Signed in: to the return path, with the session cookie set. Signed out from another device since: back to the issuer, to enter the password. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified`, `suspended`, `tested` or `test-failed` (a test of a connection that is not in use yet), or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store)"),
         (status = 404, description = "Cookie sign-in is not configured"),
     ),
 )]
@@ -100,6 +102,20 @@ pub async fn callback(
     let flow = ls_flows::catalog::AUTH_SIGN_IN.start();
     let result = async {
         if q.error.is_some() {
+            if let Some(st) = q.state.as_deref()
+                && let Some(provider) = sessions
+                    .give_up(st, cookie_named(&headers, SIGN_IN_COOKIE))
+                    .await?
+                && state
+                    .sign_in_policy()
+                    .test_failed(state.db(), &provider, q.error_description.as_deref())
+                    .await?
+            {
+                let mut r = redirect("/?sign_in=test-failed");
+                r.headers_mut()
+                    .append(header::SET_COOKIE, clear_sign_in_cookie());
+                return Ok(r);
+            }
             return Err(ApiError::validation(
                 "The sign-in did not finish. Sign in again.",
             ));
@@ -197,6 +213,7 @@ pub async fn callback(
             crate::problem::Kind::NotInvited => "not-invited",
             crate::problem::Kind::EmailVerificationRequired => "email-unverified",
             crate::problem::Kind::AccountSuspended => "suspended",
+            crate::problem::Kind::SignInTest => "tested",
             _ => "failed",
         };
         let mut r = redirect(&format!("/?sign_in={reason}"));

@@ -708,7 +708,9 @@ impl Sender {
             if body.is_some() && !takes {
                 // While a server is replaced, the old one can still answer after the new one has started. So one that took
                 // no parts is asked each time whether it does now, or whole recordings would go to it for a day.
-                if !parts {
+                // That one was interrupted is no line of it, and there may be no next round to tell it in.
+                let line = !path.ends_with("/cut");
+                if !parts && line {
                     match ask("?from=9&parts=true", None)? {
                         // As when it has another number of lines: how far each one got is asked anew, and then only parts go.
                         (200, _) => {
@@ -724,7 +726,7 @@ impl Sender {
                 if code != 200 {
                     return Err(refused(code, &said).into());
                 }
-                takes = true;
+                takes = parts || line;
             }
             ask(path, body)
         };
@@ -929,8 +931,6 @@ impl Sender {
             if !self.far[&name].over {
                 let (code, said) = ask(&format!("/{name}/cut"), Some(b"{}"))?;
                 if code != 200 {
-                    // The next round asks first how far each one got.
-                    self.asked &= code != 409;
                     return Err(refused(code, &said).into());
                 }
             }
@@ -2933,17 +2933,16 @@ mod tests {
     }
 
     #[test]
-    fn a_server_replaced_before_it_hears_of_an_interruption_is_asked_first() {
+    fn a_server_replaced_before_it_hears_of_an_interruption_hears_of_it_in_that_round() {
         let d = tempfile::tempdir().unwrap();
         recorded(&d.path().join(NAME), &work(), false);
-        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
-        s.matters = |_| true;
+        let (mut s, mut f) = (all(d.path().into()), Fake::default());
         round(&mut s, &mut f).unwrap();
         f.parts = true;
+        // The recorder is being stopped, so this round is the last.
         s.cut.insert(NAME.into());
-        assert!(round(&mut s, &mut f).is_err() && !s.asked);
         round(&mut s, &mut f).unwrap();
-        assert!(s.parts && s.cut.is_empty());
+        assert!(s.cut.is_empty() && f.cut == [NAME]);
     }
 
     #[test]

@@ -26,7 +26,7 @@ Locksmith runs in three places. The product is the same open-source core in each
 
 | Plan | What it is |
 |---|---|
-| Free | The whole open-source core, with no caps: secrets, the agent gateway, the console, the CLI and the audit log. That is the self-hosted product. In Locksmith Cloud, once it opens, Free is for one project with two environments (development and production) and up to three users. |
+| Free | The whole open-source core, with no caps: secrets, the agent gateway, the console, the CLI and the audit log. That is the self-hosted product. In Locksmith Cloud, once it opens, Free is for three projects with three environments each and up to three users. |
 | Team | Adds paid features for a growing team, such as groups, approvals from other users and [single sign-on (SSO)](../sign-in/single-sign-on.md). For Locksmith Cloud, once it opens. |
 | Enterprise | Everything in Team, and features for a company, such as SCIM provisioning, custom roles and [audit streaming](../self-hosting/audit-streaming.md). For Locksmith Cloud, once it opens, and for your own server with a [licence](../self-hosting/enterprise.md). |
 

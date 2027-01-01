@@ -17,10 +17,10 @@ project's **Settings** tab; the rename is recorded in the audit log.
 
 ## Default environments
 
-The workspace keeps a list of default environments, which starts as development, staging and production. In Locksmith
-Cloud's Free plan, where a project has two environments, it starts as development and production. A new project copies
-the list when it is created. Workspace owners and admins change the list under **Administration > Environments**, where
-**Include in new projects** says whether an environment is on it. That does not change projects that already exist.
+The workspace keeps a list of default environments, which starts as development, staging and production. A new project
+copies the list when it is created. Workspace owners and admins change the list under **Administration > Environments**,
+where **Include in new projects** says whether an environment is on it. That does not change projects that already
+exist.
 
 To change one project's environments, open its **Settings** tab: **Add environment** adds one, and an environment's menu
 tags it as production, [limits agents](../agent-gateway/limits-and-approvals.md) in it or removes it.

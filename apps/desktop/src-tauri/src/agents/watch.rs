@@ -2,7 +2,7 @@
 
 use super::programs;
 use crate::error::{Kind, Result, err};
-use ls_agents::computer::{self, Home, Note, Programs, Report};
+use ls_agents::computer::{self, Failure, Home, Note, Programs, Report};
 use ls_agents::find::{self, Found};
 use ls_agents::{ALL, Agent, Protection};
 use serde::{Deserialize, Serialize};
@@ -67,6 +67,9 @@ struct Memory {
 #[derive(Serialize, Deserialize, Clone, Copy)]
 struct Choice {
     on: bool,
+    /// Turned off, and some of ours may still be in a settings file.
+    #[serde(default)]
+    left: bool,
 }
 
 pub struct Watch {
@@ -79,6 +82,9 @@ pub struct Watch {
     compared: bool,
     /// The user's [`Choice`]. None when it cannot be read: then no settings are changed, either way.
     on: Option<bool>,
+    /// [`Choice::left`], and when it was last tried to take that out.
+    left: bool,
+    tried: Option<Instant>,
     memory: BTreeMap<String, Memory>,
     saved: BTreeMap<String, Memory>,
     checked: BTreeMap<&'static str, (Instant, Vec<u32>, Report)>,
@@ -102,6 +108,8 @@ impl Watch {
             data,
             compared: false,
             on: None,
+            left: false,
+            tried: None,
             saved: memory.clone(),
             memory,
             checked: BTreeMap::new(),
@@ -112,9 +120,13 @@ impl Watch {
 
     /// Off until the user turns it on. An app from before there was a choice added the hooks without asking: where they
     /// still are they stay, because an update must not quietly let agents read secret files again.
-    fn chosen(&self) -> Option<bool> {
+    fn chosen(&mut self) -> Option<bool> {
         match std::fs::read(self.data.join("hooks.json")) {
-            Ok(text) => serde_json::from_slice(&text).ok().map(|c: Choice| c.on),
+            Ok(text) => {
+                let choice: Choice = serde_json::from_slice(&text).ok()?;
+                self.left = !choice.on && choice.left;
+                Some(choice.on)
+            }
             Err(e) if e.kind() == ErrorKind::NotFound => {
                 let before = self.memory.values().any(|m| m.hooked.is_some())
                     && ALL
@@ -122,7 +134,7 @@ impl Watch {
                         .any(|a| computer::has_hook(&self.settings, a));
                 if before {
                     // Not kept is found out again at the next start.
-                    let _ = self.keep(true);
+                    let _ = self.keep(true, false);
                 }
                 Some(before)
             }
@@ -130,10 +142,10 @@ impl Watch {
         }
     }
 
-    fn keep(&self, on: bool) -> std::io::Result<()> {
+    fn keep(&self, on: bool, left: bool) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.data)?;
         let new = self.data.join("hooks.json.new");
-        std::fs::write(&new, serde_json::to_vec(&Choice { on })?)?;
+        std::fs::write(&new, serde_json::to_vec(&Choice { on, left })?)?;
         std::fs::rename(new, self.data.join("hooks.json"))
     }
 
@@ -156,32 +168,49 @@ impl Watch {
             ));
         }
         // First: were it lost after the change, the next start would undo the change.
-        self.keep(on)
+        self.keep(on, !on)
             .map_err(|_| err(Kind::Unavailable, "Locksmith could not save that choice."))?;
         self.on = Some(on);
+        self.left = !on;
         self.checked.clear();
         if on {
             return Ok(());
-        }
-        let mut failed = Vec::new();
-        for a in ALL {
-            failed.extend(computer::remove(&self.settings, a).failed);
         }
         for m in self.memory.values_mut() {
             m.hooked = None;
         }
         self.save();
-        match failed.first() {
-            None => Ok(()),
-            Some(f) => Err(err(
-                Kind::Unavailable,
-                format!(
-                    "Locksmith could not take its hook out of {}: {}.",
-                    short(&f.path, &self.home),
-                    f.why
-                ),
-            )),
+        let failed = self.take_out(Instant::now());
+        if failed.is_empty() {
+            return Ok(());
         }
+        let files: Vec<String> = failed
+            .iter()
+            .map(|f| format!("{}: {}", short(&f.path, &self.home), f.why))
+            .collect();
+        Err(err(
+            Kind::Unavailable,
+            format!(
+                "Locksmith could not take its hook and MCP server out of these settings yet, and tries again. {}.",
+                files.join("; ")
+            ),
+        ))
+    }
+
+    /// Takes all of ours out of every agent's settings, and says where it could not. That is tried again every [`CHECK`],
+    /// also after a restart: the file may only have been in use.
+    fn take_out(&mut self, at: Instant) -> Vec<Failure> {
+        self.tried = Some(at);
+        let failed: Vec<Failure> = ALL
+            .into_iter()
+            .flat_map(|a| computer::remove(&self.settings, a).failed)
+            .collect();
+        if failed.is_empty() {
+            self.left = false;
+            // Not kept, the next start looks once more and finds nothing.
+            let _ = self.keep(false, false);
+        }
+        failed
     }
 
     pub fn round(&mut self) -> Vec<View> {
@@ -194,6 +223,9 @@ impl Watch {
 
     fn look(&mut self, found: &[Found], now: u64, at: Instant) -> Vec<View> {
         let programs = self.programs();
+        if self.left && self.tried.is_none_or(|t| at.duration_since(t) >= CHECK) {
+            self.take_out(at);
+        }
         let views = found
             .iter()
             .map(|f| {
@@ -543,17 +575,31 @@ pub mod tests {
         dir.programs("app", "one");
         let mut watch = dir.watch();
         watch.look(&[found(CLAUDE, &[])], 100, Instant::now());
-        let broken = fs::read_to_string(dir.hooks()).unwrap() + "{ sk-private";
-        fs::write(dir.hooks(), &broken).unwrap();
+        let good = fs::read_to_string(dir.hooks()).unwrap();
+        let server = dir.0.join("home/.claude.json");
+        let good_server = fs::read_to_string(&server).unwrap();
+        fs::write(dir.hooks(), good.clone() + "{ sk-private").unwrap();
+        fs::write(&server, good_server.clone() + "{ sk-private").unwrap();
         let e = watch.turn(false).unwrap_err();
-        assert!(
-            e.message.contains("out of ~/.claude/settings.json: "),
-            "{}",
-            e.message
-        );
+        // Every file, not only the first.
+        for file in ["~/.claude/settings.json: ", "~/.claude.json: "] {
+            assert!(e.message.contains(file), "{}", e.message);
+        }
         assert!(!e.message.contains("private"));
-        assert_eq!(fs::read_to_string(dir.hooks()).unwrap(), broken);
         assert!(!watch.is_on().unwrap());
+
+        // Once a file can be changed, ours goes by itself: while the app runs, and after a restart.
+        let quiet = [found(CLAUDE, &[])];
+        let later = Instant::now() + CHECK;
+        fs::write(dir.hooks(), good).unwrap();
+        watch.look(&quiet, 200, later);
+        assert!(!computer::has_hook(&watch.settings, CLAUDE));
+        fs::write(&server, good_server).unwrap();
+        dir.untouched().look(&quiet, 300, later);
+        let text = fs::read_to_string(&server).unwrap();
+        assert!(!text.contains("locksmith-mcp"), "{text}");
+        // Done: what is added by hand from here on is not ours to take.
+        assert!(!dir.untouched().left);
 
         // A choice that cannot be kept changes nothing.
         let dir = Folder::new();

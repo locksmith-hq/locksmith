@@ -100,6 +100,8 @@ pub async fn callback(
     // auth.sign_in (ls-flows): the issuer or the store failing is a failure, a used or forged
     // code a refusal.
     let flow = ls_flows::catalog::AUTH_SIGN_IN.start();
+    // A test of a connection ended at the issuer: a refusal like any other, with a reason of its own.
+    let mut failed_test = false;
     let result = async {
         if q.error.is_some() {
             if let Some(st) = q.state.as_deref()
@@ -111,10 +113,7 @@ pub async fn callback(
                     .test_failed(state.db(), &provider, q.error_description.as_deref())
                     .await?
             {
-                let mut r = redirect("/?sign_in=test-failed");
-                r.headers_mut()
-                    .append(header::SET_COOKIE, clear_sign_in_cookie());
-                return Ok(r);
+                failed_test = true;
             }
             return Err(ApiError::validation(
                 "The sign-in did not finish. Sign in again.",
@@ -214,6 +213,7 @@ pub async fn callback(
             crate::problem::Kind::EmailVerificationRequired => "email-unverified",
             crate::problem::Kind::AccountSuspended => "suspended",
             crate::problem::Kind::SignInTest => "tested",
+            _ if failed_test => "test-failed",
             _ => "failed",
         };
         let mut r = redirect(&format!("/?sign_in={reason}"));

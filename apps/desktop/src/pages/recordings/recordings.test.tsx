@@ -128,6 +128,8 @@ let asked: string[];
 let marks: string[];
 let marksFail: boolean;
 let looked: Record<string, string>[];
+/** When nothing was recorded. */
+let pauses: { from: number; to: number }[];
 let found: Array<typeof complete & { matches?: { kind: string; body: string; times: number }[] }> | undefined;
 
 beforeEach(() => {
@@ -155,6 +157,7 @@ beforeEach(() => {
   asked = [];
   looked = [];
   found = undefined;
+  pauses = [];
   localStorage.clear();
   marks = [];
   marksFail = false;
@@ -179,6 +182,7 @@ beforeEach(() => {
       return told(recordings.slice(from, from + 200));
     }
     if (command === "plugin:recordings|recorder_here") return here;
+    if (command === "plugin:recordings|recorder_pauses") return pauses;
     if (command === "plugin:recordings|recorder_late") {
       if (late === undefined) throw new Error("no such command");
       return late;
@@ -2351,4 +2355,24 @@ test("a program that began before the page goes by its name, and is no command t
   const list = await box.findByRole("list", { name: "Commands" });
   expect(list).toHaveTextContent(/^node, started earlier/);
   expect(within(list).queryByRole("button", { name: /Copy command/ })).not.toBeInTheDocument();
+});
+
+test("tells between which recordings nothing was recorded, and not in what a search found", async () => {
+  recordings = [
+    { ...complete, id: "rec_new", last_at: "2026-05-12T12:00:00Z" },
+    { ...complete, id: "rec_old", last_at: "2026-05-12T08:00:00Z" },
+  ];
+  const ms = (time: string) => Date.parse(`2026-05-12T${time}Z`);
+  pauses = [
+    { from: ms("09:00:00"), to: ms("10:00:00") },
+    { from: ms("13:00:00"), to: ms("14:00:00") },
+    // Before all that is shown.
+    { from: ms("07:00:00"), to: ms("07:30:00") },
+  ];
+  render(<Page go={() => {}} />);
+  await waitFor(() => expect(screen.getAllByText("Locksmith was closed.", { exact: false })).toHaveLength(2));
+  const rows = screen.getAllByRole("row").map((r) => /Not recorded/.test(r.textContent!));
+  expect(rows).toEqual([false, true, false, true, false]);
+  await userEvent.type(screen.getByRole("searchbox"), "a");
+  await waitFor(() => expect(screen.queryByText(/Not recorded/)).not.toBeInTheDocument());
 });

@@ -26,6 +26,7 @@ static RUNS: AtomicBool = AtomicBool::new(false);
 
 /// Follows the recorder, unless it is followed already.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
+    super::open::start();
     if RUNS.swap(true, Ordering::AcqRel) {
         return;
     }

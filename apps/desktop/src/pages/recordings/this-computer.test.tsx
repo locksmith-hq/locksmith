@@ -15,6 +15,8 @@ let then: Here;
 let hereFails: string;
 /** What it answers when the computer is recorded and secret files are not blocked. */
 let notBlocked: string | null;
+/** Whether it goes on after the user quits the app. */
+let afterQuit: { on: boolean; locked: boolean } | null;
 /** The command calls the mock saw, newest last, so a test can assert what the page asked for. */
 let calls: Array<{ command: string; args?: unknown }>;
 
@@ -24,12 +26,14 @@ beforeEach(() => {
   then = { state: "on", current: true, id: "rcc_1", sends: true, blocks: null };
   hereFails = "";
   notBlocked = null;
+  afterQuit = null;
   calls = [];
   localStorage.clear();
   mockApp((command: string, args?: unknown) => {
     calls.push({ command, args });
     if (command === "plugin:recordings|recordings_list") return { token: "1", order: [], rows: {} };
     if (command === "plugin:recordings|recorder_here") return here;
+    if (command === "plugin:recordings|recorder_after_quit") return afterQuit;
     if (command.startsWith("plugin:recordings|recorder_here_")) {
       if (hereFails) throw { kind: "denied", message: hereFails };
       if (/_(on|update)$/.test(command)) here = then;
@@ -391,4 +395,19 @@ test("turning Agent Audit off says that it ends the blocking", async () => {
   await user.click(await screen.findByRole("button", { name: "Actions for this computer" }));
   await user.click(await screen.findByRole("menuitem", { name: "Turn off" }));
   expect(await screen.findByRole("alertdialog")).toHaveTextContent("Agents can read secret files again.");
+});
+
+test("says so when recording ends with the app", async () => {
+  features = [];
+  here = { state: "on", current: true, id: null, sends: false, blocks: null };
+  afterQuit = { on: false, locked: false };
+  render(<Page go={() => {}} />);
+  expect(await screen.findByText(/This computer is recorded while Locksmith is open\./)).toBeInTheDocument();
+});
+
+test("the banner tells the app whether the plan keeps recordings", async () => {
+  render(<Banner page="home" />);
+  await waitFor(() =>
+    expect(calls).toContainEqual({ command: "plugin:recordings|recorder_after_quit", args: { always: true } }),
+  );
 });

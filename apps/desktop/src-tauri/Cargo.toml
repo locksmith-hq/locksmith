@@ -55,6 +55,10 @@ keyring = { version = "3.6", default-features = false, features = ["apple-native
 
 # Asking the system for proof that the user is there (`src/presence`).
 [target.'cfg(target_os = "macos")'.dependencies]
+# Quit in the Dock (src/quit/mac.rs). Tauri brings the same ones.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSRunningApplication"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-services", "NSAppleEventDescriptor", "NSAppleEventManager", "NSString", "NSURL"] }
 robius-authentication = "0.3.1"
 # The server a company set (`src/managed.rs`); Tauri already builds it.
 plist = { version = "1", default-features = false }

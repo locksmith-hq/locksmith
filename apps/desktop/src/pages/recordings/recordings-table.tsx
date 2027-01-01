@@ -6,7 +6,8 @@ import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { PagerBar } from "@locksmith-hq/ui/pager-bar";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { CircleAlert, FilePen, Globe, KeyRound, Send, Terminal, type LucideIcon } from "lucide-react";
+import { CircleAlert, CircleDashed, FilePen, Globe, KeyRound, Send, Terminal, type LucideIcon } from "lucide-react";
+import { pausesAbove, saidOf, type Pause } from "./pauses";
 import type { Conversation, Part } from "./recordings-conversations";
 import { plain } from "./recordings-model";
 import { home, nameOf } from "./recordings-moments";
@@ -139,6 +140,20 @@ const ROOM = {
   alone: { activity: "@max-[860px]:hidden", duration: "@max-[740px]:hidden" },
 };
 
+/** Where nothing was recorded, because the user had quit the app. */
+const PausedRow = ({ pauses }: { pauses: Pause[] }) => (
+  <TableRow className="bg-muted/50 hover:bg-muted/50">
+    <TableCell colSpan={7} className="py-2.5 text-[13px] whitespace-normal text-muted-foreground">
+      <span className="flex items-center gap-2.5">
+        <CircleDashed className="mx-0.5 size-4 flex-none" aria-hidden="true" />
+        <span>
+          <span className="font-medium text-foreground">{saidOf(pauses)}</span> Locksmith was closed.
+        </span>
+      </span>
+    </TableCell>
+  </TableRow>
+);
+
 export interface RecordingsTableProps<R extends Listed> {
   /** All that are loaded. The one that was active last comes first, unless they are `ordered` already. */
   rows: Conversation<R>[];
@@ -154,6 +169,8 @@ export interface RecordingsTableProps<R extends Listed> {
   machine?: { label: string; name: (r: Conversation<R>) => string; user?: (r: Conversation<R>) => string };
   /** What the rows are, in the plural, below a long table. */
   noun?: string;
+  /** The times in which nothing was recorded, which stand among the rows. */
+  pauses?: Pause[];
 }
 
 export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
@@ -167,6 +184,7 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
   // A filter can leave fewer pages than the one that was open.
   const page = Math.min(at.page, pages);
   const shown = rows.slice((page - 1) * at.size, page * at.size);
+  const paused = useMemo(() => pausesAbove(rows, p.pauses), [rows, p.pauses]);
   const room = ROOM[machine ? "machine" : "alone"];
   const press = (e: MouseEvent<HTMLElement>, r: Conversation<R>) => {
     // What is in the row does something of its own, and a text that is being selected is no press.
@@ -213,7 +231,7 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
               r.matches?.[0] && <MatchLine key="match" m={r.matches[0]} />,
             ].filter(Boolean);
             const look = "line-clamp-2 text-left font-medium whitespace-normal wrap-anywhere";
-            return (
+            const row = (
               <TableRow key={r.key} data-row={r.key} className="cursor-pointer" onClick={(e) => press(e, r)}>
                 <TableCell>
                   <div className={`flex min-w-44 gap-2.5 ${under.length ? "items-start" : "items-center"}`}>
@@ -273,6 +291,8 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
                 </TableCell>
               </TableRow>
             );
+            const before = paused.get(r.key);
+            return before ? [<PausedRow key={`${r.key} paused`} pauses={before} />, row] : row;
           })}
         </TableBody>
       </Table>

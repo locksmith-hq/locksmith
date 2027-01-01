@@ -70,6 +70,18 @@ pub const APP_FILES: [&str; 3] = [
 /// Where the recorder was on macOS before it had an app.
 const FORMER: &str = "/Library/PrivilegedHelperTools/locksmith-agent-audit";
 
+/// Where the recorder on Linux says that nothing is recorded because the user quit the app.
+const PAUSED: &str = "/run/locksmith-agent-audit/paused";
+/// Starts the recorder on Linux with the first question of the app, once the user chose that it ends at Quit.
+#[cfg(target_os = "linux")]
+const SOCKET_UNIT: &str = "/etc/systemd/system/locksmith-agent-audit.socket";
+
+/// Where the app asks (`local.rs`).
+pub const SOCKET_LINUX: &str = "/run/locksmith-agent-audit/recordings.sock";
+pub const SOCKET_MACOS: &str = "/var/run/locksmith-agent-audit.sock";
+/// What the recorder on Linux ends with when the user quit the app, so that systemd does not start it again.
+pub const ENDED: u8 = 77;
+
 /// What macOS calls the permission it needs, in the error and in the settings.
 pub const ACCESS: &str = "Full Disk Access";
 
@@ -82,6 +94,18 @@ pub enum State {
     /// macOS waits for a person to allow it. It tries again by itself, so allowing it is all there is to do.
     NeedsAccess,
     NotRunning,
+    /// The user quit the app and chose that nothing is recorded then. It starts when the app opens.
+    Paused,
+}
+
+/// Said by the recorder before it ends because the user quit the app.
+#[cfg(unix)]
+pub fn say_paused() {
+    use std::os::unix::fs::PermissionsExt;
+    let at = if HERE == System::MacOs { SAYS } else { PAUSED };
+    let _ = std::fs::write(at, "paused");
+    // Everybody may ask, and what the service writes is only root's otherwise.
+    let _ = std::fs::set_permissions(at, PermissionsExt::from_mode(0o644));
 }
 
 /// Said by the recorder: it records, or why it cannot.
@@ -92,6 +116,8 @@ pub fn say(problem: Option<&str>) {
     }
     if HERE == System::MacOs {
         let _ = say_at(Path::new(SAYS), problem);
+    } else {
+        let _ = std::fs::remove_file(PAUSED);
     }
 }
 
@@ -113,6 +139,7 @@ fn word(problem: Option<&str>) -> &'static str {
 /// `started`: the system started it. `said`: what it last said, where that counts.
 fn state(installed: bool, started: bool, said: Option<&str>) -> State {
     match (installed, started, said) {
+        (true, _, Some("paused")) => State::Paused,
         (_, true, None | Some("on")) => State::On,
         (_, true, Some("access")) => State::NeedsAccess,
         (false, false, _) => State::Off,
@@ -163,6 +190,159 @@ fn program(on: System) -> PathBuf {
             r"{}\Locksmith\locksmith-agent-audit.exe",
             std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into())
         )),
+    }
+}
+
+/// The settings of a service that may end when the user quits the app, and is started when the app opens. `app`: macOS
+/// tells when this one is removed, so that the recorder leaves too (`leave.rs`). One that was made so already stays.
+#[cfg(any(test, unix))]
+fn that_ends(on: System, text: &str, app: Option<&Path>) -> String {
+    match on {
+        System::Linux if !text.contains("RestartPreventExitStatus=") => text
+            .replace(
+                "Restart=always\n",
+                &format!(
+                    "Restart=always\nRestartPreventExitStatus={ENDED}\nSuccessExitStatus={ENDED}\n"
+                ),
+            )
+            // The socket is in there, and must be when nothing runs.
+            .replace(RUNTIME, &format!("{RUNTIME}RuntimeDirectoryPreserve=yes\n")),
+        System::MacOs => {
+            let watch = app.map_or(String::new(), |a| {
+                format!(
+                    "<key>WatchPaths</key><array><string>{}</string></array>\n",
+                    xml(&a.display().to_string())
+                )
+            });
+            let mode = 0o666;
+            text.replace(
+                "<key>KeepAlive</key><true/>\n",
+                &format!(
+                    "<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n\
+                     <key>Sockets</key><dict><key>Recordings</key><dict><key>SockPathName</key><string>{SOCKET_MACOS}</string>\
+                     <key>SockPathMode</key><integer>{mode}</integer></dict></dict>\n{watch}"
+                ),
+            )
+        }
+        _ => text.into(),
+    }
+}
+
+/// The same for the one installed here, when the user chose that.
+#[cfg(unix)]
+fn as_chosen(place: &crate::place::Place, text: String) -> String {
+    if !crate::quit::chosen(&place.recordings()) {
+        return text;
+    }
+    #[cfg(target_os = "macos")]
+    let app = crate::leave::known_app();
+    #[cfg(not(target_os = "macos"))]
+    let app: Option<PathBuf> = None;
+    that_ends(HERE, &text, app.as_deref())
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn socket_unit() -> String {
+    format!(
+        "[Unit]\nDescription=Starts Locksmith Agent Audit when the Locksmith app opens\n\n[Socket]\nListenStream={SOCKET_LINUX}\n\
+         SocketMode=0666\nDirectoryMode=0755\n\n[Install]\nWantedBy=sockets.target\n"
+    )
+}
+
+/// Whether the recorder ends when the user quits the app (`quit.rs`). It is started again for that, and goes on in new
+/// recordings. To go on after Quit needs no other service: such a one only ends when it is chosen.
+#[cfg(unix)]
+pub fn after_quit(place: &crate::place::Place, stop: bool) -> Result<(), Fail> {
+    use crate::quit;
+    need_admin()?;
+    let p = plan(HERE, &[]);
+    if place.given().is_some() || !p.file.exists() {
+        return Err("the always-on recorder is not installed as a service".into());
+    }
+    let folder = place.prepare()?;
+    let paused = quit::is_paused(&folder);
+    if stop && quit::after(&folder) == quit::After::Locked {
+        return Err(
+            "a server gets the recordings of this computer, so it is always recorded".into(),
+        );
+    }
+    if !stop {
+        quit::keep(&folder)?;
+        if paused {
+            again(&p)?;
+        }
+        println!("Agents are recorded also after the user quits Locksmith.");
+        return Ok(());
+    }
+    quit::stop(&folder)?;
+    let was = std::fs::read_to_string(&p.file)?;
+    let now = as_chosen(place, with_runtime(&was));
+    let now_differs = now != was;
+    let done = if !now_differs {
+        Ok(())
+    } else {
+        std::fs::write(&p.file, now)
+            .map_err(Fail::from)
+            .and_then(|()| lend_socket())
+            .and_then(|()| again(&p))
+    };
+    if done.is_err() {
+        // As it was before: it never ends then, and it runs.
+        let _ = quit::keep(&folder);
+        if now_differs {
+            let _ = std::fs::write(&p.file, &was);
+            take_socket();
+            let _ = again(&p);
+        }
+    }
+    done?;
+    println!("Nothing is recorded from when the user quits Locksmith until it opens.");
+    Ok(())
+}
+
+#[cfg(unix)]
+fn again(p: &Plan) -> Result<(), Fail> {
+    for l in &p.stop {
+        let _ = call(l);
+    }
+    in_the_end(|| p.start.iter().try_for_each(call), Duration::from_secs(2))
+}
+
+/// From now on systemd keeps the socket, which it only takes while the recorder does not run.
+#[cfg(target_os = "linux")]
+fn lend_socket() -> Result<(), Fail> {
+    std::fs::write(SOCKET_UNIT, socket_unit())?;
+    for l in [
+        "systemctl daemon-reload",
+        "systemctl stop locksmith-agent-audit.service",
+        "systemctl enable --now locksmith-agent-audit.socket",
+    ] {
+        run(&l.split(' ').map(str::to_owned).collect::<Vec<_>>())?;
+    }
+    Ok(())
+}
+
+/// launchd makes it with the service.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn lend_socket() -> Result<(), Fail> {
+    Ok(())
+}
+
+/// Who installs it the next time is asked anew.
+#[cfg(unix)]
+fn forget_choice(place: &crate::place::Place) {
+    crate::quit::forget(&place.recordings());
+}
+
+/// systemd keeps the socket no more. Without this it starts the recorder for the next question.
+#[cfg(unix)]
+fn take_socket() {
+    #[cfg(target_os = "linux")]
+    if Path::new(SOCKET_UNIT).exists() {
+        let l = "systemctl disable --now locksmith-agent-audit.socket";
+        let _ = run(&l.split(' ').map(str::to_owned).collect::<Vec<_>>());
+        let _ = std::fs::remove_file(SOCKET_UNIT);
+        let _ = run(&["systemctl".into(), "daemon-reload".into()]);
     }
 }
 
@@ -488,10 +668,10 @@ fn install_with(place: &crate::place::Place, options: &[String]) -> Result<(), F
     #[cfg(target_os = "macos")]
     crate::leave::came_with(&std::env::current_exe()?);
     let sends = crate::send::Server::read(&place.recordings()).is_some();
-    std::fs::write(
-        &p.file,
-        with_network(&p.text, sends || HERE != System::Linux),
-    )?;
+    let text = with_network(&p.text, sends || HERE != System::Linux);
+    #[cfg(unix)]
+    let text = as_chosen(place, text);
+    std::fs::write(&p.file, text)?;
     // What an earlier one said is not about this one.
     let _ = std::fs::remove_file(SAYS);
     p.start.iter().try_for_each(|l| call(l))?;
@@ -643,6 +823,9 @@ pub fn uninstall(place: &crate::place::Place, more: &dyn Beside) -> Result<(), F
     if !p.file.exists() {
         return Err("it is not installed".into());
     }
+    // First, because the app is open and asks again as soon as it is cut off.
+    #[cfg(unix)]
+    take_socket();
     for l in &p.remove {
         // One that does not run cannot be stopped, and is still removed.
         if let Err(e) = call(l) {
@@ -652,6 +835,8 @@ pub fn uninstall(place: &crate::place::Place, more: &dyn Beside) -> Result<(), F
     crate::hook::for_nobody(Path::new("/"));
     std::fs::remove_file(&p.file)?;
     let _ = std::fs::remove_file(SAYS);
+    #[cfg(unix)]
+    forget_choice(place);
     // Windows does not remove a program that runs. The recorder needs a moment to end, and this may be the same program.
     let mut gone = std::fs::remove_file(program(HERE));
     for _ in 0..50 {
@@ -678,7 +863,10 @@ pub fn uninstall(place: &crate::place::Place, more: &dyn Beside) -> Result<(), F
 pub fn status(place: &crate::place::Place, as_data: bool) -> Result<(), Fail> {
     let there = installed();
     let installed = there.is_some();
-    let said = (HERE == System::MacOs).then(|| std::fs::read_to_string(SAYS).unwrap_or_default());
+    let said = match HERE {
+        System::MacOs => Some(std::fs::read_to_string(SAYS).unwrap_or_default()),
+        _ => std::fs::read_to_string(PAUSED).ok(),
+    };
     #[cfg(target_os = "linux")]
     let kept = crate::start::keeper().is_some();
     #[cfg(not(target_os = "linux"))]
@@ -747,6 +935,7 @@ fn words(state: State) -> &'static str {
             "NOT RECORDING: allow Locksmith in System Settings, Privacy & Security, Full Disk Access. It starts by itself then."
         }
         State::NotRunning => "Installed, but not running.",
+        State::Paused => "Paused: the user quit Locksmith. It records again when the app opens.",
         State::Off => "Off. `locksmith-agent-audit install` turns it on.",
     }
 }
@@ -829,6 +1018,36 @@ mod tests {
     }
 
     #[test]
+    fn a_service_that_ends_at_quit_is_started_by_the_app_and_an_update_keeps_it_so() {
+        let unit = plan(System::Linux, &[]).text;
+        let ends = that_ends(System::Linux, &unit, None);
+        assert!(ends.contains("Restart=always\nRestartPreventExitStatus=77\n"));
+        assert!(ends.contains("RuntimeDirectoryPreserve=yes\n"));
+        assert_eq!(that_ends(System::Linux, &ends, None), ends);
+        assert_eq!(with_runtime(&ends), ends);
+        assert_eq!(with_network(&with_network(&ends, true), false), ends);
+        assert!(socket_unit().contains(SOCKET_LINUX));
+
+        let to = program(System::MacOs);
+        let app = Path::new("/Applications/A & B/Locksmith.app");
+        let ends = that_ends(System::MacOs, &plist(&to, &[]), Some(app));
+        for has in [
+            "<key>SuccessfulExit</key><false/>",
+            SOCKET_MACOS,
+            "<string>/Applications/A &amp; B/Locksmith.app</string>",
+            "<key>RunAtLoad</key><true/>",
+        ] {
+            assert!(ends.contains(has), "{has}");
+        }
+        assert_eq!(
+            moved(&that_ends(System::MacOs, &ends, Some(app)), &to),
+            ends
+        );
+        assert!(!that_ends(System::MacOs, &plist(&to, &[]), None).contains("WatchPaths"));
+        assert_eq!(that_ends(System::Windows, "[]", None), "[]");
+    }
+
+    #[test]
     fn it_has_no_network_until_it_sends() {
         let unit = plan(System::Linux, &[]).text;
         assert!(unit.contains(NO_NETWORK) && with_network(&unit, false) == unit);
@@ -874,6 +1093,10 @@ mod tests {
             (true, true, Some(""), State::NotRunning, "Installed"),
             (true, false, Some("on"), State::NotRunning, "Installed"),
             (false, false, None, State::Off, "Off"),
+            // The user quit the app. macOS says that it started such a one, and systemd that it did not.
+            (true, true, Some("paused"), State::Paused, "Paused"),
+            (true, false, Some("paused"), State::Paused, "Paused"),
+            (false, false, Some("paused"), State::Off, "Off"),
         ] {
             let s = state(installed, started, said);
             assert_eq!(s, is);

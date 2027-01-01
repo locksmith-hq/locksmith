@@ -103,6 +103,7 @@ import { Overloaded } from "./late";
 import { filesChanged, filesRead, folderOf, type Step } from "./recordings-steps";
 import { SECRETS, STATUS, isAmong, isIdle, isIn, type State } from "./recordings-state";
 import { Secrets, happenedIn, type Happened } from "./secrets";
+import { readAfterQuit, usePauses } from "./after-quit";
 import { ThisComputer, TopBanner, useHere } from "./this-computer";
 import { Times } from "./times";
 
@@ -907,6 +908,9 @@ const OlderActions = ({ loading, left, onClick }: { loading: boolean; left: bool
   </div>
 );
 
+/** Whether the plan keeps recordings on the server, for Settings. Undefined until that is known. */
+export const usePlanKeeps = () => useRead(entitled, [], PLAN_NOW).data;
+
 /** The agent whose recordings were asked for on another page, until this page opens. */
 let wanted = "";
 /** What the app calls some agents, and the recorder calls them. */
@@ -1152,6 +1156,7 @@ export function Page({ go }: { go: (page: string) => void }) {
   }, [typed, words]);
   const plan = useRead(entitled, [], PLAN_NOW);
   const here = useHere();
+  const pauses = usePauses(here.data?.state);
   // A status changes with every moment, so it is picked here: the server is not asked for it.
   const sent = useMemo(() => {
     const { status: _, ...rest } = picks;
@@ -1298,6 +1303,8 @@ export function Page({ go }: { go: (page: string) => void }) {
           <RecordingsTable
             rows={rows}
             ordered
+            // Among what a search found they would say nothing.
+            pauses={searching ? undefined : pauses}
             at={at}
             onAt={setAt}
             when={(ms) => <TimeStamp at={ms} />}
@@ -1480,6 +1487,11 @@ function Asks({ page }: { page: string }) {
   // It stays while the user moves between pages, so it looks again on each.
   const { again } = here;
   useEffect(again, [page, again]);
+  const always = plan.data;
+  useEffect(() => {
+    // So that Rust knows it when the user quits.
+    if (always !== undefined) readAfterQuit(always).catch(() => {});
+  }, [always]);
   return plan.data === undefined ? null : <TopBanner here={here} free={!plan.data} />;
 }
 

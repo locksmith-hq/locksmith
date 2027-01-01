@@ -127,7 +127,9 @@ impl Known {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{agent_did, came_with, cannot_record, handled, shipped, start};
+pub use mac::{
+    agent_did, came_with, cannot_record, handled, known_app, shipped, start, while_paused,
+};
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -159,6 +161,32 @@ mod mac {
         let program = program.canonicalize().unwrap_or_else(|_| program.into());
         if let Err(e) = known().set(app_around(&program)) {
             eprintln!("The recorder will not leave with the app: {e}");
+        }
+    }
+
+    /// The app this recorder came with.
+    pub fn known_app() -> Option<PathBuf> {
+        known().app()
+    }
+
+    /// Nothing is recorded, because the user quit the app. When the app is gone too, the recorder leaves, after the same
+    /// while: there is no recording that an agent could end so. True when it does.
+    pub fn while_paused() -> bool {
+        let known = known();
+        if known.app().is_none_or(|app| app.exists()) {
+            return false;
+        }
+        let _ = std::fs::remove_file(known.0.join(Known::BY_AGENT));
+        known.mark(Known::MISSED);
+        loop {
+            match known.then() {
+                Some(Then::Leave(wait)) if wait.is_zero() => {
+                    go();
+                    return true;
+                }
+                Some(Then::Leave(wait)) => std::thread::sleep(wait.min(Duration::from_secs(1))),
+                _ => return false,
+            }
         }
     }
 

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "quit",
+  "description": "The message at the first Quit: whether the choice is the user's, and its three buttons.",
+  "windows": ["quit"],
+  "permissions": ["quit:default", "recordings:allow-recorder-after-quit"]
+}

@@ -105,6 +105,11 @@ pub fn stop_when_asked() {
     }
 }
 
+/// The same, asked for by the recorder itself.
+pub fn stop_now() {
+    STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn asked_to_stop() -> bool {
     STOP.load(std::sync::atomic::Ordering::Relaxed)
 }

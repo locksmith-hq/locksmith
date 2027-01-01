@@ -25,6 +25,8 @@ mod local;
 mod ours;
 mod pack;
 pub mod place;
+#[cfg(unix)]
+mod quit;
 mod read;
 pub mod record;
 #[cfg(any(test, target_os = "macos"))]
@@ -65,6 +67,7 @@ Record (needs administrator rights):
   locksmith-agent-audit update                            replace the installed one with this one
   locksmith-agent-audit uninstall                         stop doing it; recordings stay
   locksmith-agent-audit status                            whether that is on
+  locksmith-agent-audit after-quit stop|keep              whether it ends when the user quits the Locksmith app
   With run, watch, install and start:
     --names-only      only names, commands and addresses, not what files and connections held
     --days N          delete recordings after N days (30)
@@ -244,6 +247,10 @@ pub fn run(mut args: Vec<String>, more: &dyn Beside) -> Result<ExitCode, Fail> {
             service::install(&place, &agents, keep)?;
             too(more, &given);
             Ok(ExitCode::SUCCESS)
+        }
+        #[cfg(unix)]
+        (["after-quit", what @ ("stop" | "keep")], None) => {
+            service::after_quit(&place, *what == "stop").map(done)
         }
         (["status"], None) => service::status(&place, as_data).map(done),
         (["connect", url], None) => send::connect(&place, url, token.as_deref()).map(done),

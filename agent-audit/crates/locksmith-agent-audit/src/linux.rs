@@ -25,8 +25,8 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 pub use unix::name_of;
 pub use unix::{
-    asked_to_stop, held, leave_interrupts_to_the_agent, start_held, still_working, stop_when_asked,
-    tell_service, uid_of,
+    asked_to_stop, held, leave_interrupts_to_the_agent, start_held, still_working, stop_now,
+    stop_when_asked, tell_service, uid_of,
 };
 
 static KERNEL_PART: &[u8] =
@@ -875,6 +875,10 @@ pub fn record(
                 sink.end(root, 0);
             }
             last_tidy = Instant::now();
+        }
+        let of_an_agent = |pid| trees.alive.values().any(|a| a.contains(&pid));
+        if one.is_none() && sink.quits(!trees.alive.is_empty(), of_an_agent) {
+            unix::stop_now();
         }
         if let Some(root) = one {
             let left = trees.alive.get(&root).map_or(0, HashSet::len);

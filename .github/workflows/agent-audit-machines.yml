@@ -78,6 +78,9 @@ jobs:
       - name: The always-on recorder, turned on and off (macOS)
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: agent-audit/tests/machine/annotate.sh agent-audit/tests/machine/macos-service.sh
+      - name: The recorder ends at Quit and starts with the app, when the user chose that
+        if: ${{ !cancelled() && runner.os != 'Windows' }}
+        run: agent-audit/tests/machine/annotate.sh agent-audit/tests/machine/after-quit.sh
       # Builds the recorder once more, with a certificate of this test. Before the long ones, so that it is known soon.
       - name: Our own app, and programs that say they are it (macOS)
         if: ${{ !cancelled() && runner.os == 'macOS' }}

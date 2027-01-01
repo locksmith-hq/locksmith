@@ -20,7 +20,9 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 pub use unix::name_of;
-pub use unix::{held, leave_interrupts_to_the_agent, start_held};
+pub use unix::{
+    asked_to_stop, held, leave_interrupts_to_the_agent, start_held, stop_now, stop_when_asked,
+};
 
 /// A tool that is stopped when the recorder ends.
 struct Tool(Child);
@@ -214,6 +216,22 @@ fn info(pid: u32) -> Option<libc::proc_bsdinfo> {
         )
     };
     (got == size).then_some(info)
+}
+
+/// The file of the program that a process runs.
+pub fn program_of(pid: u32) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut to = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: the system writes at most as many bytes as it is told, which `to` has.
+    let n = unsafe {
+        libc::proc_pidpath(
+            i32::try_from(pid).ok()?,
+            to.as_mut_ptr().cast(),
+            to.len() as u32,
+        )
+    };
+    let path = to.get(..usize::try_from(n).ok()?)?;
+    (!path.is_empty()).then(|| std::ffi::OsStr::from_bytes(path).into())
 }
 
 /// The files that a program has open to write to.

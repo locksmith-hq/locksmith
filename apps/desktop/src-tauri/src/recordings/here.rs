@@ -29,6 +29,9 @@ const MAC: bool = cfg!(target_os = "macos");
 /// Tells macOS about an app that was put somewhere by a program.
 const REGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 
+/// What the recorder is while the app is closed, when the user chose that (`open.rs`).
+const PAUSED: &str = "paused";
+
 /// What the window learns of the recorder on this computer.
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Here {
@@ -114,7 +117,17 @@ pub async fn recorder_here<R: Runtime>(
         let Some(program) = shipped() else {
             return Ok(None);
         };
-        let s = status(&program)?;
+        let mut s = status(&program)?;
+        if s.state == PAUSED {
+            // The user had quit the app, and the system starts the recorder now that it is open.
+            super::open::start();
+            settle(&program);
+            settle(&program);
+            s = status(&program)?;
+        }
+        if s.state == PAUSED {
+            s.state = "not_running".into();
+        }
         let view = session.view()?;
         Ok(Some(Here {
             sends: super::local::sends(),
@@ -334,9 +347,9 @@ fn status(program: &Path) -> Result<Status> {
 }
 
 /// The recorder needs a moment to say that it records, or that macOS does not let it.
-fn settle(program: &Path) {
+pub fn settle(program: &Path) {
     for _ in 0..20 {
-        if status(program).is_ok_and(|s| s.state != "not_running") {
+        if status(program).is_ok_and(|s| !matches!(s.state.as_str(), "not_running" | PAUSED)) {
             return;
         }
         std::thread::sleep(Duration::from_millis(500));
@@ -389,7 +402,7 @@ fn own_words(text: &str) -> Option<&str> {
 }
 
 /// What the administrator's command came to.
-fn said(out: &Output) -> Result<()> {
+pub fn said(out: &Output) -> Result<()> {
     said_or(out, failed)
 }
 

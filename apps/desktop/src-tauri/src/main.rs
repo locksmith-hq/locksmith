@@ -1,7 +1,7 @@
 //! The Locksmith desktop app: what agents do on this computer, and the user's answer when one asks.
 //!
 //! The window is a webview that holds no token and no secret. Everything it may do is a command below or in one of the
-//! parts (`agents`, `findings`, `panel`, `presence`, `recordings`, `sandbox`, `settings`), each a Tauri plugin in its own folder. Nothing secret is
+//! parts (`agents`, `findings`, `panel`, `presence`, `quit`, `recordings`, `sandbox`, `settings`), each a Tauri plugin in its own folder. Nothing secret is
 //! stored on this computer but the sign-in, in the OS keystore ([`session`]).
 
 // No console window on Windows release builds.
@@ -16,6 +16,7 @@ mod live;
 mod managed;
 mod panel;
 mod presence;
+mod quit;
 mod recordings;
 mod sandbox;
 mod session;
@@ -166,6 +167,7 @@ fn main() {
         .plugin(findings::init())
         .plugin(panel::init(open_page))
         .plugin(presence::init())
+        .plugin(quit::init(open_page))
         .plugin(recordings::init())
         .plugin(sandbox::init())
         .plugin(settings::init())
@@ -187,6 +189,7 @@ fn main() {
             if let Some(window) = app.get_webview_window("main") {
                 tray::focus_when_shown(&window)?;
             }
+            quit::start(handle)?;
             settings::first_run(handle);
             if !std::env::args().any(|a| a == settings::IN_MENU_BAR) {
                 tray::show_window(handle);

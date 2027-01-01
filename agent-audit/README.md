@@ -50,6 +50,13 @@ never what. It also hears when the Mac begins to tell events late, as one with t
 `late` answers by how many minutes (`src/late.rs`). So it needs no timer. What `run` records comes without such news, because
 `run` is a program of its own.
 
+The recorder goes on after the user quits the Locksmith app. `sudo locksmith-agent-audit after-quit stop` changes that
+(`src/quit.rs`): it then ends at Quit, once no agent runs, and the system starts it when the app opens, by the socket the app
+asks at. Nothing of it runs meanwhile, `status` says `paused`, and `pauses` answers when nothing was recorded. To go on again
+needs no password (`after-quit keep`), and a computer that sends its recordings to a server always goes on. Only what the app
+says on the connection it keeps (`open`, then `quit`) ends the recorder: an app that is killed, another program than the app,
+and an app that an agent opened do not.
+
 Beside the recordings is `index.sqlite` (`src/index.rs`), which the recorder writes from their lines: names of files and sites,
 commands, times, what was done with each temporary file that held a secret, and where in a recording each secret was last told
 of, never what a file or a connection held. The app asks it (`src/asked.rs`) for its list, a search, what became of secrets and
@@ -340,6 +347,11 @@ admins get an alert; the recorder calls once a day also when no agent works.
   no app. An app started with a library to load (`DYLD_...`) is not known as the app. With System Integrity Protection off a
   debugger could still get into it, so there the line is no proof. What the app sends is looked at like that of any other
   program.
+- Recording that ends at Quit (`after-quit stop`): an agent that makes another program press Quit in the app, such as one that
+  may control the screen, is not told apart from the user. An agent that stays open keeps the recorder running after Quit.
+  On Linux nothing signs the app. An app that has code from files that are not root's, sees other files than the computer's or
+  is held by a debugger is refused, and an agent that gets its code into the app in another way is not noticed. Some graphics
+  drivers put such code there too, and then the recorder goes on after Quit.
 - What Locksmith's own hook (`smith hook`) refuses is marked as blocked on every system. The hook writes it to `blocked.jsonl`
   beside the tool calls: names only, and the agent could write there too, so it is a note and no proof.
 - Session files were tried of the five agents in `tests/real-agents`. That of Cursor is read after samples of it, without the
@@ -395,7 +407,7 @@ It does so in each state that a computer can be in:
 | `hard` | One agent asks for the same command twice at once, the person runs the same program beside it, the agent uses a service that ran before, and somebody else runs a file later that the agent wrote |
 
 `.github/workflows/agent-audit-machines.yml` runs `linux.sh`, `windows.sh`, `macos.sh`, `macos-service.sh` (the always-on
-recorder) and `day.sh` on GitHub's Linux, Windows and four kinds of Mac, on each change here and once a week with the newest
+recorder), `after-quit.sh` (it ends at Quit and starts with the app) and `day.sh` on GitHub's Linux, Windows and four kinds of Mac, on each change here and once a week with the newest
 agents. The comparison is in the summary of each run.
 
 ## Licence

@@ -1370,6 +1370,19 @@
         ],
         "type": "object"
       },
+      "AgentHooks": {
+        "additionalProperties": false,
+        "description": "Whether every member's desktop app keeps agent hooks on.",
+        "properties": {
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "required"
+        ],
+        "type": "object"
+      },
       "AgentKind": {
         "description": "Whose agent it is (agent data model v2, DM-1).",
         "enum": [
@@ -12958,6 +12971,10 @@
       "OrgListItem": {
         "description": "One org of `GET /v1/orgs`.",
         "properties": {
+          "agent_hooks_required": {
+            "description": "The workspace keeps agent hooks on: the caller cannot turn them off in the desktop app.",
+            "type": "boolean"
+          },
           "id": {
             "description": "The org's public id: the value of `X-Locksmith-Org` that selects it.",
             "type": "string"
@@ -12973,7 +12990,8 @@
         "required": [
           "id",
           "name",
-          "role"
+          "role",
+          "agent_hooks_required"
         ],
         "type": "object"
       },
@@ -14047,6 +14065,10 @@
             "items": {
               "description": "One org of `GET /v1/orgs`.",
               "properties": {
+                "agent_hooks_required": {
+                  "description": "The workspace keeps agent hooks on: the caller cannot turn them off in the desktop app.",
+                  "type": "boolean"
+                },
                 "id": {
                   "description": "The org's public id: the value of `X-Locksmith-Org` that selects it.",
                   "type": "string"
@@ -14062,7 +14084,8 @@
               "required": [
                 "id",
                 "name",
-                "role"
+                "role",
+                "agent_hooks_required"
               ],
               "type": "object"
             },
@@ -42508,6 +42531,183 @@
         "summary": "Get the caller's org",
         "tags": [
           "orgs"
+        ]
+      }
+    },
+    "/v1/orgs/current/agent-hooks": {
+      "get": {
+        "operationId": "get_agent_hooks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentHooks"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Whether the workspace keeps agent hooks on",
+        "tags": [
+          "agents"
+        ]
+      },
+      "put": {
+        "description": "While `required` is set, the desktop app of every member adds Locksmith's hook and MCP server to the settings of the agents on their computer, and they cannot turn it off. Unset, each member's own choice counts again.",
+        "operationId": "set_agent_hooks",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentHooks"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentHooks"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Keep agent hooks on for every member, or leave it to each of them",
+        "tags": [
+          "agents"
         ]
       }
     },

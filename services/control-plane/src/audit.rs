@@ -1175,6 +1175,16 @@ pub fn api_key_settings_changed(actor: Actor, org_id: Uuid, on: bool, days: i64)
     )
 }
 
+/// `org.agent_hooks_changed`: whether the workspace keeps agent hooks on in every member's desktop app.
+pub fn org_agent_hooks_changed(actor: Actor, org_id: Uuid, on: bool) -> Event {
+    admin(
+        kind::ORG_AGENT_HOOKS_CHANGED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().code(attr::ENABLED, on_off(on)),
+    )
+}
+
 /// `org.agent_idle_changed`: after how many idle days an MCP client's agent sign-in ends (0: never).
 pub fn org_agent_idle_changed(actor: Actor, org_id: Uuid, days: i64) -> Event {
     admin(

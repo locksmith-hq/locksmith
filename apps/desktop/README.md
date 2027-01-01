@@ -174,6 +174,12 @@ has Locksmith's hook and MCP server in its own settings, an agent that is instal
 back. Off takes them out of every agent's settings; a file that cannot be changed is named, and tried again. The choice is in `hooks.json` in the app's data folder. An app from before
 there was a choice added the hooks without asking; where they still are, they stay and the switch is on.
 
+**A workspace can keep agent hooks on** (`src-tauri/src/agents/kept.rs`). Its owners and admins set that in the console under
+Agent Gateway > Policies. The app reads it from `GET /v1/orgs`, for all of the user's workspaces: while one asks for it the
+hooks are added without asking, the switch is locked and names the workspace, and Rust refuses to turn them off. What was last
+heard counts while the server cannot be reached. When no workspace asks any more, the user's own choice counts again. The app
+enforces this while it runs; somebody who administers the computer can still quit or remove the app.
+
 `recordings/guard.rs` turns the blocking of secret files on and off, where the recorder can do it.
 
 The app works without the recorder, and `scripts/desktop-package.sh` does not build it. `--program <file>` puts one beside the

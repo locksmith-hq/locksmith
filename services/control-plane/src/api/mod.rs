@@ -14,6 +14,7 @@ pub(crate) mod account_deletion;
 mod account_log;
 pub(crate) mod agent_approvals;
 mod agent_control;
+pub(crate) mod agent_hooks;
 mod agent_profiles;
 pub mod agent_reach;
 pub mod agent_sessions;
@@ -172,6 +173,7 @@ fn router_part_1() -> OpenApiRouter<AppState> {
             default_environments::get,
             default_environments::put
         ))
+        .routes(routes!(agent_hooks::get, agent_hooks::put))
         .routes(routes!(agent_sign_in::get, agent_sign_in::put))
         .routes(routes!(entitlements::get))
         .routes(routes!(permissions::mine))

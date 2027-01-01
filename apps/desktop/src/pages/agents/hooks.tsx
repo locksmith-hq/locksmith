@@ -9,9 +9,15 @@ import { call, messageOf, on as hear } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
 import { StepButton, YELLOW } from "../recordings/this-computer";
 
+export interface Hooks {
+  on: boolean;
+  /** The workspace that keeps them on: the user cannot turn them off. */
+  kept_by: string | null;
+}
+
 /** Fresh whenever Rust says so, which it also does when the choice changed. */
 function useHooks() {
-  const read = useRead(() => call<boolean>("plugin:agents|hooks"), []);
+  const read = useRead(() => call<Hooks>("plugin:agents|hooks"), []);
   const { again } = read;
   useEffect(() => hear("agents", again), [again]);
   return read;
@@ -24,7 +30,7 @@ export function HooksOff() {
   const { data, again } = useHooks();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
-  if (data !== false) return null;
+  if (data?.on !== false) return null;
   const turnOn = async () => {
     setFailed("");
     setBusy(true);
@@ -52,6 +58,7 @@ export function HooksOff() {
 /** In Settings. */
 export function AgentHooks({ run }: { run: (action: Promise<unknown>, then: () => void) => void }) {
   const { data, error, again } = useHooks();
+  const keeper = data?.kept_by;
   const set = (on: boolean) =>
     // Turned off, it can fail for one agent's file only: what the switch shows is asked again in any case.
     run(
@@ -66,15 +73,15 @@ export function AgentHooks({ run }: { run: (action: Promise<unknown>, then: () =
       title="Agent hooks"
       about={
         error ??
-        (data
-          ? "Locksmith's hook, which blocks reads of secret files, and its MCP server are in the settings of each agent here. Turning this off takes them out."
+        (data?.on
+          ? `${keeper ? `${keeper} keeps this on. ` : ""}Locksmith's hook, which blocks reads of secret files, and its MCP server are in the settings of each agent here.${keeper ? "" : " Turning this off takes them out."}`
           : "Adds Locksmith's hook, which blocks reads of secret files, and its MCP server to the settings of each agent here.")
       }
     >
       <Switch
         aria-label="Agent hooks"
-        checked={data ?? false}
-        disabled={data === undefined && !error}
+        checked={data?.on ?? false}
+        disabled={Boolean(keeper) || (data === undefined && !error)}
         onCheckedChange={set}
       />
     </SettingRow>

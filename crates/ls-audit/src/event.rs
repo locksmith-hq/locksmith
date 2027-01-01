@@ -544,6 +544,8 @@ pub mod kind {
     pub const ORG_AGENT_SIGN_IN_CHANGED: Code = Code::new("org.agent_sign_in_changed");
     /// An owner or admin changed after how many idle days an MCP client's agent sign-in ends (`days`, 0: off).
     pub const ORG_AGENT_IDLE_CHANGED: Code = Code::new("org.agent_idle_changed");
+    /// An owner or admin decided whether agent hooks stay on in every member's desktop app (`enabled`).
+    pub const ORG_AGENT_HOOKS_CHANGED: Code = Code::new("org.agent_hooks_changed");
     /// An API key was made, for a user or, when the target is one, a service account (`api_key_id`, `expires_at`).
     pub const API_KEY_CREATED: Code = Code::new("api_key.created");
     /// A user replaced their API key (`api_key_id`) with a new one (`new_api_key_id`).
@@ -859,6 +861,7 @@ pub mod kind {
         AGENT_SIGN_IN_ENDING,
         ORG_AGENT_SIGN_IN_CHANGED,
         ORG_AGENT_IDLE_CHANGED,
+        ORG_AGENT_HOOKS_CHANGED,
         API_KEY_CREATED,
         API_KEY_REPLACED,
         API_KEY_REVOKED,

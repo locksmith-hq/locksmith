@@ -1002,6 +1002,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "ask the manager first",
         include_str!("../migrations/0202_ask_the_manager_first.sql"),
     ),
+    (
+        203,
+        "agent hooks required",
+        include_str!("../migrations/0203_agent_hooks_required.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

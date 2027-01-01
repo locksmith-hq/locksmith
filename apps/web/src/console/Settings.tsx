@@ -66,6 +66,25 @@ export function Paid({ feature, action }: { feature: Feature; action: string }) 
   );
 }
 
+/**
+ * Single sign-on or SCIM provisioning on Authentication. A paid build may draw the whole row ("settings/<feature>/row"),
+ * so it can say how the connection stands; the open build, and a plan without the feature, say what it is for.
+ */
+function ProviderRow({ feature, title, about }: { feature: "sso" | "scim"; title: string; about: string }) {
+  const Row = paid.pages[`settings/${feature}/row`];
+  const badge = (
+    <>
+      <GateBadge feature={feature} /> <DocsLink topic={feature} />
+    </>
+  );
+  if (!useLocked(feature) && Row) return <Row title={title} about={about} badge={badge} />;
+  return (
+    <SettingRow title={title} about={about} badge={badge}>
+      <Paid feature={feature} action="Set up" />
+    </SettingRow>
+  );
+}
+
 /** Each setting by the name its row has, for the save bar. */
 const LABELS = {
   name: "workspace name",
@@ -372,32 +391,20 @@ export function Settings({
           {/* Company sign-in sits with the other sign-in settings: an admin looks for it under Authentication. */}
           {(opensSso || opensScim) && (
             <Card variant="panel" className="panel block" role="region" aria-labelledby="set-sso" id="sso">
-              <h2 id="set-sso">Single sign-on (SSO)</h2>
+              <h2 id="set-sso">Identity providers</h2>
               {opensSso && (
-                <SettingRow
-                  title="Identity provider"
-                  about="Users sign in through your company's OpenID Connect (OIDC) provider, such as Okta, Microsoft Entra ID or Google Workspace."
-                  badge={
-                    <>
-                      <GateBadge feature="sso" /> <DocsLink topic="sso" />
-                    </>
-                  }
-                >
-                  <Paid feature="sso" action="Set up" />
-                </SettingRow>
+                <ProviderRow
+                  feature="sso"
+                  title="Single sign-on (SSO)"
+                  about="Users sign in through your company's OpenID Connect (OIDC) or SAML provider, such as Okta, Microsoft Entra ID or Google Workspace."
+                />
               )}
               {opensScim && (
-                <SettingRow
+                <ProviderRow
+                  feature="scim"
                   title="SCIM provisioning"
                   about="Your identity provider adds and removes users and groups here as they change there, through a SCIM 2.0 address and token."
-                  badge={
-                    <>
-                      <GateBadge feature="scim" /> <DocsLink topic="scim" />
-                    </>
-                  }
-                >
-                  <Paid feature="scim" action="Set up" />
-                </SettingRow>
+                />
               )}
             </Card>
           )}

@@ -77,11 +77,13 @@ const SETTINGS_TABS: [id: string, label: string, needs: PermissionKey][] = [
  * Settings that had an address of their own and moved onto the page they act on: where an old link (a bookmark, an
  * email, the docs) now goes, and the card there to bring into view. Single sign-on and SCIM provisioning sit on
  * Authentication, in the card with id "sso", and the IP allowlist in the one with its own name; audit export and
- * streaming sit on Activity; Workspace controls was Holds.
+ * streaming sit on Activity; Workspace controls was Holds. Where the build has a page for single sign-on or SCIM
+ * provisioning that this user opens (`ownPage`), its address stays.
  */
-export function movedSetting(route: string[]): { href: string; focus?: string } | undefined {
+export function movedSetting(route: string[], ownPage = false): { href: string; focus?: string } | undefined {
   if (route[0] !== "settings") return undefined;
-  if (route[1] === "sso" || route[1] === "scim") return { href: "#/settings/sign-in", focus: "sso" };
+  if (route[1] === "sso" || route[1] === "scim")
+    return ownPage ? undefined : { href: "#/settings/sign-in", focus: "sso" };
   if (route[1] === "ip-allowlist") return { href: "#/settings/sign-in", focus: "ip-allowlist" };
   if (route[1] === "audit") return { href: "#/activity" };
   if (route[1] === "holds") return { href: "#/settings/controls" };

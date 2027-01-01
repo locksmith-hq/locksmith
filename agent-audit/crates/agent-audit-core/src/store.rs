@@ -11,9 +11,9 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, Write};
 use std::path::Path;
 
-const MARK: &str = ",\"chain\":\"";
+pub(crate) const MARK: &str = ",\"chain\":\"";
 
-fn link(prev: &str, body: impl AsRef<[u8]>) -> String {
+pub(crate) fn link(prev: &str, body: impl AsRef<[u8]>) -> String {
     let mut h = Sha256::new();
     h.update(prev.as_bytes());
     h.update(body);
@@ -54,6 +54,14 @@ pub fn left(path: &Path) -> io::Result<bool> {
         return Ok(false);
     }
     Ok(!matches!(last(&mut f)?, Some(Act::Summary { .. })))
+}
+
+/// Whether it has its last row.
+pub fn finished(path: &Path) -> io::Result<bool> {
+    Ok(matches!(
+        last(&mut File::open(path)?)?,
+        Some(Act::Summary { .. })
+    ))
 }
 
 /// How many programs of the agent still ran when the recorder wrote the last row.

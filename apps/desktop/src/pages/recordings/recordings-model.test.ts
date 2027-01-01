@@ -588,6 +588,21 @@ test("a program that opened a file the agent wrote is told apart, and lost actio
   expect(s.lost).toBe(7);
 });
 
+test("what a server has of a recording says how much stays on the computer, and a program told later is known", () => {
+  const s = tell([
+    agent(),
+    row(0, "stays", { lines: 40, after: "a" }),
+    row(1, "secret_read", { path: "/p/.env", program: "codex" }),
+    row(1, "start", { child: 8, again: 4 }),
+    row(8, "args", { args: ["node", "server.js"], again: 5 }),
+    row(0, "stays", { lines: 2, after: "b" }),
+    row(8, "secret_read", { path: "/p/key.pem", program: "node" }),
+  ]);
+  expect(s.elsewhere).toBe(42);
+  expect(s.commands.map((c) => c.text)).toContain("node server.js");
+  expect(s.unread).toBe(0);
+});
+
 test("our own app's search for keys is one line, with no secret read", () => {
   const app = "/Applications/Locksmith.app/Contents/MacOS/locksmith-desktop";
   const at = (when: number, r: Row): Row => ({ ...r, t: when * 1e9 });

@@ -13,6 +13,7 @@ pub mod built_in;
 pub mod clean;
 pub mod content;
 mod errors;
+pub mod exposed;
 pub mod follow;
 pub mod go;
 pub mod hooks;

@@ -1,4 +1,5 @@
 //! The program as a person or an agent runs it.
+use agent_audit_core::store::Writer;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -406,11 +407,19 @@ fn a_computer_is_connected_sends_what_is_left_and_is_disconnected() {
     assert!(run(&from).contains("also kept at"));
     assert!(run(&["disconnect"]).contains("stay on this computer"));
     assert!(connect(&url, "lsrec_good").contains("also kept at"));
-    let read = "{\"t\":1,\"do\":\"secret_read\",\"path\":\"/p/.env\"}\n";
-    let may = "{\"t\":2,\"do\":\"may_send\",\"to\":\"192.0.2.1:443\",\"holds\":[\"/p/.env\"]}\n";
-    std::fs::write(to.join("9999-x.jsonl"), format!("{read}{may}")).unwrap();
-    // No secret left in this one, so it stays here.
-    std::fs::write(to.join("9999-y.jsonl"), read).unwrap();
+    let keep = |name: &str, rows: &[&str]| {
+        let mut w = Writer::create(&to.join(name)).unwrap();
+        for r in rows {
+            w.put(serde_json::from_str(r).unwrap()).unwrap();
+        }
+        w.flush().unwrap();
+    };
+    let other = r#"{"t":1,"pid":1,"do":"read","path":"/p/a.rs"}"#;
+    let read = r#"{"t":2,"pid":1,"do":"secret_read","path":"/p/.env","program":"cat"}"#;
+    let may = r#"{"t":3,"pid":1,"do":"may_send","to":"192.0.2.1:443","holds":["/p/.env"]}"#;
+    keep("9999-x.jsonl", &[other, read, other, may]);
+    // No secret was read in this one, so it stays here.
+    keep("9999-y.jsonl", &[other]);
     let sent = run(&["send"]);
     assert!(sent.contains("Sent 2 rows"), "{sent}");
     let status = run(&["status"]);

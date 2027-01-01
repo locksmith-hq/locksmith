@@ -17,6 +17,8 @@
 //! - vouch for an identity it kept from linking by email: trust its address with an invite to the workspace whose
 //!   connection it signed in through, and let it into an install that admits invited users only when the policy
 //!   makes it a member itself, just-in-time or from the company's directory ([`SignInPolicy::admits`]);
+//! - hear of an identity that was refused before it had a user here, so the workspace's admins can see why
+//!   ([`SignInPolicy::refused`]);
 //! - name the workspace whose own connection this sign-in came through, so a console opens it first
 //!   ([`SignInPolicy::connection_workspace`]).
 //!
@@ -111,6 +113,18 @@ pub trait SignInPolicy: Send + Sync {
         _db: &'a Database,
         _identity: &'a HumanIdentity,
         _user: &'a ResolvedUser,
+    ) -> PolicyFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    /// Told of a sign-in that was refused (`why`, a `4xx`) before the identity had a user here, such as an address nobody
+    /// verified or full seats, which [`SignInPolicy::signed_in`] never hears of. Every request of that sign-in comes here
+    /// again. The refusal stands whatever this answers.
+    fn refused<'a>(
+        &'a self,
+        _db: &'a Database,
+        _identity: &'a HumanIdentity,
+        _why: &'a ApiError,
     ) -> PolicyFuture<'a, ()> {
         Box::pin(async { Ok(()) })
     }
@@ -257,14 +271,25 @@ pub async fn resolve_leaving(
     let policy: Arc<dyn SignInPolicy> = state.sign_in_policy();
     let vouched = vouched(state, identity).await?;
     let identity = vouched.as_ref();
-    let user = users::resolve_linking(
+    let user = match users::resolve_linking(
         state.db(),
         identity,
         admission,
         policy.clone(),
         state.project_access(),
     )
-    .await?;
+    .await
+    {
+        Ok(user) => user,
+        Err(why) => {
+            if why.kind.status().is_client_error()
+                && let Err(e) = policy.refused(state.db(), identity, &why).await
+            {
+                tracing::warn!(error.type = ?e.kind, "refused sign-in not recorded");
+            }
+            return Err(why);
+        }
+    };
     if user.suspended {
         return Err(ApiError::account_suspended());
     }

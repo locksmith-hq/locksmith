@@ -14,7 +14,7 @@ use ls_control_plane::db::Database;
 use ls_control_plane::db::sql::Row as _;
 use ls_control_plane::db::sql::{self, PgConnection};
 use ls_control_plane::install::SingleWorkspace;
-use ls_control_plane::problem::ApiError;
+use ls_control_plane::problem::{ApiError, Kind};
 use ls_control_plane::sign_in_policy::{Admit, PolicyFuture, SignInPolicy, SignInVerdict};
 use ls_control_plane::users::ResolvedUser;
 use serde_json::json;
@@ -38,6 +38,8 @@ struct Connection {
     vouches: Mutex<bool>,
     /// The only address the owner workspace opens from.
     only_from: Mutex<Option<IpAddr>>,
+    /// What the policy was told was refused: the email and why.
+    refused: Mutex<Vec<(String, Kind)>>,
 }
 
 fn through_connection(identity: &HumanIdentity) -> bool {
@@ -45,6 +47,18 @@ fn through_connection(identity: &HumanIdentity) -> bool {
 }
 
 impl SignInPolicy for Connection {
+    fn refused<'a>(
+        &'a self,
+        _db: &'a Database,
+        identity: &'a HumanIdentity,
+        why: &'a ApiError,
+    ) -> PolicyFuture<'a, ()> {
+        let email = identity.email.clone().unwrap_or_default();
+        self.refused.lock().unwrap().push((email, why.kind));
+        // A policy that fails changes nothing about the answer.
+        Box::pin(async { Err(ApiError::bare(Kind::Internal)) })
+    }
+
     fn vouches_email<'a>(
         &'a self,
         _db: &'a Database,
@@ -542,7 +556,7 @@ async fn a_connection_identity_takes_an_invite_in_the_workspace_whose_connection
 
 #[tokio::test]
 async fn install_a_connection_identity_with_no_invite_stays_out_unless_the_policy_adds_it() {
-    let (w, _policy, _) = install().await;
+    let (w, policy, _) = install().await;
     let sso = json!({ "email": "dave@acme.test", "identity_provider": CONNECTION });
     let r = w
         .as_with("dave-sso", sso)
@@ -554,6 +568,11 @@ async fn install_a_connection_identity_with_no_invite_stays_out_unless_the_polic
         users_named(&w, "dave-sso").await,
         0,
         "a refusal writes nothing"
+    );
+    assert_eq!(
+        *policy.refused.lock().unwrap(),
+        [("dave@acme.test".to_owned(), Kind::NotInvited)],
+        "the policy hears why"
     );
 }
 
@@ -732,6 +751,10 @@ async fn an_unverified_email_the_policy_vouches_for_counts_as_verified() {
         .get("/v1/orgs/current")
         .await
         .expect(StatusCode::FORBIDDEN);
+    assert_eq!(
+        *policy.refused.lock().unwrap(),
+        [("dana@acme.test".to_owned(), Kind::EmailVerificationRequired)]
+    );
     *policy.vouches.lock().unwrap() = true;
     w.as_with("dana-google", unverified("google"))
         .get("/v1/orgs/current")
@@ -739,6 +762,7 @@ async fn an_unverified_email_the_policy_vouches_for_counts_as_verified() {
         .expect(StatusCode::FORBIDDEN);
     assert_eq!(users_named(&w, "dana-google").await, 0);
 
+    policy.refused.lock().unwrap().clear();
     // Vouched: the user is written with a verified email and the policy's sign-in runs (here it joins Acme).
     w.as_with("dana-sso", unverified(CONNECTION))
         .get("/v1/orgs/current")
@@ -762,6 +786,7 @@ async fn an_unverified_email_the_policy_vouches_for_counts_as_verified() {
         role_of(&w, org, "dana-sso").await.as_deref(),
         Some("member")
     );
+    assert!(policy.refused.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

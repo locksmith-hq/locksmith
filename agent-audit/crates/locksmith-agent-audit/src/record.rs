@@ -673,7 +673,8 @@ impl Sink {
                 }
                 Act::End { .. } => _ = o.calls.remove(&row.pid),
                 Act::Create { path } | Act::OpenWrite { path } | Act::Saved { path, .. }
-                    if is_temporary(path) && o.made.len() < REMEMBERED =>
+                    if is_temporary(path)
+                        && (o.made.len() < REMEMBERED || o.made.contains_key(path)) =>
                 {
                     let new = matches!(row.act, Act::Create { .. });
                     let alone = new || o.made.get(path) == Some(&row.pid);

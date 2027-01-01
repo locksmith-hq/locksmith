@@ -697,7 +697,10 @@ impl Sender {
                 if far.over || far.done(file.0) || far.waits() {
                     continue;
                 }
-                if self.gathers(name, &self.far[name], gather) {
+                // One that went in this round already can have grown since: that waits for the next.
+                let far = &self.far[name];
+                let went = far.whole.is_some_and(|at| at >= began);
+                if self.gathers(name, far, if went { self.gather } else { gather }) {
                     continue;
                 }
                 let far = self.far.entry(name.clone()).or_default();
@@ -739,10 +742,14 @@ impl Sender {
                         if self.odd.insert(name.clone()) {
                             eprintln!("{name}: not sent: {e}");
                         }
+                        // Nor may it make them go each time.
+                        far.whole = Some(Instant::now());
                         continue;
                     }
                 };
                 if part.is_empty() {
+                    // All but the beginning of a line, which may never get its end.
+                    far.whole = Some(Instant::now());
                     continue;
                 }
                 let (before, start) = (far.lines, far.at.unwrap_or(0));
@@ -1508,6 +1515,45 @@ mod tests {
         assert!(s.news(since));
         s.round(since, &mut |p, b| f.ask(p, b)).unwrap();
         assert!(f.kept[NAME].ends_with(&format!("{end}\n")));
+    }
+
+    #[test]
+    fn one_that_grows_or_has_half_a_line_does_not_end_the_gathering() {
+        let since = "2026-12-25";
+        let other = "2026-12-25T100001-x-1.jsonl";
+        let d = tempfile::tempdir().unwrap();
+        let add = |name: &str, text: &str| {
+            let mut o = std::fs::OpenOptions::new();
+            let mut f = o.create(true).append(true).open(d.path().join(name))?;
+            f.write_all(text.as_bytes())
+        };
+        let (mut s, mut f) = (all(d.path().into()), Fake::default());
+        s.gather = Some(GATHER);
+        // Both grow with each part that is sent, and go once all the same.
+        add(NAME, "a\n").unwrap();
+        add(other, "b\n").unwrap();
+        let mut sent = 0;
+        s.round(since, &mut |p, b| {
+            if b.is_some() {
+                sent += 1;
+                if sent < 5 {
+                    add(NAME, "more\n")?;
+                    add(other, "more\n")?;
+                }
+            }
+            f.ask(p, b)
+        })
+        .unwrap();
+        assert_eq!(sent, 2);
+        s.gather = None;
+        s.round(since, &mut |p, b| f.ask(p, b)).unwrap();
+        // A line that never gets its end. After it was looked at once, the other waits as before.
+        s.gather = Some(GATHER);
+        add(other, "half").unwrap();
+        s.far.get_mut(other).unwrap().whole = None;
+        s.round(since, &mut |p, b| f.ask(p, b)).unwrap();
+        add(NAME, "new\n").unwrap();
+        assert!(!s.news(since));
     }
 
     #[cfg(unix)]

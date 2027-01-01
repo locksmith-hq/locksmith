@@ -1,7 +1,7 @@
 ---
 description: Put a project back as it was at an earlier moment, or bring back a deleted project, without losing anything.
 nav: Point-in-time recovery
-plans: [team, enterprise]
+plans: [team, business, enterprise]
 since: 0.2.0
 ---
 

@@ -19,7 +19,8 @@ const PLANS: { id: PlanId; who: string }[] = [
     id: "Team",
     who: "Teams that share projects: groups, approvals from other users and notifications where you work.",
   },
-  { id: "Enterprise", who: "Companies with an identity provider, audit pipelines and their own roles." },
+  { id: "Business", who: "Companies with a user directory, roles of their own and a SIEM." },
+  { id: "Enterprise", who: "Companies with several workspaces, apps to approve and a security team." },
 ];
 const ORDER: PlanId[] = ["Free", "Team", "Business", "Enterprise"];
 

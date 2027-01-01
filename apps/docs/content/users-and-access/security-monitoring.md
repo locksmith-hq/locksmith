@@ -1,7 +1,7 @@
 ---
 description: Plant decoy secrets, get told when someone guesses 2FA codes, and answer to agents that probe for secrets.
 nav: Security monitoring
-plans: [team, enterprise]
+plans: [team, business, enterprise]
 ---
 
 # Security monitoring

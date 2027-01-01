@@ -91,7 +91,7 @@ authentication (2FA) code if you have 2FA turned on.
 
 ### Choose the approvers of an environment
 
-On the Team and Enterprise plans, an owner or admin can choose who approves. In the project's **Settings**, open the
+On the Team, Business and Enterprise plans, an owner or admin can choose who approves. In the project's **Settings**, open the
 environment's menu, choose **Agent approvers**, then **Specific users and groups**. From then on:
 
 - Every held call that uses the environment's secrets goes to them. Workspace owners and admins can always approve.
@@ -99,7 +99,7 @@ environment's menu, choose **Agent approvers**, then **Specific users and groups
 - A call that combines secrets of several environments needs an approver of all of them, or an owner or admin.
 - What others had approved for a while with these secrets ends, and the agent asks again.
 
-On the Enterprise plan, **Approvals a call needs** in the same window asks for up to 10 approvals, each from another user.
+On the Business and Enterprise plans, **Approvals a call needs** in the same window asks for up to 10 approvals, each from another user.
 One refusal ends it. Such an approval lasts for the one call, or for an hour where a single call can't be approved.
 
 Approvals of changes to secrets are apart from these: see

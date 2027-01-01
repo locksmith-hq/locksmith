@@ -62,7 +62,7 @@ export const FEATURES = {
       "Send an agent's or a teammate's request to another user or a group to approve. Approving your own agent's requests is in every plan.",
   },
   approvalPolicies: {
-    plan: "Enterprise",
+    plan: "Business",
     key: "approval_policies",
     title: "Approval policies",
     about:
@@ -107,19 +107,19 @@ export const FEATURES = {
     about: "Credentials made for one session and gone when it ends, so there is no standing secret to leak.",
   },
   scim: {
-    plan: "Enterprise",
+    plan: "Business",
     key: "scim",
     title: "SCIM provisioning",
     about: "Your identity provider adds and removes users through SCIM.",
   },
   customRoles: {
-    plan: "Enterprise",
+    plan: "Business",
     key: "custom_roles",
     title: "Custom roles",
     about: "Define your own roles from the full list of permissions.",
   },
   streaming: {
-    plan: "Enterprise",
+    plan: "Business",
     key: "audit_streaming",
     title: "Audit streaming",
     about: "Send every audit event to your own SIEM as it happens. Audit file export is in every plan.",

@@ -28,11 +28,12 @@ Locksmith runs in three places. The product is the same open-source core in each
 |---|---|
 | Free | The whole open-source core, with no caps: secrets, the agent gateway, the console, the CLI and the audit log. That is the self-hosted product. In Locksmith Cloud, once it opens, Free is for three projects with three environments each and up to three users. |
 | Team | Adds paid features for a growing team, such as groups, approvals from other users and [single sign-on (SSO)](../sign-in/single-sign-on.md). For Locksmith Cloud, once it opens. |
-| Enterprise | Everything in Team, and features for a company, such as SCIM provisioning, custom roles and [audit streaming](../self-hosting/audit-streaming.md). For Locksmith Cloud, once it opens, and for your own server with a [licence](../self-hosting/enterprise.md). |
+| Business | Everything in Team, and features for a company with a user directory: SCIM provisioning, custom roles, approval policies and [audit streaming](../self-hosting/audit-streaming.md). For Locksmith Cloud, once it opens. |
+| Enterprise | Everything in Business, and features for a larger company, such as [linked workspaces](../users-and-access/linked-workspaces.md) and [automatic quarantine](../users-and-access/security-monitoring.md#automatic-quarantine). For Locksmith Cloud, once it opens, and for your own server with a [licence](../self-hosting/enterprise.md). |
 
 [Plans](plans.md) lists every feature by plan. Prices are not published yet. Pages for a feature that needs a paid plan
 show the plan under their title.
 
 > [!SELF-HOSTED]
 > The self-hosted image is the free product. The Enterprise image adds every paid feature under a licence, those of Team
-> included; without a valid licence it works as Free.
+> and Business included; without a valid licence it works as Free.

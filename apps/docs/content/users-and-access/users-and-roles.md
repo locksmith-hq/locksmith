@@ -50,7 +50,7 @@ To change a role, pick another one in the **Role** column, or choose **Change ro
 roles first. Making someone an admin or an owner asks for a [2FA code](../sign-in/two-factor-authentication.md). Every
 owner is told when a role changes.
 
-An Enterprise workspace can give a member one more role with chosen permissions: see [Custom roles](custom-roles.md).
+A workspace on Business or Enterprise can give a member one more role with chosen permissions: see [Custom roles](custom-roles.md).
 
 ## Project roles
 
@@ -59,14 +59,14 @@ environments](../secrets/projects-and-environments.md#who-can-see-a-project) say
 
 - **Self-hosted, free image:** there are no project roles to give. Every member works in every project, and [production
   access](../secrets/projects-and-environments.md#production-access) still limits who uses production.
-- **Team and Enterprise:** a member opens only the projects they were given, directly or through a [group](groups.md).
+- **Team, Business and Enterprise:** a member opens only the projects they were given, directly or through a [group](groups.md).
   The user who creates a project becomes its Admin.
 
 Workspace owners and admins open every project as its Admin.
 
 ### Give a project role
 
-A project role is part of Team and Enterprise.
+A project role is part of Team, Business and Enterprise.
 
 1. Open the project's secrets, then **Access > Members**, and choose **Add member**.
 2. Pick a user or a group, and the **Role in this project**.

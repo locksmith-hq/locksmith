@@ -16,7 +16,7 @@ post-quantum signature together, so a copy of the log can be checked against the
 
 ## Send it to your SIEM
 
-With the Enterprise plan, the log streams to Splunk, Datadog, Elastic or a webhook as it is written, signed and in
+With the Business or Enterprise plan, the log streams to Splunk, Datadog, Elastic or a webhook as it is written, signed and in
 order. See [Audit streaming](../self-hosting/audit-streaming.md).
 
 ## In the console

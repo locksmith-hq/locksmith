@@ -2,16 +2,16 @@ import { Badge } from "@locksmith-hq/ui/badge";
 import { PlanBadge } from "@locksmith-hq/ui/plan-badge";
 import { CalendarClock, Cloud, FlaskConical, Server } from "lucide-react";
 
-import { isUpcoming } from "../../lib/core.mjs";
+import { PLANS, isUpcoming } from "../../lib/core.mjs";
 import { LATEST_RELEASE } from "../site";
 import type { PageMeta } from "../types";
 
-const PLAN_NAMES = { free: "Free", team: "Team", enterprise: "Enterprise" } as const;
+const PLAN_NAMES = { free: "Free", team: "Team", business: "Business", enterprise: "Enterprise" } as const;
 
 /** The lowest plan a page's feature is on, when it is not on every plan; null when it is on every plan. */
 export function lowestPlan(page: Pick<PageMeta, "plans">): string | null {
   if (!page.plans.length || page.plans.includes("free")) return null;
-  return PLAN_NAMES[page.plans.includes("team") ? "team" : "enterprise"];
+  return PLAN_NAMES[PLANS.find((p) => page.plans.includes(p)) ?? "enterprise"];
 }
 
 /** Where a page's feature runs, when that is only one place. */

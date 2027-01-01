@@ -1,7 +1,7 @@
 ---
 description: Let your company's users sign in through your own identity provider with OpenID Connect or SAML, and provision them with SCIM.
 nav: Single sign-on (SSO)
-plans: [team, enterprise]
+plans: [team, business, enterprise]
 ---
 
 # Single sign-on
@@ -11,9 +11,9 @@ provider signs the user in, and Locksmith's own sign-in service passes that on.
 
 | | Locksmith Cloud, once it opens | Self-hosted |
 |---|---|---|
-| Single sign-on with OpenID Connect (OIDC) | Team and Enterprise | Enterprise licence |
-| Single sign-on with SAML 2.0 | Team and Enterprise | Enterprise licence, from 0.2.0 |
-| [SCIM provisioning](#scim-provisioning) | Enterprise | Enterprise licence |
+| Single sign-on with OpenID Connect (OIDC) | Team, Business and Enterprise | Enterprise licence |
+| Single sign-on with SAML 2.0 | Team, Business and Enterprise | Enterprise licence, from 0.2.0 |
+| [SCIM provisioning](#scim-provisioning) | Business and Enterprise | Enterprise licence |
 
 > [!CLOUD]
 > Locksmith Cloud is [not open yet](../get-started/locksmith-cloud.md). There, the sign-in service is already set up, so
@@ -146,7 +146,7 @@ Their projects, access and agents stay as they were.
 
 ## SCIM provisioning
 
-With SCIM provisioning your directory creates and removes users and groups. It needs the Enterprise plan or, self-hosted,
+With SCIM provisioning your directory creates and removes users and groups. It needs the Business or Enterprise plan or, self-hosted,
 an Enterprise licence. [Verify your domain](#3-verify-your-domain) and add your identity provider first: a user that the
 directory adds joins at their first single sign-on, and holds a seat until then.
 

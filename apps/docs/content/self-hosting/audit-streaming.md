@@ -1,17 +1,19 @@
 ---
 description: Send the workspace's audit log to your SIEM or a webhook, signed, in order, with nothing missed.
 nav: Audit streaming
-plans: [enterprise]
-runs: [self-hosted]
+plans: [business, enterprise]
 ---
 
 # Audit streaming
 
-With the Enterprise image and a licence, Locksmith sends every record of the workspace's
-[audit log](../agent-gateway/audit-log.md), and its signed checkpoints, to your SIEM or to a webhook. Records arrive
-within a minute or two, in order, and a destination that was down gets everything it missed once it is back.
+Locksmith sends every record of the workspace's [audit log](../agent-gateway/audit-log.md), and its signed checkpoints,
+to your SIEM or to a webhook. Records arrive within a minute or two, in order, and a destination that was down gets
+everything it missed once it is back.
 
-You need:
+In Locksmith Cloud, once it opens, it is part of the Business and Enterprise plans and there is nothing to install: start
+at [step 2](#2-save-the-destinations-token-as-a-secret).
+
+On your own server you need:
 
 - the [Enterprise image and a licence](enterprise.md);
 - 0.1.1 or later. On 0.1.0 the Enterprise image saves destinations but never sends a batch;
@@ -70,10 +72,10 @@ Sign in as an owner or admin, open **Administration > Activity** and choose **Au
 
 Datadog and Elastic work from 0.2.0: 0.1.1 sends them plain lines, which they refuse.
 
-A workspace keeps up to five destinations. Each new one starts from the first record of the log. The server sends
-every minute, starting a minute after it starts.
+A workspace keeps up to five destinations. Each new one starts from the first record of the log. Your own server
+sends every minute, starting a minute after it starts. Locksmith Cloud sends about a minute after something is logged.
 
-A destination on your own network must be in `LOCKSMITH_INTERNAL_HOSTS` (see
+On your own server, a destination on your own network must be in `LOCKSMITH_INTERNAL_HOSTS` (see
 [Internal services](internal-services.md)); the gateway refuses any other private address.
 
 ## What a batch looks like

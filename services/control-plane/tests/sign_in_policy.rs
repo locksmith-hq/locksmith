@@ -790,6 +790,50 @@ async fn an_unverified_email_the_policy_vouches_for_counts_as_verified() {
 }
 
 #[tokio::test]
+async fn the_policy_hears_of_a_known_user_who_is_refused_and_never_of_a_suspended_account() {
+    let (w, policy) = world().await;
+    let claims = |verified: bool, provider: &str| json!({ "email": "gina@acme.test", "email_verified": verified, "identity_provider": provider });
+    w.as_with("gina", claims(true, "google"))
+        .get("/v1/orgs")
+        .await
+        .expect(StatusCode::OK);
+    assert!(policy.refused.lock().unwrap().is_empty());
+
+    // Her issuer takes the verification back: refused, though she has a user.
+    let r = w
+        .as_with("gina", claims(false, "google"))
+        .get("/v1/orgs")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(
+        r.body["type"],
+        "urn:locksmith:problem:email-verification-required"
+    );
+    assert_eq!(users_named(&w, "gina").await, 1);
+    assert_eq!(
+        *policy.refused.lock().unwrap(),
+        [("gina@acme.test".to_owned(), Kind::EmailVerificationRequired)]
+    );
+    policy.refused.lock().unwrap().clear();
+
+    // Suspended: the same answer to a way in she has and to a new one, and the policy hears of neither.
+    w.exec(
+        "UPDATE users SET suspended_at = now() WHERE subject = 'gina'",
+        &[],
+    )
+    .await;
+    for (subject, provider) in [("gina", "google"), ("gina-github", "github")] {
+        let r = w
+            .as_with(subject, claims(true, provider))
+            .get("/v1/orgs")
+            .await
+            .expect(StatusCode::FORBIDDEN);
+        assert_eq!(r.body["type"], "urn:locksmith:problem:account-suspended");
+    }
+    assert!(policy.refused.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn an_invite_is_taken_with_an_email_the_policy_vouches_for() {
     let (w, policy) = world().await;
     let (_, org) = acme(&w).await;

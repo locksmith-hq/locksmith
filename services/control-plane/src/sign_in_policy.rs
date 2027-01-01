@@ -17,7 +17,7 @@
 //! - vouch for an identity it kept from linking by email: trust its address with an invite to the workspace whose
 //!   connection it signed in through, and let it into an install that admits invited users only when the policy
 //!   makes it a member itself, just-in-time or from the company's directory ([`SignInPolicy::admits`]);
-//! - hear of an identity that was refused before it had a user here, so the workspace's admins can see why
+//! - hear of a sign-in that was refused while its user was looked for, so the workspace's admins can see why
 //!   ([`SignInPolicy::refused`]);
 //! - name the workspace whose own connection this sign-in came through, so a console opens it first
 //!   ([`SignInPolicy::connection_workspace`]).
@@ -42,7 +42,7 @@ use crate::auth::human::{HumanIdentity, LoginProvider};
 use crate::db::Database;
 use crate::db::sql::PgConnection;
 use crate::notify::told;
-use crate::problem::ApiError;
+use crate::problem::{ApiError, Kind};
 use crate::users::{self, Admission, ResolvedUser};
 
 pub type PolicyFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ApiError>> + Send + 'a>>;
@@ -117,9 +117,11 @@ pub trait SignInPolicy: Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
-    /// Told of a sign-in that was refused (`why`, a `4xx`) before the identity had a user here, such as an address nobody
-    /// verified or full seats, which [`SignInPolicy::signed_in`] never hears of. Every request of that sign-in comes here
-    /// again. The refusal stands whatever this answers.
+    /// Told of a sign-in that was refused (`why`, a `4xx`) while its user was looked for, such as an address nobody
+    /// verified or full seats, which [`SignInPolicy::signed_in`] never hears of. The identity may have a user all the same:
+    /// one whose token says the address is not verified any more is refused before they are looked up. A suspended
+    /// account is not told of: that is between the account and us. Every request of that sign-in comes here again. The
+    /// refusal stands whatever this answers.
     fn refused<'a>(
         &'a self,
         _db: &'a Database,
@@ -283,9 +285,10 @@ pub async fn resolve_leaving(
         Ok(user) => user,
         Err(why) => {
             if why.kind.status().is_client_error()
+                && why.kind != Kind::AccountSuspended
                 && let Err(e) = policy.refused(state.db(), identity, &why).await
             {
-                tracing::warn!(error.type = ?e.kind, "refused sign-in not recorded");
+                tracing::warn!(error.type = e.error_type(), error.source = e.source_line(), "refused sign-in not recorded");
             }
             return Err(why);
         }

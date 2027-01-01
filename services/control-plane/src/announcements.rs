@@ -24,7 +24,7 @@ pub const MAX_LINK_LABEL_CHARS: usize = 40;
 /// The newest this many are shown to a user; older ones drop off the list.
 pub const VISIBLE_LIMIT: i64 = 30;
 /// The plans an announcement can be aimed at.
-pub const PLANS: [&str; 3] = ["free", "team", "enterprise"];
+pub const PLANS: [&str; 4] = ["free", "team", "business", "enterprise"];
 
 /// One announcement, as a user sees it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]

@@ -1214,6 +1214,7 @@ pub async fn create(
                     if wants_approve && !approvals_on(c, org.org_id).await? {
                         return Err(plan_approvals());
                     }
+                    crate::plans::room(c, org.org_id, crate::plans::Counted::McpServers).await?;
                     let count: i64 = sql::query_scalar("SELECT count(*) FROM mcp_servers")
                         .fetch_one(&mut *c)
                         .await?;
@@ -1292,6 +1293,7 @@ pub async fn create(
                 if let Some(secret_id) = cred.secret_id {
                     require_free_secret(c, secret_id, None).await?;
                 }
+                crate::plans::room(c, org.org_id, crate::plans::Counted::McpServers).await?;
                 let count: i64 = sql::query_scalar("SELECT count(*) FROM mcp_servers")
                     .fetch_one(&mut *c)
                     .await?;

@@ -165,10 +165,32 @@ pub enum Limit {
     ScanRepositories,
     /// Workspaces linked to this one. The open build links none; the paid build counts them.
     LinkedWorkspaces,
+    /// Share links that still open, across the workspace.
+    ShareLinks,
+    /// The longest a new share link may live, in days. A plan that names it makes no link without an end.
+    ShareLinkDays,
+    /// The most times a new share link may open. A plan that names it makes no link without a view limit.
+    ShareLinkViews,
+    /// Invites the workspace may send in a day, under the cap every server keeps.
+    InvitesPerDay,
+    /// Syncs of an environment to another system.
+    Syncs,
+    /// Connected MCP servers, under the cap every server keeps.
+    McpServers,
+    /// Certificate authorities that are not disabled.
+    CertificateAuthorities,
+    /// Certificates that are neither revoked nor past their end. Renewing one counts once.
+    ActiveCertificates,
+    /// What each user adds to the workspace's monthly key operations, pooled.
+    KmsOperationsPerUser,
+    /// What each user adds to the workspace's monthly relayed requests, pooled.
+    RelayedRequestsPerUser,
+    /// Gigabytes of recordings each user adds to what the workspace keeps. The open build keeps none.
+    RecordingGigabytesPerUser,
 }
 
 impl Limit {
-    pub const ALL: [Limit; 15] = [
+    pub const ALL: [Limit; 26] = [
         Limit::Users,
         Limit::Projects,
         Limit::EnvironmentsPerProject,
@@ -184,6 +206,17 @@ impl Limit {
         Limit::RestoreDays,
         Limit::ScanRepositories,
         Limit::LinkedWorkspaces,
+        Limit::ShareLinks,
+        Limit::ShareLinkDays,
+        Limit::ShareLinkViews,
+        Limit::InvitesPerDay,
+        Limit::Syncs,
+        Limit::McpServers,
+        Limit::CertificateAuthorities,
+        Limit::ActiveCertificates,
+        Limit::KmsOperationsPerUser,
+        Limit::RelayedRequestsPerUser,
+        Limit::RecordingGigabytesPerUser,
     ];
 
     pub fn key(self) -> &'static str {
@@ -203,6 +236,17 @@ impl Limit {
             Limit::RestoreDays => "restore_days",
             Limit::ScanRepositories => "scan_repositories",
             Limit::LinkedWorkspaces => "linked_workspaces",
+            Limit::ShareLinks => "share_links",
+            Limit::ShareLinkDays => "share_link_days",
+            Limit::ShareLinkViews => "share_link_views",
+            Limit::InvitesPerDay => "invites_per_day",
+            Limit::Syncs => "syncs",
+            Limit::McpServers => "mcp_servers",
+            Limit::CertificateAuthorities => "certificate_authorities",
+            Limit::ActiveCertificates => "active_certificates",
+            Limit::KmsOperationsPerUser => "kms_operations_per_user",
+            Limit::RelayedRequestsPerUser => "relayed_requests_per_user",
+            Limit::RecordingGigabytesPerUser => "recording_gigabytes_per_user",
         }
     }
 

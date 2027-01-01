@@ -28,7 +28,7 @@ use crate::problem::{ApiError, Kind};
 /// A plan of the catalog.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct Plan {
-    /// `free`, `team` or `enterprise`.
+    /// `free`, `team`, `business` or `enterprise`.
     pub id: String,
     pub name: String,
     /// Higher includes more.
@@ -85,6 +85,39 @@ pub struct Limits {
     /// Workspaces linked to this one (counted by the paid build, which has them).
     #[schema(required = true)]
     pub linked_workspaces: Option<i64>,
+    /// Share links that still open, across the workspace.
+    #[schema(required = true)]
+    pub share_links: Option<i64>,
+    /// The longest a new share link may live, in days. A plan that names it makes no link without an end.
+    #[schema(required = true)]
+    pub share_link_days: Option<i64>,
+    /// The most times a new share link may open. A plan that names it makes no link without a view limit.
+    #[schema(required = true)]
+    pub share_link_views: Option<i64>,
+    /// Invites the workspace may send in a day, under the cap every server keeps.
+    #[schema(required = true)]
+    pub invites_per_day: Option<i64>,
+    /// Syncs of an environment to another system.
+    #[schema(required = true)]
+    pub syncs: Option<i64>,
+    /// Connected MCP servers, under the cap every server keeps.
+    #[schema(required = true)]
+    pub mcp_servers: Option<i64>,
+    /// Certificate authorities that are not disabled.
+    #[schema(required = true)]
+    pub certificate_authorities: Option<i64>,
+    /// Certificates that are neither revoked nor past their end. Renewing one counts once.
+    #[schema(required = true)]
+    pub active_certificates: Option<i64>,
+    /// What each user adds to the workspace's monthly key operations, pooled.
+    #[schema(required = true)]
+    pub kms_operations_per_user: Option<i64>,
+    /// What each user adds to the workspace's monthly relayed requests, pooled.
+    #[schema(required = true)]
+    pub relayed_requests_per_user: Option<i64>,
+    /// Gigabytes of recordings each user adds to what the workspace keeps. The open build keeps none.
+    #[schema(required = true)]
+    pub recording_gigabytes_per_user: Option<i64>,
 }
 
 impl Limits {
@@ -105,6 +138,17 @@ impl Limits {
             Limit::RestoreDays => self.restore_days,
             Limit::ScanRepositories => self.scan_repositories,
             Limit::LinkedWorkspaces => self.linked_workspaces,
+            Limit::ShareLinks => self.share_links,
+            Limit::ShareLinkDays => self.share_link_days,
+            Limit::ShareLinkViews => self.share_link_views,
+            Limit::InvitesPerDay => self.invites_per_day,
+            Limit::Syncs => self.syncs,
+            Limit::McpServers => self.mcp_servers,
+            Limit::CertificateAuthorities => self.certificate_authorities,
+            Limit::ActiveCertificates => self.active_certificates,
+            Limit::KmsOperationsPerUser => self.kms_operations_per_user,
+            Limit::RelayedRequestsPerUser => self.relayed_requests_per_user,
+            Limit::RecordingGigabytesPerUser => self.recording_gigabytes_per_user,
         }
     }
 
@@ -125,6 +169,17 @@ impl Limits {
             Limit::RestoreDays => &mut self.restore_days,
             Limit::ScanRepositories => &mut self.scan_repositories,
             Limit::LinkedWorkspaces => &mut self.linked_workspaces,
+            Limit::ShareLinks => &mut self.share_links,
+            Limit::ShareLinkDays => &mut self.share_link_days,
+            Limit::ShareLinkViews => &mut self.share_link_views,
+            Limit::InvitesPerDay => &mut self.invites_per_day,
+            Limit::Syncs => &mut self.syncs,
+            Limit::McpServers => &mut self.mcp_servers,
+            Limit::CertificateAuthorities => &mut self.certificate_authorities,
+            Limit::ActiveCertificates => &mut self.active_certificates,
+            Limit::KmsOperationsPerUser => &mut self.kms_operations_per_user,
+            Limit::RelayedRequestsPerUser => &mut self.relayed_requests_per_user,
+            Limit::RecordingGigabytesPerUser => &mut self.recording_gigabytes_per_user,
         }
     }
 
@@ -163,7 +218,35 @@ impl Limits {
         }
         limits
     }
+
+    /// Whether a monthly limit grows with the users: the plan names what each user adds, and no number for the month.
+    fn pools(&self) -> bool {
+        POOLED
+            .iter()
+            .any(|(month, each)| self.get(*month).is_none() && self.get(*each).is_some())
+    }
+
+    /// Fills in each monthly limit that grows with the users, for `users` of them. A number the plan names for the month
+    /// stays.
+    fn pool(&mut self, users: i64) {
+        for (month, each) in POOLED {
+            if self.get(month).is_none()
+                && let Some(n) = self.get(each)
+            {
+                *self.slot(month) = Some(n.saturating_mul(users.max(1)));
+            }
+        }
+    }
 }
+
+/// The monthly limits that can grow with the users, and the limit that says by how much.
+const POOLED: [(Limit, Limit); 2] = [
+    (Limit::KmsOperationsPerMonth, Limit::KmsOperationsPerUser),
+    (
+        Limit::RelayedRequestsPerMonth,
+        Limit::RelayedRequestsPerUser,
+    ),
+];
 
 /// A workspace's plan and what it includes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -221,6 +304,14 @@ pub enum Counted {
     KmsKeys,
     /// Repositories scanned for secrets.
     ScanRepositories,
+    /// Share links that still open.
+    ShareLinks,
+    Syncs,
+    McpServers,
+    /// Certificate authorities that are not disabled.
+    CertificateAuthorities,
+    /// Certificates that are neither revoked nor past their end.
+    ActiveCertificates,
 }
 
 impl Counted {
@@ -235,6 +326,11 @@ impl Counted {
             Counted::Decoys => Limit::Decoys,
             Counted::KmsKeys => Limit::KmsKeys,
             Counted::ScanRepositories => Limit::ScanRepositories,
+            Counted::ShareLinks => Limit::ShareLinks,
+            Counted::Syncs => Limit::Syncs,
+            Counted::McpServers => Limit::McpServers,
+            Counted::CertificateAuthorities => Limit::CertificateAuthorities,
+            Counted::ActiveCertificates => Limit::ActiveCertificates,
         }
     }
 }
@@ -262,7 +358,7 @@ pub async fn read(c: &mut PgConnection, org_id: Uuid) -> Result<Entitlements, Ap
          ORDER BY (op.org_id IS NOT NULL) DESC LIMIT 1",
     )
     .bind(org_id)
-    .fetch_optional(c)
+    .fetch_optional(&mut *c)
     .await?;
     let Some(row) = row else {
         return Ok(Entitlements::free());
@@ -276,6 +372,9 @@ pub async fn read(c: &mut PgConnection, org_id: Uuid) -> Result<Entitlements, Ap
     };
     let seats: Option<i32> = row.try_get("seats")?;
     let mut limits = Limits::from_json(&row.try_get::<String, _>("limits")?);
+    if limits.pools() {
+        limits.pool(people(c, seats).await?);
+    }
     // The workspace's own limits (an Enterprise contract's quota) over the plan's.
     limits.apply_overrides(&row.try_get::<String, _>("own_limits")?);
     // A plan sold per seat: the seats bought are the user limit, up to what the plan allows.
@@ -298,6 +397,18 @@ pub async fn read(c: &mut PgConnection, org_id: Uuid) -> Result<Entitlements, Ap
             .collect(),
         limits,
     })
+}
+
+/// The users a limit that grows with them counts: the seats bought, or else the workspace's members.
+pub async fn people(c: &mut PgConnection, seats: Option<i32>) -> sql::Result<i64> {
+    match seats {
+        Some(n) => Ok(i64::from(n)),
+        None => {
+            sql::query_scalar("SELECT count(*) FROM memberships")
+                .fetch_one(c)
+                .await
+        }
+    }
 }
 
 /// Call at the top of a paid code path that creates or changes something: `403 plan-feature`
@@ -374,6 +485,40 @@ pub async fn used(c: &mut PgConnection, what: Counted) -> Result<i64, ApiError> 
                 .fetch_one(c)
                 .await?
         }
+        // One that never got its key opens nothing, and is counted only while it may still get it.
+        Counted::ShareLinks => {
+            sql::query_scalar(
+                "SELECT count(*) FROM secret_shares WHERE revoked_at IS NULL \
+                   AND (expires_at IS NULL OR expires_at > now()) AND (max_views IS NULL OR views < max_views) \
+                   AND (wrapped_dek IS NOT NULL OR created_at > now() - interval '1 minute')",
+            )
+            .fetch_one(c)
+            .await?
+        }
+        Counted::Syncs => {
+            sql::query_scalar("SELECT count(*) FROM integration_syncs")
+                .fetch_one(c)
+                .await?
+        }
+        Counted::McpServers => {
+            sql::query_scalar("SELECT count(*) FROM mcp_servers")
+                .fetch_one(c)
+                .await?
+        }
+        Counted::CertificateAuthorities => {
+            sql::query_scalar("SELECT count(*) FROM certificate_authorities WHERE status <> 'disabled'")
+                .fetch_one(c)
+                .await?
+        }
+        // The old and the new certificate of a renewal have the same names, and count once.
+        Counted::ActiveCertificates => {
+            sql::query_scalar(
+                "SELECT count(DISTINCT (subject, alt_names)) FROM certificates \
+                 WHERE revoked_at IS NULL AND not_after > now()",
+            )
+            .fetch_one(c)
+            .await?
+        }
     };
     Ok(n)
 }
@@ -423,6 +568,26 @@ pub fn over(plan: &Plan, limit: Limit, max: i64) -> ApiError {
         ),
         Limit::ScanRepositories => ("scanned repository", "scanned repositories"),
         Limit::LinkedWorkspaces => ("linked workspace", "linked workspaces"),
+        Limit::ShareLinks => ("open share link", "open share links"),
+        Limit::ShareLinkDays => ("day for a share link", "days for a share link"),
+        Limit::ShareLinkViews => ("view of a share link", "views of a share link"),
+        Limit::InvitesPerDay => ("invite a day", "invites a day"),
+        Limit::Syncs => ("sync", "syncs"),
+        Limit::McpServers => ("MCP server", "MCP servers"),
+        Limit::CertificateAuthorities => ("certificate authority", "certificate authorities"),
+        Limit::ActiveCertificates => ("active certificate", "active certificates"),
+        Limit::KmsOperationsPerUser => (
+            "key operation a user a month",
+            "key operations a user a month",
+        ),
+        Limit::RelayedRequestsPerUser => (
+            "relayed request a user a month",
+            "relayed requests a user a month",
+        ),
+        Limit::RecordingGigabytesPerUser => (
+            "gigabyte of recordings a user",
+            "gigabytes of recordings a user",
+        ),
     };
     let noun = if max == 1 { one } else { many };
     // Users and open invites share the limit, and a licence's limit can be above its seats (the
@@ -458,6 +623,21 @@ pub async fn room_for_user(
     email: &str,
 ) -> Result<(), ApiError> {
     room_or_seat(c, org_id, Counted::Users, Some(email)).await
+}
+
+/// Refuses a setting above what the plan allows, or with no end where the plan names one: `403 plan-limit`. `asked` is
+/// `None` for no end.
+pub async fn within(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    limit: Limit,
+    asked: Option<i64>,
+) -> Result<(), ApiError> {
+    let plan = read(c, org_id).await?;
+    match plan.limits.get(limit) {
+        Some(max) if asked.is_none_or(|n| n > max) => Err(over(&plan.plan, limit, max)),
+        _ => Ok(()),
+    }
 }
 
 async fn room_or_seat(

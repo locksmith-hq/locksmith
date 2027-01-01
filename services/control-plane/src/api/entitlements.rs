@@ -27,6 +27,16 @@ pub struct Usage {
     pub kms_operations_this_month: i64,
     /// Repositories scanned for secrets.
     pub scan_repositories: i64,
+    /// Share links that still open.
+    pub share_links: i64,
+    /// Syncs of an environment to another system.
+    pub syncs: i64,
+    /// Connected MCP servers.
+    pub mcp_servers: i64,
+    /// Certificate authorities that are not disabled.
+    pub certificate_authorities: i64,
+    /// Certificates that are neither revoked nor past their end.
+    pub active_certificates: i64,
 }
 
 /// The bound workspace's plan, what it includes, and what the workspace uses.
@@ -67,6 +77,12 @@ pub async fn get(
                     kms_keys: plans::used(c, Counted::KmsKeys).await?,
                     kms_operations_this_month: plans::kms_operations_this_month(c).await?,
                     scan_repositories: plans::used(c, Counted::ScanRepositories).await?,
+                    share_links: plans::used(c, Counted::ShareLinks).await?,
+                    syncs: plans::used(c, Counted::Syncs).await?,
+                    mcp_servers: plans::used(c, Counted::McpServers).await?,
+                    certificate_authorities: plans::used(c, Counted::CertificateAuthorities)
+                        .await?,
+                    active_certificates: plans::used(c, Counted::ActiveCertificates).await?,
                 };
                 Ok::<_, ApiError>(EntitlementsResponse {
                     entitlements,

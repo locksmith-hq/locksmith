@@ -8478,27 +8478,62 @@ export interface components {
         };
         /** @description One entry per limit key. Null is unlimited. */
         Limits: {
+            /**
+             * Format: int64
+             * @description Certificates that are neither revoked nor past their end. Renewing one counts once.
+             */
+            active_certificates: number | null;
             /** Format: int64 */
             agents: number | null;
             /** Format: int64 */
             audit_days: number | null;
+            /**
+             * Format: int64
+             * @description Certificate authorities that are not disabled.
+             */
+            certificate_authorities: number | null;
             /** Format: int64 */
             decoys: number | null;
             /** Format: int64 */
             environments_per_project: number | null;
+            /**
+             * Format: int64
+             * @description Invites the workspace may send in a day, under the cap every server keeps.
+             */
+            invites_per_day: number | null;
             /** Format: int64 */
             kms_keys: number | null;
             /** Format: int64 */
             kms_operations_per_month: number | null;
             /**
              * Format: int64
+             * @description What each user adds to the workspace's monthly key operations, pooled.
+             */
+            kms_operations_per_user: number | null;
+            /**
+             * Format: int64
              * @description Workspaces linked to this one (counted by the paid build, which has them).
              */
             linked_workspaces: number | null;
+            /**
+             * Format: int64
+             * @description Connected MCP servers, under the cap every server keeps.
+             */
+            mcp_servers: number | null;
             /** Format: int64 */
             projects: number | null;
+            /**
+             * Format: int64
+             * @description Gigabytes of recordings each user adds to what the workspace keeps. The open build keeps none.
+             */
+            recording_gigabytes_per_user: number | null;
             /** Format: int64 */
             relayed_requests_per_month: number | null;
+            /**
+             * Format: int64
+             * @description What each user adds to the workspace's monthly relayed requests, pooled.
+             */
+            relayed_requests_per_user: number | null;
             /**
              * Format: int64
              * @description How far back a project can be restored, in days (point-in-time recovery, paid build).
@@ -8516,9 +8551,29 @@ export interface components {
             service_accounts: number | null;
             /**
              * Format: int64
+             * @description The longest a new share link may live, in days. A plan that names it makes no link without an end.
+             */
+            share_link_days: number | null;
+            /**
+             * Format: int64
+             * @description The most times a new share link may open. A plan that names it makes no link without a view limit.
+             */
+            share_link_views: number | null;
+            /**
+             * Format: int64
+             * @description Share links that still open, across the workspace.
+             */
+            share_links: number | null;
+            /**
+             * Format: int64
              * @description Single sign-on connections (counted by the paid build, which has them).
              */
             sso_connections: number | null;
+            /**
+             * Format: int64
+             * @description Syncs of an environment to another system.
+             */
+            syncs: number | null;
             /** Format: int64 */
             users: number | null;
             /** Format: int64 */
@@ -11184,7 +11239,7 @@ export interface components {
         };
         /** @description A plan of the catalog. */
         Plan: {
-            /** @description `free`, `team` or `enterprise`. */
+            /** @description `free`, `team`, `business` or `enterprise`. */
             id: string;
             name: string;
             /**
@@ -12710,8 +12765,18 @@ export interface components {
         };
         /** @description How many the workspace has now, for the limits the API counts. */
         Usage: {
+            /**
+             * Format: int64
+             * @description Certificates that are neither revoked nor past their end.
+             */
+            active_certificates: number;
             /** Format: int64 */
             agents: number;
+            /**
+             * Format: int64
+             * @description Certificate authorities that are not disabled.
+             */
+            certificate_authorities: number;
             /**
              * Format: int64
              * @description KMS keys, except those whose deletion date has passed.
@@ -12722,6 +12787,11 @@ export interface components {
              * @description Successful KMS operations this calendar month (UTC).
              */
             kms_operations_this_month: number;
+            /**
+             * Format: int64
+             * @description Connected MCP servers.
+             */
+            mcp_servers: number;
             /** Format: int64 */
             projects: number;
             /**
@@ -12731,6 +12801,16 @@ export interface components {
             scan_repositories: number;
             /** Format: int64 */
             service_accounts: number;
+            /**
+             * Format: int64
+             * @description Share links that still open.
+             */
+            share_links: number;
+            /**
+             * Format: int64
+             * @description Syncs of an environment to another system.
+             */
+            syncs: number;
             /**
              * Format: int64
              * @description Members, and invites still open.

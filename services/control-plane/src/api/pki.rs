@@ -46,6 +46,7 @@ use crate::auth::{OrgBinding, ServiceOrgBinding};
 use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, PgRow, Row};
 use crate::pki::{self as clients, PkiError};
+use crate::plans::{self, Counted};
 use crate::problem::{ApiError, Kind};
 use crate::public_id::Kind as Pid;
 
@@ -684,12 +685,15 @@ pub async fn create_authority(
             let name = name.clone();
             move |c| {
                 Box::pin(async move {
-                    sql::query_scalar(
-                        "SELECT EXISTS (SELECT 1 FROM certificate_authorities WHERE name = $1)",
+                    plans::room(c, org_id, Counted::CertificateAuthorities).await?;
+                    Ok::<bool, ApiError>(
+                        sql::query_scalar(
+                            "SELECT EXISTS (SELECT 1 FROM certificate_authorities WHERE name = $1)",
+                        )
+                        .bind(name)
+                        .fetch_one(c)
+                        .await?,
                     )
-                    .bind(name)
-                    .fetch_one(c)
-                    .await
                 })
             }
         })
@@ -909,6 +913,7 @@ pub async fn insert_authority(
     path_len: Option<u8>,
     crl_url: Option<&str>,
 ) -> Result<(), ApiError> {
+    plans::room(c, org_id, Counted::CertificateAuthorities).await?;
     let (subject, nb, na) = match cert {
         Some(cert) => {
             let (nb, na) = cert.validity();
@@ -1305,6 +1310,28 @@ fn profile(p: Option<&str>) -> Result<Profile, ApiError> {
     }
 }
 
+/// Whether the plan has room for a certificate of `subject` and `alt_names`. One that renews an active certificate takes
+/// its place, so a workspace at its limit can always renew.
+async fn room_for_certificate(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    subject: &str,
+    alt_names: &str,
+) -> Result<(), ApiError> {
+    let renews: bool = sql::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM certificates WHERE revoked_at IS NULL AND not_after > now() \
+           AND subject = $1 AND alt_names = $2::text::jsonb)",
+    )
+    .bind(subject)
+    .bind(alt_names)
+    .fetch_one(&mut *c)
+    .await?;
+    if renews {
+        return Ok(());
+    }
+    plans::room(c, org_id, Counted::ActiveCertificates).await
+}
+
 fn profile_key(p: Profile) -> &'static str {
     match p {
         Profile::Client => "client",
@@ -1397,10 +1424,16 @@ pub async fn issue(
     // The same checks the gateway makes before it signs, so a refusal says why.
     cert::check(&template, &issuer.chain).map_err(invalid)?;
     let spec = CertificateSpec::from_template(&template).map_err(invalid)?;
+    let alt_json =
+        serde_json::to_string(&names).map_err(|_| ApiError::new(Kind::Internal, "names"))?;
+    let (subject, alts) = (csr.subject.to_string(), alt_json.clone());
     let issuance = state
         .db()
         .with_org(org, move |c| {
-            Box::pin(async move { insert_issuance(c, org_id, ca_id, "certificate", &spec).await })
+            Box::pin(async move {
+                room_for_certificate(c, org_id, &subject, &alts).await?;
+                insert_issuance(c, org_id, ca_id, "certificate", &spec).await
+            })
         })
         .await?;
     let der = signer.sign(org_id, issuance).await.map_err(|e| match e {
@@ -1421,13 +1454,12 @@ pub async fn issue(
     let (nb, na) = cert.validity();
     let serial = cert.serial_hex();
     let key_type = csr.key_type.name();
-    let alt_json =
-        serde_json::to_string(&names).map_err(|_| ApiError::new(Kind::Internal, "names"))?;
     let common_name = ls_pki::name::common_name(&csr.subject);
     let row = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
+                room_for_certificate(c, org_id, &cert.subject(), &alt_json).await?;
                 let id: Uuid = sql::query_scalar(
                     "INSERT INTO certificates (org_id, ca_id, serial, profile, subject, common_name, alt_names, key_type, \
                          not_before, not_after, der, fingerprint, created_by) \

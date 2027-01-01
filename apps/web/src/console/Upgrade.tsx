@@ -21,7 +21,7 @@ const PLANS: { id: PlanId; who: string }[] = [
   },
   { id: "Enterprise", who: "Companies with an identity provider, audit pipelines and their own roles." },
 ];
-const ORDER: PlanId[] = ["Free", "Team", "Enterprise"];
+const ORDER: PlanId[] = ["Free", "Team", "Business", "Enterprise"];
 
 export function Upgrade({
   plan,

@@ -988,3 +988,55 @@ async fn a_pending_outside_root_authority_issues_nothing_until_it_is_activated()
     assert_eq!(chain[2].fingerprint_sha256(), root.fingerprint_sha256());
     cert::verify_chain(&chain, SystemTime::now()).unwrap();
 }
+
+#[tokio::test]
+async fn a_plan_can_limit_authorities_and_active_certificates_and_renewing_always_works() {
+    let s = setup("pki-limits").await;
+    s.w.exec(
+        r#"UPDATE plans SET limits = '{"certificate_authorities": 1, "active_certificates": 1}' WHERE id = 'free'"#,
+        &[],
+    )
+    .await;
+    let as_org = || s.w.anonymous().dev(s.org);
+    let root = make(&s, root_body("Root")).await;
+    let second = as_org()
+        .post("/v1/pki/authorities", root_body("Second"))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(second.body["type"], "urn:locksmith:problem:plan-limit");
+    assert_eq!(
+        second.body["detail"],
+        "The Free plan includes 1 certificate authority"
+    );
+
+    let path = format!(
+        "/v1/pki/authorities/{}/certificates",
+        root["id"].as_str().unwrap()
+    );
+    let issue = async |name: &str| {
+        let (_key, request) = csr(Algorithm::MlDsa44, name, &[name]);
+        as_org().post(&path, json!({ "csr": request })).await
+    };
+    let first = issue("a.example.com").await.expect(StatusCode::CREATED);
+    let signed = s.gw.signed.lock().unwrap().len();
+    let refused = issue("b.example.com").await.expect(StatusCode::FORBIDDEN);
+    assert_eq!(
+        refused.body["detail"],
+        "The Free plan includes 1 active certificate"
+    );
+    // Nothing was signed for it.
+    assert_eq!(s.gw.signed.lock().unwrap().len(), signed);
+
+    // A new certificate for the same names takes the place of the old one.
+    let renewed = issue("a.example.com").await.expect(StatusCode::CREATED);
+    issue("b.example.com").await.expect(StatusCode::FORBIDDEN);
+    // Revoked ones give the place back.
+    for c in [first, renewed] {
+        let id = c.body["id"].as_str().unwrap();
+        as_org()
+            .post(&format!("/v1/pki/certificates/{id}/revoke"), json!({}))
+            .await
+            .expect(StatusCode::OK);
+    }
+    issue("b.example.com").await.expect(StatusCode::CREATED);
+}

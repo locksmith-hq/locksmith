@@ -25,6 +25,15 @@ describe("lacks", () => {
     expect(lacks("Team", "rotation")).toBe(true);
   });
 
+  it("knows a Business workspace, which has more than Team and less than Enterprise", () => {
+    expect(lacks("Business", "groups")).toBe(false);
+    expect(lacks("Business", "dynamic")).toBe(true);
+    setLivePlan(entitlements("business", ["groups", "scim"]));
+    expect(livePlan.id).toBe("Business");
+    expect(lacks("Business", "scim")).toBe(false);
+    expect(lacks("Business", "linkedWorkspaces")).toBe(true);
+  });
+
   it("keeps a Free workspace locked", () => {
     setLivePlan(entitlements("free", []));
     expect(lacks("Free", "groups")).toBe(true);

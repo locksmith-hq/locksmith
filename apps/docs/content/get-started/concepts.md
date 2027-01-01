@@ -26,7 +26,7 @@ A **user** signs in to the console. Their **role** in the workspace (owner, admi
 environments or whole projects. See [Users and roles](../users-and-access/users-and-roles.md).
 
 A [group](../users-and-access/groups.md) gives access to several users at once (Team), and a
-[custom role](../users-and-access/custom-roles.md) holds the permissions you pick (Enterprise).
+[custom role](../users-and-access/custom-roles.md) holds the permissions you pick (Business and Enterprise).
 
 ## Agents
 

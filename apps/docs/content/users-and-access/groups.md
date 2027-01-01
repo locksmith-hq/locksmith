@@ -1,7 +1,7 @@
 ---
 description: Put users in groups, and give a whole group its role in a project.
 nav: Groups
-plans: [team, enterprise]
+plans: [team, business, enterprise]
 ---
 
 # Groups

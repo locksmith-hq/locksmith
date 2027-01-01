@@ -1,7 +1,7 @@
 ---
 description: Replace AWS access keys and PostgreSQL passwords on a schedule, and get reminders for every other secret.
 nav: Secret rotation
-plans: [team, enterprise]
+plans: [team, business, enterprise]
 since: 0.2.0
 ---
 

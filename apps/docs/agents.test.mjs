@@ -21,7 +21,10 @@ const page = (extra = {}) => ({
 const facts = { url: "https://d/a/b/", markdownUrl: "https://d/a/b.md", section: "Sign-in", version: "0.1.1" };
 
 test("a page that names no plan or place is on every plan, everywhere", () => {
-  assert.deepEqual(availability(page()), { plans: ["free", "team", "enterprise"], runs: ["cloud", "self-hosted"] });
+  assert.deepEqual(availability(page()), {
+    plans: ["free", "team", "business", "enterprise"],
+    runs: ["cloud", "self-hosted"],
+  });
   assert.deepEqual(availability(page({ plans: ["enterprise"], runs: ["self-hosted"] })), {
     plans: ["enterprise"],
     runs: ["self-hosted"],

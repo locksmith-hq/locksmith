@@ -16,7 +16,7 @@ and cloud accounts through Locksmith without ever holding the credential.
 - **Run it yourself:** start Locksmith on your own server with [Docker Compose](self-hosting/quick-start.md).
 - **Connect an agent:** set up Claude Code, Cursor, Codex and other agents to work without keys:
   [Connect an agent](get-started/connect-an-agent.md).
-- **Compare the plans:** see what Free, Team and Enterprise have: [Plans](get-started/plans.md).
+- **Compare the plans:** see what Free, Team, Business and Enterprise have: [Plans](get-started/plans.md).
 
 ## Browse the docs
 

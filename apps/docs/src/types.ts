@@ -13,7 +13,7 @@ export interface PageMeta {
   description: string;
   /** The label in the sidebar. */
   nav: string;
-  plans: ("free" | "team" | "enterprise")[];
+  plans: ("free" | "team" | "business" | "enterprise")[];
   runs: ("cloud" | "self-hosted")[];
   status: string | null;
   /** The release the page's feature comes with, when the docs were first written before it. */

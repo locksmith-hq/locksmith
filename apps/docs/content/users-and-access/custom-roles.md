@@ -1,7 +1,7 @@
 ---
 description: Define a role from a list of permissions, and give it to members, with an end date if you want one.
 nav: Custom roles
-plans: [enterprise]
+plans: [business, enterprise]
 since: 0.2.0
 ---
 

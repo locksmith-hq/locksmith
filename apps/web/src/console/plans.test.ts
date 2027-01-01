@@ -28,6 +28,10 @@ describe("lacks", () => {
   it("knows a Business workspace, which has more than Team and less than Enterprise", () => {
     expect(lacks("Business", "groups")).toBe(false);
     expect(lacks("Business", "dynamic")).toBe(true);
+    for (const f of ["scim", "customRoles", "approvalPolicies", "streaming"] as const) {
+      expect(lacks("Team", f)).toBe(true);
+      expect(lacks("Business", f)).toBe(false);
+    }
     setLivePlan(entitlements("business", ["groups", "scim"]));
     expect(livePlan.id).toBe("Business");
     expect(lacks("Business", "scim")).toBe(false);

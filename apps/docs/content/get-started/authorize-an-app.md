@@ -65,7 +65,7 @@ may be in someone else's hands: Locksmith signs that app out where the token cam
 
 ## Workspace limits (Team)
 
-On the Team and Enterprise plans, an owner or admin can set the most any app may be authorized to do in the workspace,
+On the Team, Business and Enterprise plans, an owner or admin can set the most any app may be authorized to do in the workspace,
 per area, with a separate limit for production environments: choose **Edit limits** under **Connect AI tools › Limits**.
 The tab has projects and environments, secrets, agent access and the audit log. `PUT /v1/mcp/limits` in the [HTTP
 API](../reference/http-api.md) also takes `agent_setup` and `users`. The Authorize page then offers nothing above the

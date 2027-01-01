@@ -1,17 +1,18 @@
 ---
-description: Every Locksmith feature by plan (Free, Team and Enterprise), and what each needs on your own server.
+description: Every Locksmith feature by plan (Free, Team, Business and Enterprise), and what each needs on your own server.
 nav: Plans
 ---
 
 # Plans
 
-Free is the whole open-source core. Team adds features for sharing and control in a team, and Enterprise adds what a
-company's security and compliance need. Each plan has everything in the one before it.
+Free is the whole open-source core. Team adds features for sharing and control in a team. Business adds what a
+company with a user directory and a SIEM needs, and Enterprise adds the rest. Each plan has everything in the one before
+it.
 
-| | Free | Team | Enterprise |
-|---|---|---|---|
-| On your own server | Yes, with no limits | Its features come with the Enterprise licence | Yes, in the [Enterprise image with a licence](../self-hosting/enterprise.md) |
-| In Locksmith Cloud, once it opens | Three projects with three environments each, and up to three users | Yes | Yes |
+| | Free | Team | Business | Enterprise |
+|---|---|---|---|---|
+| On your own server | Yes, with no limits | Its features come with the Enterprise licence | Its features come with the Enterprise licence | Yes, in the [Enterprise image with a licence](../self-hosting/enterprise.md) |
+| In Locksmith Cloud, once it opens | Three projects with three environments each, and up to three users | Yes | Yes | Yes |
 
 Locksmith Cloud is [not open yet](locksmith-cloud.md), and prices are not published. Reading, writing, unlocking and
 exporting secrets never depend on a plan. Only a [renewal that is not paid](#when-a-renewal-is-not-paid) stops writing,
@@ -60,17 +61,22 @@ A feature marked 0.2.0 comes with that release. The [Releases](../reference/rele
 | [Limits for authorized AI apps](authorize-an-app.md) | 0.2.0 |
 | [Slack and Microsoft Teams alerts](../users-and-access/notifications.md#slack-and-microsoft-teams), in Locksmith Cloud only | |
 
-## Added by Enterprise
+## Added by Business
 
 | Feature | From |
 |---|---|
 | [SCIM provisioning](../sign-in/single-sign-on.md#scim-provisioning) | |
 | [Custom roles](../users-and-access/custom-roles.md) | 0.2.0 |
 | [Approval policies](../users-and-access/change-approvals.md#approval-policies) with several approvals and steps | 0.2.0 |
+| [Audit streaming](../self-hosting/audit-streaming.md) to your SIEM | |
+
+## Added by Enterprise
+
+| Feature | From |
+|---|---|
 | [MCP server requests, stewards and held tool calls](../agent-gateway/mcp-servers.md) | |
 | [Approval of changes by authorized AI apps](authorize-an-app.md) | 0.2.0 |
 | [Dynamic secrets](../secrets/dynamic-secrets.md) for PostgreSQL, on your own server only | 0.2.0 |
-| [Audit streaming](../self-hosting/audit-streaming.md) to your SIEM, on your own server only | |
 | [Security response](../users-and-access/security-monitoring.md#automatic-quarantine): probing alerts, webhooks and automatic quarantine | |
 | [Outside certificate roots](../self-hosting/certificates.md#outside-roots-enterprise) | |
 | [Linked workspaces](../users-and-access/linked-workspaces.md), in Locksmith Cloud only | |

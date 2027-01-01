@@ -1,7 +1,7 @@
 ---
 description: Make secret changes wait for approval, choose who approves agents' calls, and ask for several approvals.
 nav: Change approvals
-plans: [team, enterprise]
+plans: [team, business, enterprise]
 since: 0.2.0
 ---
 
@@ -12,9 +12,9 @@ approves the calls of agents there.
 
 | | Plan |
 |---|---|
-| One approval before a secret changes, and choosing who approves | Team, Enterprise |
-| Choosing who approves agents' calls | Team, Enterprise |
-| [Approval policies](#approval-policies): several approvals in steps, required reasons, emergency bypass | Enterprise |
+| One approval before a secret changes, and choosing who approves | Team, Business, Enterprise |
+| Choosing who approves agents' calls | Team, Business, Enterprise |
+| [Approval policies](#approval-policies): several approvals in steps, required reasons, emergency bypass | Business, Enterprise |
 
 To ask for access to a secret instead, see [Access requests](../secrets/access-requests.md), in every plan.
 
@@ -62,7 +62,7 @@ This does not cover [MCP](../agent-gateway/mcp-servers.md) tool calls, which hav
 
 ## Approval policies
 
-Approval policies need the Enterprise plan. A policy replaces the single approval of one environment.
+Approval policies need the Business or Enterprise plan. A policy replaces the single approval of one environment.
 
 1. On **Access > Approvals**, open **Choose environments** and choose **Policy** beside an environment where approval is
    on.
@@ -75,7 +75,7 @@ Approval policies need the Enterprise plan. A policy replaces the single approva
 
 One refusal ends a change, at any step.
 
-An agent's call can take several approvals too: with Enterprise, **Agent approvers** has **Approvals a call needs**.
+An agent's call can take several approvals too: with Business or Enterprise, **Agent approvers** has **Approvals a call needs**.
 
 ### Emergency bypass
 

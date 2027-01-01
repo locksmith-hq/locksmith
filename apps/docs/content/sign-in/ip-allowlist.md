@@ -1,7 +1,7 @@
 ---
 description: Let a workspace open only from the network addresses you list, such as your office or VPN.
 nav: IP allowlist
-plans: [team, enterprise]
+plans: [team, business, enterprise]
 since: 0.2.0
 ---
 

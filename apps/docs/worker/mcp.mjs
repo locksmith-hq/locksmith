@@ -2,6 +2,7 @@
 // stateless revision (2026-07-28: version and capabilities in each request's `_meta`, `server/discover`) and the
 // earlier ones (`initialize`, answered without a session), so every MCP client can use it. Read-only: three tools over
 // docs-index.json and each page's Markdown copy as a resource. worker/index.mjs adds HTTP, limits and caching.
+import { PLANS } from "../lib/core.mjs";
 import { buildSearch, search } from "./search.mjs";
 
 export const MODERN = "2026-07-28";
@@ -18,7 +19,7 @@ const META = {
   serverInfo: "io.modelcontextprotocol/serverInfo",
 };
 
-const PLAN = { type: "string", enum: ["free", "team", "enterprise"] };
+const PLAN = { type: "string", enum: PLANS };
 const RUNS = { type: "string", enum: ["cloud", "self-hosted"] };
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
@@ -285,7 +286,7 @@ function callTool(ctx, name, args = {}) {
   if (name === "search_docs") {
     const query = strArg(args, "query", { required: true, max: LIMITS.query });
     const filters = {
-      plan: enumArg(args, "plan", ["free", "team", "enterprise"]),
+      plan: enumArg(args, "plan", PLANS),
       runs: enumArg(args, "runs", ["cloud", "self-hosted"]),
       section: strArg(args, "section", { max: 60 }),
       limit: intArg(args.limit, 1, LIMITS.results, 5),

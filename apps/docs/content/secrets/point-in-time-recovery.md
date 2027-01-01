@@ -1,7 +1,7 @@
 ---
 description: Put a project back as it was at an earlier moment, or bring back a deleted project, without losing anything.
 nav: Point-in-time recovery
-plans: [team, enterprise]
+plans: [team, business, enterprise]
 since: 0.2.0
 ---
 
@@ -11,7 +11,7 @@ Point-in-time recovery puts a project back as it was at a moment you pick: secre
 syncs. Nothing is erased on the way. Every value you have now stays in the version history, and the restore is
 recorded in the audit log, so a restore can itself be undone.
 
-How far back you can go depends on the plan: 30 days on Team, 90 days on Enterprise (a contract can extend it to a
+How far back you can go depends on the plan: 30 days on Team, 60 days on Business, 90 days on Enterprise (a contract can extend it to a
 year). History is recorded on every plan, Free included, so an upgrade reaches back over the whole window at once.
 
 ## Restore one secret's version

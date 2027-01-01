@@ -2,7 +2,7 @@
 // heading anchors and where its links point. Plain JavaScript so the build script runs it without a compiler.
 
 /** The plans a page can be on, as readers know them. */
-export const PLANS = /** @type {const} */ (["free", "team", "enterprise"]);
+export const PLANS = /** @type {const} */ (["free", "team", "business", "enterprise"]);
 /** Where a page's feature runs. */
 export const RUNS = /** @type {const} */ (["cloud", "self-hosted"]);
 
@@ -53,7 +53,7 @@ export function plain(md) {
 
 /**
  * Splits a page into its front matter and its Markdown. Front matter is a `---` block of `key: value` lines; a value
- * in brackets is a list (`plans: [team, enterprise]`).
+ * in brackets is a list (`plans: [team, business, enterprise]`).
  */
 export function frontMatter(source) {
   const m = /^---\n([\s\S]*?)\n---\n?/.exec(source);

@@ -10,7 +10,7 @@ Secret scanning finds keys that ended up in code, in Git history, in CI logs or 
 scan runs in your repository's own CI job, so Locksmith gets no access to the code. It knows more than 700 key
 formats, and finds passwords and keys known only by the name beside them.
 
-Scanning is in every plan. Replacing a leaked secret by itself needs Team or Enterprise.
+Scanning is in every plan. Replacing a leaked secret by itself needs Team, Business or Enterprise.
 
 In the console it is under **Security**, on the pages **Findings**, **Sources** and **Rules**. Workspace owners and
 admins open them.
@@ -66,7 +66,7 @@ turn it on again, copy each workflow from **Sources** again.
 
 ## Rotate a leaked secret
 
-On Team and Enterprise, **Rotate a leaked secret automatically** in **Security > Rules** starts a
+On Team, Business and Enterprise, **Rotate a leaked secret automatically** in **Security > Rules** starts a
 [rotation](secret-rotation.md) as soon as a scan finds the current value of a secret whose rotation is on. The old
 value ends about two minutes after every sync has the new one, even if something still uses it. It is off until you
 turn it on, and then also rotates secrets that were found earlier.

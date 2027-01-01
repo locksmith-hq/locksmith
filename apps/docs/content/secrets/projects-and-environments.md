@@ -79,7 +79,7 @@ A user's role in the project decides what they can do: **viewer** sees names and
 Workspace owners and admins can manage every project. Access to single secrets or whole environments can also be given
 to users, [groups](../users-and-access/groups.md) and agents.
 
-Project roles and groups are part of the Team and Enterprise plans. On the free self-hosted image every member opens
+Project roles and groups are part of the Team, Business and Enterprise plans. On the free self-hosted image every member opens
 every project and can change its secrets and environments. Only workspace owners and admins give access, share saved
 secrets by link, manage syncs, and use production without being given production access.
 
@@ -94,7 +94,7 @@ and stays when they leave.
 
 Those who manage a project remove one of its environments, or the whole project, on its **Settings** tab. Workspace
 owners and admins can also delete an environment from every project at once under **Administration > Environments**.
-The secrets go with it, with every access to them, and agents are refused at once. On Team and Enterprise,
+The secrets go with it, with every access to them, and agents are refused at once. On Team, Business and Enterprise,
 [point-in-time recovery](point-in-time-recovery.md) can bring them back.
 
 While changes to an environment's secrets [need approval](../users-and-access/change-approvals.md), neither it nor its

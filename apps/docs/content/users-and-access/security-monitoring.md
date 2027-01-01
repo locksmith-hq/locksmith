@@ -9,7 +9,7 @@ plans: [team, business, enterprise]
 | | Plan |
 |---|---|
 | A decoy is refused to every agent and user, and each use is recorded | Every plan |
-| Plant decoys, the 2FA guessing alert, the **Security overview** page | Team, Enterprise |
+| Plant decoys, the 2FA guessing alert, the **Security overview** page | Team, Business, Enterprise |
 | Probing alerts, tuning, webhooks, automatic quarantine | Enterprise |
 
 The pages are under **Security** in the console, for owners and admins.

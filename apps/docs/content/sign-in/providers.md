@@ -13,7 +13,7 @@ you are: the bundled one on a self-hosted install, the hosted one on Locksmith C
 | Email and password | Nothing: it is on from the start. |
 | Google | The sign-in service set up with a Google OAuth client. |
 | GitHub | The sign-in service set up with a GitHub OAuth app. |
-| [Single sign-on (SSO)](single-sign-on.md) | Your company's identity provider, with the Team or Enterprise plan. Self-hosted, an Enterprise licence. |
+| [Single sign-on (SSO)](single-sign-on.md) | Your company's identity provider, with the Team, Business or Enterprise plan. Self-hosted, an Enterprise licence. |
 
 Whichever you use, the email the provider gives must be verified: a sign-in with an address the provider has not
 verified is refused, so nobody can sign in as someone else's address. On a self-hosted install, the setup link or an
@@ -40,8 +40,8 @@ account has: if Acme accepts only GitHub, you open Acme after a GitHub sign-in, 
 even though it is the same account. A new workspace accepts every way until its owners change that. Only owners let a
 way back in.
 
-A workspace can also require [two-factor authentication (2FA)](two-factor-authentication.md), and with the Team
-or Enterprise plan, [single sign-on](single-sign-on.md#5-try-it-then-require-it).
+A workspace can also require [two-factor authentication (2FA)](two-factor-authentication.md), and with the Team,
+Business or Enterprise plan, [single sign-on](single-sign-on.md#5-try-it-then-require-it).
 
 ## See your devices
 

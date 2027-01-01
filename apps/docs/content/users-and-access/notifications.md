@@ -12,7 +12,7 @@ secret's value.
 |---|---|---|
 | Inbox | Every user's own notifications | Every plan |
 | Email | The same events for the workspace's owners, and requests for the user who has to answer | Every plan |
-| Slack and Microsoft Teams | The workspace's alerts, in channels you choose | Team, Enterprise, in Locksmith Cloud |
+| Slack and Microsoft Teams | The workspace's alerts, in channels you choose | Team, Business, Enterprise, in Locksmith Cloud |
 
 ## Read your inbox
 

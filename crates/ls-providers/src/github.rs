@@ -8,14 +8,13 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::Method;
-use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderValue, RETRY_AFTER, USER_AGENT};
+use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderValue, USER_AGENT};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -23,8 +22,12 @@ use zeroize::Zeroizing;
 
 use crate::Provider;
 use crate::error::ProviderError;
-use crate::manifest::{Manifest, host_allowed};
+use crate::manifest::Manifest;
 use crate::model::{AuthContext, Choice, Item, PutResult, RemoteKey, Scope};
+use crate::outbound::{
+    Pacer, check_method, check_url, config_hosts, parse, read_body, retry_after,
+};
+use crate::rest::field;
 use crate::sealed_box;
 
 /// The API when the connection names none (GitHub Enterprise Server sets `api_url`).
@@ -53,7 +56,7 @@ pub struct GithubProvider {
     allow_http: bool,
     /// When the last write left: GitHub limits content-creating requests per minute, so writes keep the manifest's
     /// `rps` apart.
-    pace: Mutex<Option<Instant>>,
+    pacer: Pacer,
     /// Each target's public key, read once per run (a sync puts one secret at a time).
     keys: Mutex<HashMap<String, Arc<PublicKey>>>,
 }
@@ -77,14 +80,6 @@ enum Target<'a> {
 
 fn seg(s: &str) -> String {
     utf8_percent_encode(s, SEGMENT).to_string()
-}
-
-fn field<'a>(scope: &'a Scope, name: &str) -> Option<&'a str> {
-    scope
-        .fields
-        .get(name)
-        .map(|v| v.trim())
-        .filter(|v| !v.is_empty())
 }
 
 impl<'a> Target<'a> {
@@ -135,13 +130,7 @@ impl GithubProvider {
         client: reqwest::Client,
         auth: AuthContext,
     ) -> Result<Self, ProviderError> {
-        if !manifest
-            .auth
-            .iter()
-            .any(|a| a.method.as_str() == auth.method)
-        {
-            return Err(ProviderError::Auth);
-        }
+        check_method(&manifest, &auth)?;
         let token = Zeroizing::new(auth.get("token").ok_or(ProviderError::Auth)?.to_owned());
         Ok(Self {
             app: auth.method == "github-app",
@@ -149,7 +138,7 @@ impl GithubProvider {
             client,
             token,
             allow_http: false,
-            pace: Mutex::new(None),
+            pacer: Pacer::default(),
             keys: Mutex::new(HashMap::new()),
         })
     }
@@ -168,23 +157,7 @@ impl GithubProvider {
             .filter(|v| !v.is_empty())
             .unwrap_or(DEFAULT_API);
         let url = url::Url::parse(&format!("{base}{path}")).map_err(|_| ProviderError::Invalid)?;
-        let scheme_ok = url.scheme() == "https" || (self.allow_http && url.scheme() == "http");
-        let host = url.host_str().ok_or(ProviderError::EgressDenied)?;
-        if !scheme_ok || !url.username().is_empty() || url.password().is_some() {
-            return Err(ProviderError::EgressDenied);
-        }
-        let config_hosts: Vec<(String, String)> = scope
-            .config
-            .iter()
-            .filter_map(|(k, v)| {
-                url::Url::parse(v)
-                    .ok()
-                    .and_then(|u| u.host_str().map(|h| (k.clone(), h.to_owned())))
-            })
-            .collect();
-        if !host_allowed(&self.manifest.egress, host, &config_hosts) {
-            return Err(ProviderError::EgressDenied);
-        }
+        check_url(&self.manifest, &url, self.allow_http, &config_hosts(scope))?;
         Ok(url)
     }
 
@@ -196,7 +169,7 @@ impl GithubProvider {
         body: Option<Value>,
     ) -> Result<Value, ProviderError> {
         if method != Method::GET {
-            self.pace().await;
+            self.pacer.wait(&self.manifest).await;
         }
         let mut auth = HeaderValue::from_str(&format!("Bearer {}", self.token.as_str()))
             .map_err(|_| ProviderError::Auth)?;
@@ -214,12 +187,7 @@ impl GithubProvider {
         let mut resp = rb.send().await.map_err(|_| ProviderError::Transient)?;
         let status = resp.status();
         if !status.is_success() {
-            let retry = resp
-                .headers()
-                .get(RETRY_AFTER)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.trim().parse::<u64>().ok())
-                .map(Duration::from_secs);
+            let retry = retry_after(&resp);
             // GitHub answers a spent rate limit with 403 and `x-ratelimit-remaining: 0`, and a secondary rate limit
             // (too many writes a minute) with 403 and `retry-after`.
             let spent = resp
@@ -231,17 +199,8 @@ impl GithubProvider {
             }
             return Err(ProviderError::from_status(status.as_u16(), retry));
         }
-        let mut buf = Vec::new();
-        while let Some(chunk) = resp.chunk().await.map_err(|_| ProviderError::Transient)? {
-            if buf.len() + chunk.len() > MAX_BODY {
-                return Err(ProviderError::Invalid);
-            }
-            buf.extend_from_slice(&chunk);
-        }
-        if buf.iter().all(u8::is_ascii_whitespace) {
-            return Ok(Value::Null);
-        }
-        serde_json::from_slice(&buf).map_err(|_| ProviderError::Invalid)
+        let buf = read_body(&mut resp, MAX_BODY).await?;
+        parse(&buf)
     }
 
     /// The names under `items` of every page of `path` (`?per_page=100&page=N`), at most `pages` pages.
@@ -276,21 +235,6 @@ impl GithubProvider {
             }
         }
         Ok((out, false))
-    }
-
-    async fn pace(&self) {
-        let Some(rps) = self.manifest.limits.rps.filter(|r| *r > 0.0) else {
-            return;
-        };
-        let gap = Duration::from_secs_f64(1.0 / rps);
-        let mut last = self.pace.lock().await;
-        if let Some(t) = *last {
-            let since = t.elapsed();
-            if since < gap {
-                tokio::time::sleep(gap - since).await;
-            }
-        }
-        *last = Some(Instant::now());
     }
 
     async fn public_key(

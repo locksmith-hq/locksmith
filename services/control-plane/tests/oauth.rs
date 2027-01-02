@@ -3,12 +3,14 @@
 
 mod common;
 
+use common::http::form;
+use common::jwt::pkce;
+use common::people::{Reply, World, sorted};
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use common::people::{Reply, World};
 use ls_control_plane::agent_token::{AgentTokenSigner, JwkSet, verify};
 use ls_control_plane::app::{AgentOAuth, AppState};
 use ls_control_plane::auth::ServiceToken;
@@ -108,13 +110,6 @@ async fn org(w: &World, name: &str) -> Org {
     }
 }
 
-/// A PKCE verifier and its S256 challenge.
-fn pkce() -> (String, String) {
-    let verifier = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    (verifier, challenge)
-}
-
 async fn register(w: &World, name: &str) -> String {
     let body = json!({ "client_name": name, "redirect_uris": ["http://localhost/callback"] });
     let r = w.anonymous().post("/v1/oauth/register", body).await;
@@ -169,12 +164,6 @@ async fn authorize(w: &World, org: Uuid, client_id: &str, extra: Value) -> Appro
     }
 }
 
-fn form(pairs: &[(&str, &str)]) -> String {
-    url::form_urlencoded::Serializer::new(String::new())
-        .extend_pairs(pairs)
-        .finish()
-}
-
 async fn token(w: &World, pairs: &[(&str, &str)]) -> Reply {
     w.anonymous().post_form(TOKEN, form(pairs)).await
 }
@@ -192,11 +181,6 @@ async fn granted(w: &World, agent: Uuid) -> Vec<Uuid> {
         .fetch_all(&mut c)
         .await
         .unwrap()
-}
-
-fn sorted(mut ids: Vec<Uuid>) -> Vec<Uuid> {
-    ids.sort();
-    ids
 }
 
 #[tokio::test]

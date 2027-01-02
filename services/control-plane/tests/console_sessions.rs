@@ -4,6 +4,7 @@
 
 mod common;
 
+use common::mail::Outbox;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -18,7 +19,7 @@ use ls_control_plane::console_sessions::{
 };
 use ls_control_plane::db::Database;
 use ls_control_plane::install::SingleWorkspace;
-use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
+use ls_control_plane::notify::mailer::{Mailer, OutboundMail};
 use ls_control_plane::sign_in_policy::{PolicyFuture, SignInPolicy};
 use serde_json::json;
 use sha2::Digest as _;
@@ -34,28 +35,11 @@ struct Setup {
     outbox: Arc<Outbox>,
 }
 
-/// A mailer that keeps what it was given (the 2FA code mail).
-#[derive(Default)]
-struct Outbox(Mutex<Vec<OutboundMail>>);
-
 impl Outbox {
     fn last_code(&self) -> String {
         let mail = self.0.lock().unwrap().pop().expect("an email was sent");
         let at = mail.text.find("Enter ").expect("the code sentence") + "Enter ".len();
         mail.text[at..at + 6].to_owned()
-    }
-}
-
-impl Mailer for Outbox {
-    fn kind(&self) -> &'static str {
-        "test"
-    }
-
-    fn send<'a>(&'a self, mail: &'a OutboundMail) -> MailFuture<'a> {
-        Box::pin(async move {
-            self.0.lock().unwrap().push(mail.clone());
-            Ok(())
-        })
     }
 }
 

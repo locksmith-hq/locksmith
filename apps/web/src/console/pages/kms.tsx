@@ -2,6 +2,7 @@
 // Keys, clients (with their permissions), the activity log and settings live in module-level stores, so every page agrees.
 // This is the sample; its keys use only the key types the KMS really makes. With the control plane, ./kms-live.tsx.
 // Both draw with the same pieces (./kms-parts.tsx) and filter and page the same way (./kms-view.ts).
+import { clientColumns, clientHref } from "./kms-view";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Card } from "@locksmith-hq/ui/card";
@@ -319,7 +320,6 @@ const rowOf = (x: Entry, i: number): LogRow =>
       }
     : { id: `s${i}`, at: x.at, by: "person", who: "You", action: x.text ?? "", keyId: x.key, key: x.key, result: "ok" };
 const keyHref = (n: string) => `#/app/keys/keys/${encodeURIComponent(n)}`;
-const clientHref = (n: string) => `#/app/keys/clients/${encodeURIComponent(n)}`;
 const cleanName = (s: string) =>
   s
     .trim()
@@ -1128,16 +1128,7 @@ function Clients({ say, sub }: PageProps) {
       ) : (
         <>
           <div className="table-wrap">
-            <DataTable
-              columns={[
-                { key: "name", label: "Client" },
-                { key: "kind", label: "Kind" },
-                { key: "keys", label: "Keys" },
-                { key: "used", label: "Last used" },
-                { key: "edit", label: "", num: true },
-              ]}
-              rows={rows}
-            />
+            <DataTable columns={clientColumns("Client")} rows={rows} />
           </div>
           {pager}
         </>

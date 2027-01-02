@@ -2,9 +2,11 @@
 #![allow(dead_code)]
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::Once;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 pub const PW: &str = "correct horse battery";
 pub const VALUE: &str = "sk_live_CANARY_VALUE_4242";
@@ -219,4 +221,65 @@ pub fn github(body: &str) -> String {
         left /= 62;
     }
     format!("{}{body}{}", "ghp_", String::from_utf8_lossy(&end))
+}
+
+pub fn bin_dir() -> PathBuf {
+    Path::new(env!("CARGO_BIN_EXE_smith"))
+        .parent()
+        .unwrap()
+        .to_path_buf()
+}
+
+pub fn locksmithd() -> PathBuf {
+    static BUILD: Once = Once::new();
+    let p = bin_dir().join("locksmithd");
+    BUILD.call_once(|| {
+        if !p.exists() {
+            let cargo = std::env::var("CARGO").unwrap_or("cargo".into());
+            assert!(
+                Command::new(cargo)
+                    .args(["build", "-p", "locksmithd"])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+    });
+    p
+}
+
+pub fn s(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+pub fn text(o: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    )
+}
+
+pub fn wait_for(p: &Path) {
+    let t = Instant::now();
+    while !p.exists() {
+        assert!(
+            t.elapsed() < Duration::from_secs(30),
+            "timed out waiting for {}",
+            p.display()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+pub fn err(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+pub fn has(ev: &[serde_json::Value], action: &str, needle: &str) -> bool {
+    ev.iter().any(|e| {
+        e["action"] == action
+            && (e["target"].as_str().unwrap_or("").contains(needle)
+                || e["policy_rule"].as_str().unwrap_or("").contains(needle))
+    })
 }

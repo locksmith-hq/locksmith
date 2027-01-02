@@ -150,3 +150,9 @@ export const monthlyReset = (ts: number) => {
   const d = new Date(ts * 1000);
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) / 1000;
 };
+
+const pad = (n: number) => String(n).padStart(2, "0");
+/** A day in the browser's own time zone as YYYY-MM-DD: what a date field holds. */
+export const dayField = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+/** A time of day in the browser's own time zone as HH:MM: what a time field holds. */
+export const timeField = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{Query, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde::Deserialize;
@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use crate::decrypt::ControlPlane;
 use crate::http_client::{self, ClientBuildError};
+use crate::internal_route::{InternalOrg, internal_route};
 
 /// The route, relative to the gateway's root.
 pub const PATH: &str = "/internal/v1/mcp-registry";
@@ -66,21 +67,17 @@ struct Ask {
     limit: u32,
 }
 
+internal_route!(RegistryState);
+
 pub fn router(state: RegistryState) -> Router {
     Router::new().route(PATH, get(page)).with_state(state)
 }
 
 async fn page(
     State(state): State<RegistryState>,
-    headers: HeaderMap,
+    InternalOrg(_): InternalOrg,
     Query(ask): Query<Ask>,
 ) -> Response {
-    if let Err(status) = state
-        .control_plane
-        .admit_internal(state.fixed_org, &headers)
-    {
-        return status.into_response();
-    }
     let too_long = |t: &Option<String>| t.as_ref().is_some_and(|t| t.len() > MAX_TEXT);
     if !(1..=MAX_LIMIT).contains(&ask.limit) || too_long(&ask.search) || too_long(&ask.cursor) {
         return StatusCode::BAD_REQUEST.into_response();
@@ -127,25 +124,19 @@ async fn page(
 mod tests {
     use axum::body::Body;
     use axum::http::Request;
-    use secrecy::SecretString;
     use tower::ServiceExt;
     use wiremock::matchers::{method, path, query_param, query_param_is_missing};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
+    use crate::decrypt::testkit::{self, TOKEN};
 
-    const TOKEN: &str = "test-only-gateway-service-token-0123456789";
     const ORG: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000a1);
 
     async fn ask(registry: &MockServer, query: &str, token: &str) -> (StatusCode, String) {
-        let control_plane = ControlPlane::new(
-            Url::parse("http://127.0.0.1:9").unwrap(),
-            Uuid::nil(),
-            SecretString::from(TOKEN),
-        )
-        .unwrap();
+        let control_plane = testkit::control_plane("http://127.0.0.1:9");
         let base = Url::parse(&registry.uri()).unwrap();
-        let app = router(RegistryState::new(Arc::new(control_plane), None, base).unwrap());
+        let app = router(RegistryState::new(control_plane, None, base).unwrap());
         let req = Request::get(format!("{PATH}?{query}"))
             .header("x-locksmith-org", ORG.to_string())
             .header("authorization", format!("Bearer {token}"))

@@ -4,20 +4,17 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+use common::people::{World, id, sorted};
 use std::sync::Arc;
 
 use axum::http::StatusCode;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use common::people::World;
 use ls_control_plane::agent_token::AgentTokenSigner;
 use ls_control_plane::app::{AgentOAuth, AppState};
-use ls_control_plane::auth::{OrgRole, ServiceToken};
+use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::db::sql;
-use ls_control_plane::project_access::{
-    AccessFuture, Caller, ProjectAccessSource, ProjectRole, ProjectScope,
-};
+use ls_control_plane::project_access::{AccessFuture, Caller, ProjectAccessSource, ProjectScope};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx_postgres::PgConnection;
@@ -28,8 +25,7 @@ const CONSOLE: &str = "https://console.example.test";
 const REDIRECT: &str = "http://localhost:53682/callback";
 const SERVICE_TOKEN: &str = "test-only-gateway-service-token-0123456789";
 
-/// Project roles from `project_members` rows given to a person directly, as the paid build reads
-/// them (without groups); owners and admins are admins everywhere.
+/// [`common::mcp::RowAccess`] in a build whose invites give project access.
 struct RowAccess;
 
 impl ProjectAccessSource for RowAccess {
@@ -38,41 +34,7 @@ impl ProjectAccessSource for RowAccess {
         c: &'a mut PgConnection,
         caller: Caller,
     ) -> AccessFuture<'a, ProjectScope> {
-        Box::pin(async move {
-            if caller.user.is_none()
-                || matches!(
-                    caller.org_role,
-                    None | Some(OrgRole::Owner | OrgRole::Admin)
-                )
-            {
-                return Ok(ProjectScope {
-                    everywhere: Some(ProjectRole::Admin),
-                    projects: BTreeMap::new(),
-                    only: None,
-                });
-            }
-            let rows: Vec<(Uuid, String)> =
-                sql::query_as("SELECT project_id, role FROM project_members WHERE user_id = $1")
-                    .bind(caller.user)
-                    .fetch_all(c)
-                    .await?;
-            let projects = rows
-                .into_iter()
-                .map(|(p, r)| {
-                    let role = match r.as_str() {
-                        "admin" => ProjectRole::Admin,
-                        "developer" => ProjectRole::Developer,
-                        _ => ProjectRole::Viewer,
-                    };
-                    (p, role)
-                })
-                .collect();
-            Ok(ProjectScope {
-                everywhere: None,
-                projects,
-                only: None,
-            })
-        })
+        common::mcp::RowAccess.scope(c, caller)
     }
 
     fn applies_invite_access(&self) -> bool {
@@ -88,15 +50,6 @@ fn configure(s: AppState) -> AppState {
             SERVICE_TOKEN,
         )))
         .with_mcp_check(Arc::new(common::mcp::FakeCheck::default()))
-}
-
-fn id(v: &Value) -> Uuid {
-    v["id"].as_str().unwrap().parse().unwrap()
-}
-
-fn sorted(mut ids: Vec<Uuid>) -> Vec<Uuid> {
-    ids.sort();
-    ids
 }
 
 /// A workspace olga owns with bob as a member, one project with its default environments, and

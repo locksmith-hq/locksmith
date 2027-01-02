@@ -3,6 +3,7 @@
 
 mod common;
 
+use common::mail::Outbox;
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
@@ -10,7 +11,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use common::people::{Call, Reply, World};
 use ls_control_plane::auth::ServiceToken;
-use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
+use ls_control_plane::notify::mailer::Mailer;
 use ls_control_plane::public_id::to_ref;
 use ls_control_plane::read_rewrap::{ReadAsk, ReadRewrap, ReadVersion, RewrapFuture};
 use ls_control_plane::share_rewrap::RewrapError;
@@ -50,22 +51,6 @@ fn sealed_key(secret: Uuid) -> Vec<u8> {
     let mut b = vec![0x4c, 0x53, 1, 4];
     b.resize(1188, secret.as_bytes()[15]);
     b
-}
-
-#[derive(Default)]
-struct Outbox(Mutex<Vec<OutboundMail>>);
-
-impl Mailer for Outbox {
-    fn kind(&self) -> &'static str {
-        "test"
-    }
-
-    fn send<'a>(&'a self, mail: &'a OutboundMail) -> MailFuture<'a> {
-        Box::pin(async move {
-            self.0.lock().unwrap().push(mail.clone());
-            Ok(())
-        })
-    }
 }
 
 struct Setup {

@@ -7,6 +7,7 @@
 //! upstream with the stored password, which never reaches this machine). Nothing is written to disk
 //! and the token is never printed.
 
+use crate::fail_with;
 use crate::session::{call, connect, exit_of};
 use crate::{Fail, binding};
 use clap::{Args, Subcommand};
@@ -155,11 +156,11 @@ fn gateway_command(
 }
 
 fn run_gateway(json: bool, a: ConnectArgs, gw: &str) -> Result<ExitCode, Fail> {
-    let target = GatewayTarget::parse(gw).map_err(|m| fail(ExitCode::Usage, m))?;
+    let target = GatewayTarget::parse(gw).map_err(|m| fail_with(ExitCode::Usage, m))?;
     if let Some(p) = &a.ca_cert
         && !p.is_file()
     {
-        return Err(fail(
+        return Err(fail_with(
             ExitCode::NotFound,
             format!("--ca-cert {} is not a readable file", p.display()),
         ));
@@ -171,8 +172,8 @@ fn run_gateway(json: bool, a: ConnectArgs, gw: &str) -> Result<ExitCode, Fail> {
              with --ca-cert when the gateway uses a private CA"
         );
     }
-    let st =
-        ls_connector::State::load_fresh().map_err(|e| fail(ExitCode::Locked, e.to_string()))?;
+    let st = ls_connector::State::load_fresh()
+        .map_err(|e| fail_with(ExitCode::Locked, e.to_string()))?;
     let env = gateway_env(&target, &a.name, a.sslmode, a.ca_cert.as_deref());
     if !a.cmd.is_empty() {
         let token = st.token_secret();
@@ -186,7 +187,7 @@ fn run_gateway(json: bool, a: ConnectArgs, gw: &str) -> Result<ExitCode, Fail> {
             Ok(st) => std::process::exit(crate::run_cmd::exit_code(st)),
             Err(e) => e,
         };
-        return Err(fail(
+        return Err(fail_with(
             if e.kind() == std::io::ErrorKind::NotFound {
                 ExitCode::NotFound
             } else {
@@ -281,27 +282,23 @@ impl Endpoint {
     }
 }
 
-fn fail(c: ExitCode, m: impl Into<String>) -> Fail {
-    Fail(c, m.into())
-}
-
 pub fn run(json: bool, cmd: DbCmd) -> Result<ExitCode, Fail> {
     let DbCmd::Connect(a) = cmd;
     if let Some(gw) = a.gateway.clone() {
         return run_gateway(json, a, &gw);
     }
-    let cwd = std::env::current_dir().map_err(|e| fail(ExitCode::Failure, e.to_string()))?;
+    let cwd = std::env::current_dir().map_err(|e| fail_with(ExitCode::Failure, e.to_string()))?;
     let binding = match binding::find(&cwd) {
         Some(p) => Some(binding::load(&p)?.1),
         None => {
-            return Err(fail(
+            return Err(fail_with(
                 ExitCode::NotFound,
                 "no .locksmith.toml here or above; add a [db.<name>] target",
             ));
         }
     };
     let mut c = connect(false).map_err(|Fail(_, m)| {
-        fail(
+        fail_with(
             ExitCode::Locked,
             format!("{m}; start a session with `smith session start`"),
         )
@@ -324,8 +321,8 @@ pub fn run(json: bool, cmd: DbCmd) -> Result<ExitCode, Fail> {
             user,
             database,
         },
-        Response::Error { code, message } => return Err(fail(exit_of(code), message)),
-        _ => return Err(fail(ExitCode::Failure, "unexpected daemon reply")),
+        Response::Error { code, message } => return Err(fail_with(exit_of(code), message)),
+        _ => return Err(fail_with(ExitCode::Failure, "unexpected daemon reply")),
     };
     drop(c);
     if !a.cmd.is_empty() {
@@ -341,7 +338,7 @@ pub fn run(json: bool, cmd: DbCmd) -> Result<ExitCode, Fail> {
             Ok(st) => std::process::exit(crate::run_cmd::exit_code(st)),
             Err(e) => e,
         };
-        return Err(fail(
+        return Err(fail_with(
             if e.kind() == std::io::ErrorKind::NotFound {
                 ExitCode::NotFound
             } else {

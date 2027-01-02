@@ -1,6 +1,7 @@
 // Administration > Diagnostics (self-hosted installs): the server's recent log events, with filters, a side panel that
 // shows one event, and an export to a file. Every event was redacted when it was logged; an export is scanned again
 // on the server and written to the audit ledger. Nothing here sends logs anywhere but this browser.
+import { ChoiceCards } from "./ChoiceCards";
 import { useEffect, useRef, useState } from "react";
 import { Download, ScrollText, Search } from "lucide-react";
 import type { DiagnosticExportFormat, DiagnosticLog, DiagnosticLogFilter } from "@locksmith/control-plane-client";
@@ -8,20 +9,11 @@ import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Facts } from "@locksmith-hq/ui/facts";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-  FieldTitle,
-} from "@locksmith-hq/ui/field";
+import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "@locksmith-hq/ui/field";
 import { FilterBar, type FilterValue } from "@locksmith-hq/ui/filter-bar";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { Pagination, PaginationContent, PaginationItem } from "@locksmith-hq/ui/pagination";
 import { Pill } from "@locksmith-hq/ui/pill";
-import { RadioGroup, RadioGroupItem } from "@locksmith-hq/ui/radio-group";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@locksmith-hq/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
@@ -207,23 +199,13 @@ function ExportLogs({
         <ModalBody className="grid gap-5">
           <FieldSet>
             <FieldLegend variant="label">Format</FieldLegend>
-            <RadioGroup
+            <ChoiceCards
+              id="logs-format"
+              label="Format"
               value={format}
-              onValueChange={(v) => setFormat(v as DiagnosticExportFormat)}
-              aria-label="Format"
-            >
-              {FORMATS.map(([v, t, d]) => (
-                <FieldLabel key={v} htmlFor={`logs-format-${v}`}>
-                  <Field orientation="horizontal">
-                    <FieldContent>
-                      <FieldTitle>{t}</FieldTitle>
-                      <FieldDescription>{d}</FieldDescription>
-                    </FieldContent>
-                    <RadioGroupItem value={v} id={`logs-format-${v}`} />
-                  </Field>
-                </FieldLabel>
-              ))}
-            </RadioGroup>
+              onChange={setFormat}
+              options={FORMATS.map(([id, title, about]) => ({ id, title, about }))}
+            />
           </FieldSet>
           <Field>
             <FieldLabel id="logs-range">Range</FieldLabel>

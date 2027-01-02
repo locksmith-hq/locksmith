@@ -30,6 +30,7 @@ use zeroize::Zeroizing;
 
 use crate::decrypt::{CacheSettings, ControlPlane, Decryptor, DekCache, Internal, Unwrapper};
 use crate::internal_hosts::InternalHosts;
+use crate::internal_route::{InternalOrg, internal_route};
 use crate::sync_run::{client, config_hosts_allowed};
 
 /// The route, relative to the gateway's root.
@@ -93,6 +94,8 @@ pub struct Sent {
     pub error: Option<String>,
 }
 
+internal_route!(DeliveryState);
+
 pub fn router(state: DeliveryState) -> Router {
     Router::new()
         .route(PATH, post(send))
@@ -148,16 +151,10 @@ fn passed_on(headers: &HeaderMap) -> Result<Vec<(HeaderName, HeaderValue)>, &'st
 async fn send(
     State(state): State<DeliveryState>,
     Path(delivery_id): Path<Uuid>,
+    InternalOrg(org): InternalOrg,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let org = match state
-        .control_plane
-        .admit_internal(state.fixed_org, &headers)
-    {
-        Ok(org) => org,
-        Err(status) => return status.into_response(),
-    };
     // The log names the workspace and the destination by public id once the spec is read; never by uuid.
     let ids = std::sync::Mutex::new((String::from("-"), String::from("-")));
     let outcome = tokio::time::timeout(
@@ -284,17 +281,14 @@ async fn carry_out(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decrypt::testkit;
+    use crate::decrypt::testkit::{self, TOKEN};
     use axum::body::Body;
     use axum::http::Request;
     use axum::http::StatusCode;
-    use secrecy::SecretString;
     use tower::ServiceExt;
-    use url::Url;
     use wiremock::matchers::{body_string, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    const TOKEN: &str = "test-only-gateway-service-token-0123456789";
     const ORG: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000a1);
     const SECRET: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000b2);
     const DELIVERY: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000e5);
@@ -317,25 +311,11 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(spec))
             .mount(server)
             .await;
-        Mock::given(method("GET"))
-            .and(path(format!(
-                "/internal/v1/secrets/{SECRET}/versions/3/material"
-            )))
-            .respond_with(ResponseTemplate::new(200).set_body_json(sealed.json(SECRET, 3)))
-            .mount(server)
-            .await;
-        let cp = ControlPlane::new(
-            Url::parse(&server.uri()).unwrap(),
-            Uuid::nil(),
-            SecretString::from(TOKEN),
-        )
-        .unwrap();
+        testkit::mount_material(server, &sealed, SECRET, 3).await;
+        let cp = testkit::control_plane(&server.uri());
         router(DeliveryState {
-            control_plane: Arc::new(cp),
-            unwrapper: Arc::new(testkit::FakeKms {
-                dek: Some(sealed.dek),
-                calls: Default::default(),
-            }),
+            control_plane: cp,
+            unwrapper: Arc::new(testkit::FakeKms::opening(&sealed)),
             fixed_org,
             internal_hosts: Arc::new(internal_hosts),
             local_test_destination: local,
@@ -470,14 +450,9 @@ mod tests {
     #[tokio::test]
     async fn without_a_spec_there_is_nothing_to_send() {
         let server = MockServer::start().await;
-        let cp = ControlPlane::new(
-            Url::parse(&server.uri()).unwrap(),
-            Uuid::nil(),
-            SecretString::from(TOKEN),
-        )
-        .unwrap();
+        let cp = testkit::control_plane(&server.uri());
         let app = router(DeliveryState {
-            control_plane: Arc::new(cp),
+            control_plane: cp,
             unwrapper: Arc::new(testkit::FakeKms {
                 dek: None,
                 calls: Default::default(),

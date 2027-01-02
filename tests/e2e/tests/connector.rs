@@ -7,41 +7,16 @@
 //! WireMock upstream saw the injected canary, and that nothing the agent sees (stdout, stderr, the
 //! 0600 state file, MCP replies) contains it. `just leak-scan` then covers Postgres, Loki, Tempo.
 
+use ls_e2e::{api, bin, cp, id_of, mint_canary, root, uniq, wiremock};
 use std::env;
 use std::io::Write;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use ls_e2e::{api, mint_canary, root, uniq, wiremock};
-use reqwest::{Client, StatusCode};
+use reqwest::Client;
 use serde_json::{Value, json};
 
 const SERVICE_TOKEN: &str = "dev-only-gateway-service-token-0123456789";
-
-async fn cp(c: &Client, path: &str, org: Option<&str>, body: Value) -> Value {
-    cp_status(c, path, org, body, StatusCode::CREATED).await
-}
-
-async fn cp_status(
-    c: &Client,
-    path: &str,
-    org: Option<&str>,
-    body: Value,
-    expected: StatusCode,
-) -> Value {
-    let mut req = c.post(format!("{}{path}", api())).json(&body);
-    if let Some(o) = org {
-        req = req.header("X-Locksmith-Dev-Org", o);
-    }
-    let r = req
-        .send()
-        .await
-        .expect("reach locksmith-api (is `just api` running?)");
-    let status = r.status();
-    let v: Value = r.json().await.unwrap_or(Value::Null);
-    assert_eq!(status, expected, "POST {path}");
-    v
-}
 
 struct Gateway {
     child: Child,
@@ -100,10 +75,6 @@ async fn start_gateway(c: &Client, bindings: &str) -> Gateway {
     }
 }
 
-fn bin(name: &str, var: &str) -> String {
-    env::var(var).unwrap_or_else(|_| format!("{}/target/debug/{name}", root()))
-}
-
 /// Run a binary as the agent: isolated config dir, no ambient credentials.
 fn agent_cmd(program: &str, home: &std::path::Path, gw: &str) -> Command {
     let mut c = Command::new(program);
@@ -113,10 +84,6 @@ fn agent_cmd(program: &str, home: &std::path::Path, gw: &str) -> Command {
         .env("LOCKSMITH_CONTROL_PLANE_URL", api())
         .env("LOCKSMITH_GATEWAY_URL", gw);
     c
-}
-
-fn id_of(v: &Value) -> String {
-    v["id"].as_str().unwrap().to_owned()
 }
 
 struct Fixture {

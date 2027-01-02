@@ -2,7 +2,8 @@
 
 mod common;
 
-use std::sync::{Arc, Mutex};
+use common::mail::Outbox;
+use std::sync::Arc;
 
 use axum::http::{Method, StatusCode};
 use common::people::{Call, Person, Reply, World};
@@ -10,7 +11,7 @@ use ls_control_plane::app;
 use ls_control_plane::authz::key_access::{Rule, rule_of};
 use ls_control_plane::authz::routes::{Need, need_of};
 use ls_control_plane::db::sql;
-use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
+use ls_control_plane::notify::mailer::{Mailer, OutboundMail};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -724,25 +725,9 @@ async fn a_shorter_limit_reaches_old_keys_only_when_asked_and_never_at_once() {
     );
 }
 
-#[derive(Default)]
-struct Outbox(Mutex<Vec<OutboundMail>>);
-
 impl Outbox {
     fn last(&self) -> OutboundMail {
         self.0.lock().unwrap().pop().expect("an email was sent")
-    }
-}
-
-impl Mailer for Outbox {
-    fn kind(&self) -> &'static str {
-        "test"
-    }
-
-    fn send<'a>(&'a self, mail: &'a OutboundMail) -> MailFuture<'a> {
-        Box::pin(async move {
-            self.0.lock().unwrap().push(mail.clone());
-            Ok(())
-        })
     }
 }
 

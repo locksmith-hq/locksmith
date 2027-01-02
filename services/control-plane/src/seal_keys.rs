@@ -16,10 +16,11 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
-use reqwest::{StatusCode, Url};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde::Deserialize;
 use uuid::Uuid;
+
+use crate::peer::{Peer, from_peer};
 
 /// The core's settings (`LOCKSMITH_CORE_URL`, `LOCKSMITH_CORE_SERVICE_TOKEN`). No
 /// `Debug`/`Clone`: it holds the service token.
@@ -136,31 +137,14 @@ fn parse(body: &[u8]) -> Result<ProvisionedSealKey, SealKeyError> {
         .ok_or(SealKeyError::Malformed)
 }
 
+from_peer!(SealKeyError);
+
 /// Asks the core over HTTP.
-pub struct CoreSealKeys {
-    client: reqwest::Client,
-    url: Url,
-    token: SecretString,
-}
+pub struct CoreSealKeys(Peer);
 
 impl CoreSealKeys {
     pub fn new(config: &CoreConfig) -> Result<Self, SealKeyError> {
-        let client = ls_http::builder()
-            .map_err(|_| SealKeyError::Setup)?
-            .connect_timeout(Duration::from_secs(3))
-            .timeout(Duration::from_secs(8))
-            .build()
-            .map_err(|_| SealKeyError::Setup)?;
-        let mut url = Url::parse(&config.url).map_err(|_| SealKeyError::Setup)?;
-        url.path_segments_mut()
-            .map_err(|_| SealKeyError::Setup)?
-            .pop_if_empty()
-            .extend(["v1", "seal-keys", "provision"]);
-        Ok(Self {
-            client,
-            url,
-            token: SecretString::from(config.service_token.expose_secret().to_owned()),
-        })
+        Ok(Self(Peer::core(config, Duration::from_secs(8))?))
     }
 }
 
@@ -168,43 +152,17 @@ impl SealKeySource for CoreSealKeys {
     fn provision(&self, org_id: Uuid, environment_id: Uuid) -> SealKeyFuture<'_> {
         Box::pin(async move {
             let body = serde_json::json!({ "org_id": org_id, "environment_id": environment_id });
-            let mut req = self
-                .client
-                .post(self.url.clone())
-                .bearer_auth(self.token.expose_secret())
-                .header(reqwest::header::CONTENT_TYPE, "application/json");
-            // The core continues this request's trace.
-            for (k, v) in ls_service::telemetry::inject_headers() {
-                req = req.header(k, v);
-            }
-            let resp = req.body(body.to_string()).send().await.map_err(|e| {
-                ls_service::telemetry::call_unanswered(
-                    "core",
-                    "seal_key_provision",
-                    ls_http::error_type(&e),
-                );
-                SealKeyError::Unavailable
-            })?;
-            if resp.status() != StatusCode::OK {
-                ls_service::telemetry::call_refused(
-                    "core",
-                    "seal_key_provision",
-                    resp.status().as_u16(),
-                );
-                return Err(SealKeyError::Unavailable);
-            }
-            let bytes = resp.bytes().await.map_err(|e| {
-                ls_service::telemetry::call_unanswered(
-                    "core",
-                    "seal_key_provision",
-                    ls_http::error_type(&e),
-                );
-                SealKeyError::Unavailable
-            })?;
-            if bytes.len() > 16 * 1024 {
-                return Err(SealKeyError::Malformed);
-            }
-            parse(&bytes)
+            let call = self
+                .0
+                .post("seal_key_provision", &["seal-keys", "provision"])?
+                .json(&body)
+                // The core continues this request's trace.
+                .with(|r| {
+                    ls_service::telemetry::inject_headers()
+                        .into_iter()
+                        .fold(r, |r, (k, v)| r.header(k, v))
+                });
+            parse(&call.ok(16 * 1024).await?)
         })
     }
 }
@@ -252,18 +210,13 @@ mod tests {
         }
     }
 
-    #[test]
-    fn builds_the_provision_url() {
-        for base in ["http://127.0.0.1:8090", "http://127.0.0.1:8090/"] {
-            let keys = CoreSealKeys::new(&CoreConfig {
-                url: base.to_owned(),
-                service_token: SecretString::from("t".to_owned()),
-            })
-            .unwrap();
-            assert_eq!(
-                keys.url.as_str(),
-                "http://127.0.0.1:8090/v1/seal-keys/provision"
-            );
-        }
+    #[tokio::test]
+    async fn asks_the_core_for_a_key() {
+        let asked = crate::peer::testing::asked(|url, service_token| async move {
+            let keys = CoreSealKeys::new(&CoreConfig { url, service_token })?;
+            keys.provision(Uuid::from_u128(1), Uuid::from_u128(2)).await
+        })
+        .await;
+        assert_eq!(asked, "POST /v1/seal-keys/provision");
     }
 }

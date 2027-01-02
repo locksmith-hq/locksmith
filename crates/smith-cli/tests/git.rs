@@ -9,14 +9,9 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex, Once};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
 
 const HOST: &str = "example.test";
-
-fn s(b: &[u8]) -> String {
-    String::from_utf8_lossy(b).into_owned()
-}
 
 fn b64(data: &[u8]) -> String {
     const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -51,43 +46,6 @@ macro_rules! need_backend {
             return;
         }
     };
-}
-
-fn bin_dir() -> PathBuf {
-    Path::new(env!("CARGO_BIN_EXE_smith"))
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
-
-fn locksmithd() -> PathBuf {
-    static BUILD: Once = Once::new();
-    let p = bin_dir().join("locksmithd");
-    BUILD.call_once(|| {
-        if !p.exists() {
-            let cargo = std::env::var("CARGO").unwrap_or("cargo".into());
-            assert!(
-                Command::new(cargo)
-                    .args(["build", "-p", "locksmithd"])
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-        }
-    });
-    p
-}
-
-fn wait_for(p: &Path) {
-    let t = Instant::now();
-    while !p.exists() {
-        assert!(
-            t.elapsed() < Duration::from_secs(30),
-            "timed out waiting for {}",
-            p.display()
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
 }
 
 /// Upstream fixture counters.

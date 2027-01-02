@@ -10,38 +10,8 @@ use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::Once;
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::time::{Duration, Instant};
-
-fn s(b: &[u8]) -> String {
-    String::from_utf8_lossy(b).into_owned()
-}
-
-fn bin_dir() -> PathBuf {
-    Path::new(env!("CARGO_BIN_EXE_smith"))
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
-
-fn locksmithd() -> PathBuf {
-    static BUILD: Once = Once::new();
-    let p = bin_dir().join("locksmithd");
-    BUILD.call_once(|| {
-        if !p.exists() {
-            let cargo = std::env::var("CARGO").unwrap_or("cargo".into());
-            assert!(
-                Command::new(cargo)
-                    .args(["build", "-p", "locksmithd"])
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-        }
-    });
-    p
-}
 
 fn wait_until(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
     let t = Instant::now();

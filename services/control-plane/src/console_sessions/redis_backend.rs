@@ -121,7 +121,7 @@ impl RedisSessions {
         m.update(kind.as_bytes());
         m.update(&[0]);
         m.update(id);
-        hex(&m.finalize().into_bytes())
+        hex::encode(m.finalize().into_bytes())
     }
 
     pub(super) fn session_member(&self, id: &SessionId) -> String {
@@ -388,7 +388,7 @@ impl RedisSessions {
         let member = format!(
             "{}{}",
             self.code_keys(user_id, sign_in)[3],
-            hex(id.as_bytes())
+            hex::encode(id.as_bytes())
         );
         let extra = [
             value,
@@ -495,15 +495,6 @@ fn sign_in_aad(key: &str) -> Aad {
     Aad::new()
         .field(b"locksmith.console-sign-in.v1")
         .field(key.as_bytes())
-}
-
-fn hex(b: &[u8]) -> String {
-    use std::fmt::Write as _;
-    b.iter()
-        .fold(String::with_capacity(b.len() * 2), |mut s, x| {
-            let _ = write!(s, "{x:02x}");
-            s
-        })
 }
 
 fn millis(t: OffsetDateTime) -> i64 {

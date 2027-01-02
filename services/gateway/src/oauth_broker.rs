@@ -442,7 +442,7 @@ async fn start_page(State(state): State<BrokerState>, Query(q): Query<StartQuery
     )) {
         h.insert(header::CONTENT_SECURITY_POLICY, v);
     }
-    no_store(h);
+    crate::answer::private_page(h);
     resp
 }
 
@@ -578,7 +578,7 @@ fn send_on(public: &Url, flow_state: &str, location: String) -> Response {
     let mut resp = Json(Location { location }).into_response();
     let h = resp.headers_mut();
     set_flow_cookie(h, public, flow_state, FLOW_COOKIE_SECS);
-    no_store(h);
+    crate::answer::private_page(h);
     resp
 }
 
@@ -1476,18 +1476,6 @@ async fn store_fresh(r: &Refresher<'_>, holder: Holder, current_ref: &str, seale
     tracing::warn!(holder_id = %holder.id(), "refreshed oauth token set not stored");
 }
 
-fn no_store(h: &mut HeaderMap) {
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    h.insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
-    );
-    h.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-}
-
 /// The page the popup ends on: a short line, and a message to the console's window saying how it went. It names no
 /// flow (the console knows its flow by its public id and reads it from the API) and never a token.
 fn page(state: &BrokerState, result: Result<(), &'static str>) -> Response {
@@ -1582,7 +1570,7 @@ fn page(state: &BrokerState, result: Result<(), &'static str>) -> Response {
     )) {
         h.insert(header::CONTENT_SECURITY_POLICY, v);
     }
-    no_store(h);
+    crate::answer::private_page(h);
     resp
 }
 

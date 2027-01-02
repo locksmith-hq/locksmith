@@ -1,6 +1,8 @@
 // Gateway bindings (GW-1): which secret the cloud gateway may send to which upstream, and how it injects it.
 // Owners and admins change them; the gateway reads a change within 10 seconds. A binding never holds a secret
 // value: the value field says where `{secret}` goes.
+import { ChoiceCards } from "../ChoiceCards";
+import { TextField } from "../TextField";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { CodeBlock, CodeBlockContent, CodeBlockHeader, CodeBlockTitle } from "@locksmith-hq/ui/code-block";
@@ -13,13 +15,11 @@ import {
   FieldLabel,
   FieldLegend,
   FieldSet,
-  FieldTitle,
 } from "@locksmith-hq/ui/field";
 import { FilterBar, type FilterValue } from "@locksmith-hq/ui/filter-bar";
 import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@locksmith-hq/ui/input-group";
 import { Item, ItemActions } from "@locksmith-hq/ui/item";
-import { RadioGroup, RadioGroupItem } from "@locksmith-hq/ui/radio-group";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import {
   Sheet,
@@ -212,91 +212,6 @@ function PartField<T extends string>({
       )}
       {error ? <FieldError>{error}</FieldError> : hint && <FieldDescription>{hint}</FieldDescription>}
     </Field>
-  );
-}
-
-/** A text field with its label, an optional hint and its problem once the person tried to save. */
-function TextField({
-  id,
-  label: name,
-  hint,
-  error,
-  value,
-  onChange,
-  placeholder,
-  mono = true,
-  required,
-}: {
-  id: string;
-  label: string;
-  hint?: React.ReactNode;
-  error?: string;
-  value: string;
-  onChange: (v: string) => void;
-  placeholder?: string;
-  mono?: boolean;
-  /** Must be filled in: a star follows the label. */
-  required?: boolean;
-}) {
-  return (
-    <Field data-invalid={!!error || undefined}>
-      <FieldLabel htmlFor={id} required={required}>
-        {name}
-      </FieldLabel>
-      <Input
-        id={id}
-        aria-required={required}
-        className={mono ? "mono" : undefined}
-        value={value}
-        placeholder={placeholder}
-        spellCheck={false}
-        autoComplete="off"
-        aria-invalid={!!error || undefined}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      {error ? <FieldError>{error}</FieldError> : hint && <FieldDescription>{hint}</FieldDescription>}
-    </Field>
-  );
-}
-
-/** Choice cards: a radio per option, title and one line each. */
-function Cards<T extends string>({
-  name,
-  value,
-  onChange,
-  options,
-}: {
-  name: string;
-  value: T;
-  onChange: (v: T) => void;
-  options: { id: T; title: string; about: string; icon?: KindIconComponent; soon?: boolean }[];
-}) {
-  return (
-    <RadioGroup value={value} onValueChange={(v) => onChange(v as T)} aria-label={name} className="grid-cols-2">
-      {options.map((o) => {
-        const off = o.soon;
-        const I = o.icon;
-        return (
-          <FieldLabel key={o.id} htmlFor={`${name}-${o.id}`}>
-            <Field orientation="horizontal" data-disabled={off || undefined}>
-              <FieldContent>
-                <FieldTitle>
-                  {I && <I className="size-4 text-muted-foreground" />}
-                  {o.title}
-                  {o.soon && (
-                    <Badge variant="outline" className="ml-auto">
-                      Soon
-                    </Badge>
-                  )}
-                </FieldTitle>
-                <FieldDescription>{o.about}</FieldDescription>
-              </FieldContent>
-              <RadioGroupItem value={o.id} id={`${name}-${o.id}`} disabled={off} />
-            </Field>
-          </FieldLabel>
-        );
-      })}
-    </RadioGroup>
   );
 }
 
@@ -591,8 +506,10 @@ function BindingPanel({
                 ) : (
                   <FieldSet>
                     <FieldLegend variant="label">Connects to</FieldLegend>
-                    <Cards
-                      name="kind"
+                    <ChoiceCards
+                      id="kind"
+                      label="kind"
+                      className="grid-cols-2"
                       value={f.kind}
                       onChange={(kind) =>
                         // A name nobody typed follows the cloud.
@@ -845,8 +762,10 @@ function BindingPanel({
                   body: (
                     <FieldSet>
                       <FieldLegend variant="label">How it signs in</FieldLegend>
-                      <Cards
-                        name="auth"
+                      <ChoiceCards
+                        id="auth"
+                        label="auth"
+                        className="grid-cols-2"
                         value={f.auth}
                         onChange={(auth) => setF((x) => withAuth(x, auth))}
                         options={AUTH.filter((a) => f.kind === "http" || HEADER_AUTH.includes(a.id)).map((a) => ({

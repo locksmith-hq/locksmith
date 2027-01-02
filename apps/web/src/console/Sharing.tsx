@@ -3,7 +3,7 @@
 // A link holds a key after `#` that no server sees. A pasted value is sealed to it in this browser. A saved secret is
 // shared as it is stored: the gateway seals its data key to the link, so the value never comes to this page either.
 // The person who opens the link gets the value in their own browser (SharedLinkPage).
-import { localDateTime } from "./time";
+import { dayField, localDateTime, timeField } from "./time";
 import { Check } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Alert, AlertTitle } from "@locksmith-hq/ui/alert";
@@ -43,10 +43,6 @@ import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitl
 const MIN_TTL = 60;
 const MAX_TTL_DAYS = 5 * 365;
 const MAX_VIEWS = 999;
-
-const pad = (n: number) => String(n).padStart(2, "0");
-const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const hhmm = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
 /** Where a share stands now. Sample rows have no state: work it out from the times and views. */
 const stateOf = (s: seed.Share) =>
@@ -105,8 +101,8 @@ export function ShareSheet({
   const [what, setWhat] = useState<"secret" | "value">(secret || secrets.length ? "secret" : "value");
   const [picked, setPicked] = useState(secret?.id ?? secrets[0]?.id ?? "");
   // Expiration: a day and a time of the sender's choosing (one day from now to start), or none.
-  const [day, setDay] = useState(() => ymd(new Date(Date.now() + 86_400_000)));
-  const [time, setTime] = useState(() => hhmm(new Date()));
+  const [day, setDay] = useState(() => dayField(new Date(Date.now() + 86_400_000)));
+  const [time, setTime] = useState(() => timeField(new Date()));
   const [noExpiry, setNoExpiry] = useState(false);
   const [views, setViews] = useState(1);
   const [noViewLimit, setNoViewLimit] = useState(false);
@@ -345,8 +341,8 @@ export function ShareSheet({
                         label="Expiration date"
                         required={!noExpiry}
                         value={noExpiry ? "" : day}
-                        min={ymd(new Date())}
-                        max={ymd(latest)}
+                        min={dayField(new Date())}
+                        max={dayField(latest)}
                         presets={[1, 7, 30].filter((d) => d <= maxDays)}
                         disabled={busy || noExpiry}
                         onChange={setDay}

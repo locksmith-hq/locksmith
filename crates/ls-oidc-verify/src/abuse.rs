@@ -12,7 +12,7 @@
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use moka::Expiry;
 use moka::sync::Cache;
@@ -125,6 +125,29 @@ impl AbuseGuard {
         hit(&self.refused, policy, self.limits.per_policy)
     }
 
+    /// Whether a verified token was already used: records its `jti` for as long as the token would still verify (`exp`
+    /// plus the verifier's leeway). Without a `jti` there is nothing to remember (best effort, design decision 6).
+    pub fn is_replay(
+        &self,
+        issuer: &str,
+        claims: &serde_json::Map<String, serde_json::Value>,
+    ) -> bool {
+        let Some(jti) = claims.get("jti").and_then(|v| v.as_str()) else {
+            return false;
+        };
+        let exp = claims
+            .get("exp")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let left = exp
+            .saturating_add(crate::jwt::LEEWAY_SECS)
+            .saturating_sub(now);
+        !self.first_use(issuer, jti, Duration::from_secs(left))
+    }
+
     /// Record `(issuer, jti)` for `ttl`. `false` when it was already recorded (a replay).
     pub fn first_use(&self, issuer: &str, jti: &str, ttl: Duration) -> bool {
         let mut h = Sha256::new();
@@ -151,6 +174,19 @@ mod tests {
         assert!(!g.first_use("https://a", "j1", ttl));
         assert!(g.first_use("https://b", "j1", ttl));
         assert!(g.first_use("https://a", "j2", ttl));
+    }
+
+    #[test]
+    fn a_token_is_used_once_and_one_without_an_id_is_not_tracked() {
+        let g = AbuseGuard::default();
+        let token = |v: serde_json::Value| v.as_object().cloned().unwrap();
+        let named = token(serde_json::json!({ "jti": "j1", "exp": u64::MAX }));
+        assert!(!g.is_replay("https://a", &named));
+        assert!(g.is_replay("https://a", &named));
+        assert!(!g.is_replay("https://b", &named));
+        let unnamed = token(serde_json::json!({ "exp": u64::MAX }));
+        assert!(!g.is_replay("https://a", &unnamed));
+        assert!(!g.is_replay("https://a", &unnamed));
     }
 
     #[test]

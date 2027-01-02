@@ -6,7 +6,6 @@ import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } from "@locksmith-hq/ui/code-block";
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@locksmith-hq/ui/command";
 import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { DatePicker } from "@locksmith-hq/ui/date-picker";
 import { Field, FieldContent, FieldDescription, FieldError, FieldLabel, FieldTitle } from "@locksmith-hq/ui/field";
@@ -19,7 +18,8 @@ import { AgentLogo } from "@locksmith-hq/ui/agent-logo";
 import { KeyRound } from "lucide-react";
 import { SMITH_RELEASES, agentAddresses, agentLoginCommand } from "./agentLogin";
 import { agentScopeGrants, projects, type Agent, type Secret } from "./data";
-import { LASTS, LASTS_AGENT, Picked, TargetRow, describe, everyWord, targetFrom, type Target } from "./Grants";
+import { LASTS, LASTS_AGENT, Picked } from "./Grants";
+import { TargetPicker, TargetRow, describe, targetFrom, type Target } from "./TargetPicker";
 import { DAY, NOW } from "./kit";
 import { agentIdOf, send } from "./live";
 import { FormSteps } from "./FormSteps";
@@ -330,27 +330,7 @@ export function NewAgent({ db, onClose }: { db: NewAgentDb; onClose: () => void 
     setMade({ name, secret, accessError });
   };
 
-  const sortKey = (x: Secret) => `${x.project}/${x.env}/${x.name}`;
-  const keys = db.secrets.filter((s) => inProject(s.project)).sort((x, y) => sortKey(x).localeCompare(sortKey(y)));
   const shownProjects = projects.filter((p) => inProject(p.id));
-  const envs = shownProjects.flatMap((p) => p.envs.map((e) => `${p.id}/${e}`));
-  const free = (v: string) => !what.includes(v);
-  const option = (value: string, keywords: string) => {
-    const t = targetFrom(value, db.secrets);
-    return (
-      t && (
-        <CommandItem
-          key={value}
-          value={value}
-          keywords={[keywords]}
-          onSelect={() => toggle(setWhat, value)}
-          className="gap-3"
-        >
-          <TargetRow t={t} />
-        </CommandItem>
-      )
-    );
-  };
 
   if (made)
     return (
@@ -501,37 +481,13 @@ export function NewAgent({ db, onClose }: { db: NewAgentDb; onClose: () => void 
                       ))}
                     </div>
                   )}
-                  <Command
-                    label="Search keys, environments and projects"
-                    filter={everyWord}
-                    className="h-auto rounded-md border shadow-none"
-                  >
-                    <CommandInput placeholder="Search keys, environments and projects" />
-                    <CommandList className="max-h-48">
-                      <CommandEmpty>Nothing matches.</CommandEmpty>
-                      {shownProjects.some((p) => free(`project:${p.id}`)) && (
-                        <CommandGroup heading="Whole projects">
-                          {shownProjects
-                            .filter((p) => free(`project:${p.id}`))
-                            .map((p) => option(`project:${p.id}`, `${p.id} all secrets every environment project`))}
-                        </CommandGroup>
-                      )}
-                      {envs.some((e) => free(`env:${e}`)) && (
-                        <CommandGroup heading="Whole environments">
-                          {envs
-                            .filter((e) => free(`env:${e}`))
-                            .map((e) => option(`env:${e}`, `${e.replace("/", " ")} all secrets environment`))}
-                        </CommandGroup>
-                      )}
-                      {keys.some((s) => free(`key:${s.id}`)) && (
-                        <CommandGroup heading="Keys">
-                          {keys
-                            .filter((s) => free(`key:${s.id}`))
-                            .map((s) => option(`key:${s.id}`, `${s.name} ${s.project} ${s.env} key`))}
-                        </CommandGroup>
-                      )}
-                    </CommandList>
-                  </Command>
+                  <TargetPicker
+                    among={shownProjects}
+                    secrets={db.secrets.filter((s) => inProject(s.project))}
+                    picked={what}
+                    onPick={(v) => toggle(setWhat, v)}
+                    listClass="max-h-48"
+                  />
                   <FieldDescription>
                     The agent uses these through Locksmith and never sees a value. You can also give access later from
                     Grants.

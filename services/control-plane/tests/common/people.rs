@@ -14,7 +14,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use http_body_util::BodyExt as _;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
+use ls_audit::Event;
 use ls_control_plane::app::{self, AppState};
+use ls_control_plane::audit;
 use ls_control_plane::auth::human::{HumanAuth, HumanAuthConfig};
 use ls_control_plane::db::Database;
 use ls_control_plane::db::sql::{self, PgRow, Row as _};
@@ -442,4 +444,51 @@ impl Call<'_> {
             text: String::from_utf8_lossy(&bytes).into_owned(),
         }
     }
+}
+
+pub async fn new_org(w: &World, name: &str) -> Uuid {
+    let r = w
+        .anonymous()
+        .post("/v1/orgs", json!({ "name": name }))
+        .await;
+    w.internal_id(r.expect(StatusCode::CREATED).body["id"].as_str().unwrap())
+        .await
+}
+
+/// The org's ledger as `(kind, actor, target, attrs)` without the type tags of the attributes.
+pub async fn events(w: &World, org: Uuid) -> Vec<(String, String, Option<String>, Value)> {
+    let ledger = w.ledger(org).await.into_iter();
+    ledger
+        .map(|(kind, actor, target, attrs)| {
+            let stored: serde_json::Map<String, Value> = serde_json::from_str(&attrs).unwrap();
+            let plain = stored.into_iter().map(|(name, tagged)| {
+                let value = tagged.as_object().and_then(|o| o.values().next().cloned());
+                (name, value.unwrap())
+            });
+            (kind, actor, target, Value::Object(plain.collect()))
+        })
+        .collect()
+}
+
+pub fn id(v: &Value) -> Uuid {
+    v["id"].as_str().unwrap().parse().unwrap()
+}
+
+pub fn sorted(mut ids: Vec<Uuid>) -> Vec<Uuid> {
+    ids.sort();
+    ids
+}
+
+pub fn detail(r: &Reply) -> &str {
+    r.body["detail"].as_str().unwrap_or_default()
+}
+
+pub async fn ledger(w: &World, org: Uuid, event: Event) {
+    w.pg.app_db(Default::default())
+        .with_org(org, move |c| {
+            Box::pin(async move { audit::append(c, org, &event).await.map(|_| ()) })
+        })
+        .await
+        .map_err(|e: sql::Error| e)
+        .unwrap();
 }

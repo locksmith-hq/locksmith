@@ -2,23 +2,24 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use reqwest::Method;
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue, RETRY_AFTER};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::Value;
 use serde_json_path::JsonPath;
-use tokio::sync::Mutex;
 use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::Provider;
 use crate::error::ProviderError;
 use crate::manifest::{
-    Adapter, AuthMode, BodyFormat, ListOp, Manifest, OptionsOp, Request, WriteOp, host_allowed,
+    Adapter, AuthMode, BodyFormat, ListOp, Manifest, OptionsOp, Paginate, Request, WriteOp,
     jsonpath,
 };
 use crate::model::{AuthContext, Choice, Item, PutResult, RemoteKey, Scope, SecretBytes};
+use crate::outbound::{
+    Pacer, check_method, check_url, config_hosts, parse, read_body, retry_after,
+};
 use crate::template::{Ctx, Encoding, Template};
 
 /// Largest answer read from a provider.
@@ -34,7 +35,7 @@ pub struct HttpProvider {
     client: reqwest::Client,
     auth: AuthContext,
     allow_http: bool,
-    pace: Mutex<Option<Instant>>,
+    pacer: Pacer,
 }
 
 impl HttpProvider {
@@ -48,19 +49,13 @@ impl HttpProvider {
         if manifest.adapter != Adapter::Http || manifest.ops.is_none() {
             return Err(ProviderError::Unsupported);
         }
-        if !manifest
-            .auth
-            .iter()
-            .any(|a| a.method.as_str() == auth.method)
-        {
-            return Err(ProviderError::Auth);
-        }
+        check_method(&manifest, &auth)?;
         Ok(Self {
             manifest,
             client,
             auth,
             allow_http: false,
-            pace: Mutex::new(None),
+            pacer: Pacer::default(),
         })
     }
 
@@ -74,43 +69,8 @@ impl HttpProvider {
         self.manifest.ops.as_ref().expect("checked in new")
     }
 
-    async fn pace(&self) {
-        let Some(rps) = self.manifest.limits.rps.filter(|r| *r > 0.0) else {
-            return;
-        };
-        let gap = Duration::from_secs_f64(1.0 / rps);
-        let mut last = self.pace.lock().await;
-        if let Some(t) = *last {
-            let since = t.elapsed();
-            if since < gap {
-                tokio::time::sleep(gap - since).await;
-            }
-        }
-        *last = Some(Instant::now());
-    }
-
-    fn config_hosts(&self, scope: &Scope) -> Vec<(String, String)> {
-        scope
-            .config
-            .iter()
-            .filter_map(|(k, v)| {
-                url::Url::parse(v)
-                    .ok()
-                    .and_then(|u| u.host_str().map(|h| (k.clone(), h.to_owned())))
-            })
-            .collect()
-    }
-
     fn check_url(&self, url: &url::Url, scope: &Scope) -> Result<(), ProviderError> {
-        let scheme_ok = url.scheme() == "https" || (self.allow_http && url.scheme() == "http");
-        let host = url.host_str().ok_or(ProviderError::EgressDenied)?;
-        if !scheme_ok || !url.username().is_empty() || url.password().is_some() {
-            return Err(ProviderError::EgressDenied);
-        }
-        if !host_allowed(&self.manifest.egress, host, &self.config_hosts(scope)) {
-            return Err(ProviderError::EgressDenied);
-        }
-        Ok(())
+        check_url(&self.manifest, url, self.allow_http, &config_hosts(scope))
     }
 
     fn url(&self, req: &Request, ctx: &Ctx<'_>) -> Result<url::Url, ProviderError> {
@@ -211,29 +171,37 @@ impl HttpProvider {
             // leaves no second copy here.
             rb = rb.body(std::mem::take(&mut *bytes));
         }
-        self.pace().await;
+        self.pacer.wait(&self.manifest).await;
         let mut resp = rb.send().await.map_err(|_| ProviderError::Transient)?;
         let status = resp.status();
         if !status.is_success() {
-            let retry = resp
-                .headers()
-                .get(RETRY_AFTER)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.trim().parse::<u64>().ok())
-                .map(Duration::from_secs);
+            let retry = retry_after(&resp);
             return Err(ProviderError::from_status(status.as_u16(), retry));
         }
-        let mut body = Zeroizing::new(Vec::new());
-        while let Some(chunk) = resp.chunk().await.map_err(|_| ProviderError::Transient)? {
-            if body.len() + chunk.len() > MAX_BODY {
-                return Err(ProviderError::Invalid);
-            }
-            body.extend_from_slice(&chunk);
-        }
-        if body.iter().all(u8::is_ascii_whitespace) {
-            return Ok(Value::Null);
-        }
-        serde_json::from_slice(&body).map_err(|_| ProviderError::Invalid)
+        let body = read_body(&mut resp, MAX_BODY).await?;
+        parse(&body)
+    }
+
+    /// The address of the page after `cursor`; `None` for the first, which is the request's own.
+    fn page_url(
+        &self,
+        req: &Request,
+        paginate: Option<&Paginate>,
+        cursor: Option<&str>,
+        ctx: &Ctx<'_>,
+    ) -> Result<Option<url::Url>, ProviderError> {
+        let Some(cursor) = cursor else {
+            return Ok(None);
+        };
+        let Some(param) = paginate.and_then(|p| p.param.as_deref()) else {
+            // The answer names the whole address of its next page.
+            return url::Url::parse(cursor)
+                .map(Some)
+                .map_err(|_| ProviderError::Invalid);
+        };
+        let mut url = self.url(req, ctx)?;
+        url.query_pairs_mut().append_pair(param, cursor);
+        Ok(Some(url))
     }
 
     /// Every entry of the listing, with its value when the listing carries one.
@@ -257,18 +225,8 @@ impl HttpProvider {
         let mut out = Vec::new();
         let mut cursor: Option<String> = None;
         for _ in 0..MAX_PAGES {
-            let page_url = match (
-                &cursor,
-                op.paginate.as_ref().and_then(|p| p.param.as_deref()),
-            ) {
-                (None, _) => None,
-                (Some(c), Some(param)) => {
-                    let mut u = self.url(&op.request, &ctx)?;
-                    u.query_pairs_mut().append_pair(param, c);
-                    Some(u)
-                }
-                (Some(c), None) => Some(url::Url::parse(c).map_err(|_| ProviderError::Invalid)?),
-            };
+            let page_url =
+                self.page_url(&op.request, op.paginate.as_ref(), cursor.as_deref(), &ctx)?;
             let answer = Answer(self.send(&op.request, &ctx, page_url).await?);
             for entry in items.query(&answer.0).all() {
                 let Some(name) = first_text(&key, entry) else {
@@ -286,10 +244,7 @@ impl HttpProvider {
                     .map(Zeroizing::new);
                 out.push((rk, v));
             }
-            cursor = next
-                .as_ref()
-                .and_then(|p| first_text(p, &answer.0))
-                .filter(|c| !c.is_empty());
+            cursor = next_cursor(next.as_ref(), &answer.0);
             if cursor.is_none() {
                 return Ok(out);
             }
@@ -310,6 +265,12 @@ impl HttpProvider {
             None => None,
         })
     }
+}
+
+/// Where the next page starts; `None` on the last one.
+fn next_cursor(next: Option<&JsonPath>, answer: &Value) -> Option<String> {
+    next.and_then(|p| first_text(p, answer))
+        .filter(|c| !c.is_empty())
 }
 
 impl AuthMode {
@@ -364,18 +325,8 @@ impl Provider for HttpProvider {
         let mut cursor: Option<String> = None;
         // A picker is a convenience: a few pages, and past MAX_CHOICES the person types the id.
         for _ in 0..MAX_OPTION_PAGES {
-            let page_url = match (
-                &cursor,
-                op.paginate.as_ref().and_then(|p| p.param.as_deref()),
-            ) {
-                (None, _) => None,
-                (Some(c), Some(param)) => {
-                    let mut u = self.url(&op.request, &ctx)?;
-                    u.query_pairs_mut().append_pair(param, c);
-                    Some(u)
-                }
-                (Some(c), None) => Some(url::Url::parse(c).map_err(|_| ProviderError::Invalid)?),
-            };
+            let page_url =
+                self.page_url(&op.request, op.paginate.as_ref(), cursor.as_deref(), &ctx)?;
             let answer = Answer(self.send(&op.request, &ctx, page_url).await?);
             for entry in items.query(&answer.0).all() {
                 let Some(v) = first_text(&value, entry).filter(|v| !v.is_empty()) else {
@@ -390,10 +341,7 @@ impl Provider for HttpProvider {
                     out.push(Choice { value: v, label: l });
                 }
             }
-            cursor = next
-                .as_ref()
-                .and_then(|p| first_text(p, &answer.0))
-                .filter(|c| !c.is_empty());
+            cursor = next_cursor(next.as_ref(), &answer.0);
             if cursor.is_none() || out.len() >= crate::MAX_CHOICES {
                 break;
             }

@@ -426,3 +426,19 @@ impl ls_control_plane::sign_in_policy::SignInPolicy for Closed {
         Box::pin(async move { Ok(open) })
     }
 }
+
+/// The notifications of one kind that `who` has in a workspace.
+pub async fn told(w: &World, who: &str, org: Uuid, kind: &str) -> Vec<Value> {
+    let page = as_in(w, who, org)
+        .get("/v1/notifications")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["kind"] == kind)
+        .cloned()
+        .collect()
+}

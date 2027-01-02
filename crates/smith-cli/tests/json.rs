@@ -7,10 +7,6 @@ use common::*;
 use serde_json::Value;
 use std::process::Output;
 
-fn s(b: &[u8]) -> String {
-    String::from_utf8_lossy(b).into_owned()
-}
-
 fn doc(o: &Output) -> Value {
     serde_json::from_slice(&o.stdout)
         .unwrap_or_else(|e| panic!("{e}: {:?} / {}", s(&o.stdout), s(&o.stderr)))

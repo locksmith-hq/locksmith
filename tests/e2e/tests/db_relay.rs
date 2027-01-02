@@ -9,36 +9,20 @@
 //! before and after), and that no file or output holds the database password or the agent token.
 //! `just leak-scan` then covers Postgres, Loki and Tempo.
 
+use ls_e2e::{api, cp, id_of, mint_canary, root, uniq};
 use std::collections::BTreeMap;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use ls_e2e::{api, mint_canary, root, uniq};
-use reqwest::{Client, StatusCode};
+use reqwest::Client;
 use serde_json::{Value, json};
 
 const SERVICE_TOKEN: &str = "dev-only-gateway-service-token-0123456789";
 const PG_ADDR: &str = "127.0.0.1:5432";
 const PG_SUPERUSER: &str =
     "host=127.0.0.1 user=locksmith password=locksmith-dev-only dbname=locksmith";
-
-async fn cp(c: &Client, path: &str, org: Option<&str>, body: Value) -> Value {
-    let mut req = c.post(format!("{}{path}", api())).json(&body);
-    if let Some(o) = org {
-        req = req.header("X-Locksmith-Dev-Org", o);
-    }
-    let r = req.send().await.expect("reach locksmith-api");
-    let status = r.status();
-    let v: Value = r.json().await.unwrap_or(Value::Null);
-    assert_eq!(status, StatusCode::CREATED, "POST {path}");
-    v
-}
-
-fn id_of(v: &Value) -> String {
-    v["id"].as_str().unwrap().to_owned()
-}
 
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0")

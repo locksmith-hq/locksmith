@@ -4,6 +4,7 @@
 
 mod common;
 
+use common::http::bearer;
 use std::sync::Arc;
 
 use axum::Router;
@@ -80,10 +81,6 @@ fn assert_problem(r: &Reply, status: StatusCode, slug: &str) {
     assert_eq!(r.status, status, "{}", r.raw);
     assert_eq!(r.body["type"], format!("urn:locksmith:problem:{slug}"));
     assert!(!r.raw.contains(TOKEN) && !r.raw.contains(WRONG));
-}
-
-fn bearer(t: &str) -> String {
-    format!("Bearer {t}")
 }
 
 /// No token, a wrong token, a malformed header or no configured token are all `401` before any

@@ -27,7 +27,6 @@ use ls_mcp_server::access::{Area, Level, Role};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
-use url::Url;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -47,7 +46,6 @@ use crate::problem::{ApiError, Kind, Problem};
 const MAX_PLACES: usize = 500;
 /// The most projects the Authorize page lists.
 const MAX_PROJECTS: i64 = 500;
-const MAX_STATE: usize = 1024;
 const MAX_SCOPE: usize = 16 * 1024;
 
 /// `404` unless `resource` is this hub's MCP URL (RFC 8707): an app signing in to the gateway's MCP gets the agent
@@ -435,22 +433,13 @@ pub async fn authorize(
     require_hub(&state, &input.resource)?;
     let role = role_of(&org).ok_or_else(ApiError::forbidden)?;
     let me = org.user.ok_or_else(ApiError::forbidden)?;
-    let client =
-        clients::decode(&input.client_id).ok_or_else(|| ApiError::validation("unknown client"))?;
-    if input.redirect_uri.len() > 2048 || !clients::redirect_allowed(&client, &input.redirect_uri) {
-        return Err(ApiError::validation(
-            "redirect_uri is not registered for this client",
-        ));
-    }
-    let redirect = Url::parse(&input.redirect_uri)
-        .map_err(|_| ApiError::validation("redirect_uri is not registered for this client"))?;
-    let method = input.code_challenge_method.as_deref().unwrap_or("S256");
-    if method != "S256" || !clients::is_challenge(&input.code_challenge) {
-        return Err(ApiError::validation("a S256 code_challenge is required"));
-    }
-    if input.state.as_ref().is_some_and(|s| s.len() > MAX_STATE) {
-        return Err(ApiError::validation("state is too long"));
-    }
+    let (client, redirect) = clients::check_request(&clients::SignInRequest {
+        client_id: &input.client_id,
+        redirect_uri: &input.redirect_uri,
+        code_challenge: &input.code_challenge,
+        code_challenge_method: input.code_challenge_method.as_deref(),
+        state: input.state.as_deref(),
+    })?;
     let levels = parse_levels(&input.levels, role)?;
     if levels.is_empty() {
         return Err(ApiError::validation("choose what the app may do"));
@@ -530,29 +519,10 @@ pub async fn authorize(
         .await?;
     tracing::info!(hub_connection_id = %connection_id, "hub app authorized");
     let result = HubAuthorizeResult {
-        redirect_to: redirect_back(redirect, &code, state_param.as_deref(), &issuer),
+        redirect_to: clients::redirect_back(redirect, &code, state_param.as_deref(), &issuer),
         connection_id,
     };
     Ok(no_store(Json(result).into_response()))
-}
-
-/// The app's redirect URI with the code, the state and the issuer (RFC 9207).
-fn redirect_back(mut back: Url, code: &SecretString, state: Option<&str>, issuer: &str) -> String {
-    let kept: Vec<(String, String)> = back
-        .query_pairs()
-        .filter(|(name, _)| !matches!(name.as_ref(), "code" | "state" | "iss"))
-        .map(|(name, value)| (name.into_owned(), value.into_owned()))
-        .collect();
-    {
-        let mut query = back.query_pairs_mut();
-        query.clear().extend_pairs(kept);
-        query.append_pair("code", code.expose_secret());
-        if let Some(state) = state {
-            query.append_pair("state", state);
-        }
-        query.append_pair("iss", issuer);
-    }
-    back.into()
 }
 
 /// A hub token response (RFC 6749): an access token for an hour, a refresh token for the next one, and the

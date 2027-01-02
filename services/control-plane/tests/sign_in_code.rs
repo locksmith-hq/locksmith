@@ -3,6 +3,7 @@
 
 mod common;
 
+use common::mail::Outbox;
 use std::sync::{Arc, Mutex};
 use std::time::Duration as StdDuration;
 
@@ -16,10 +17,6 @@ use testcontainers::core::{IntoContainerPort, WaitFor};
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, GenericImage, ImageExt};
 use uuid::Uuid;
-
-/// A mailer that keeps what it was given.
-#[derive(Default)]
-struct Outbox(Mutex<Vec<OutboundMail>>);
 
 impl Outbox {
     fn sent(&self) -> Vec<OutboundMail> {
@@ -36,19 +33,6 @@ impl Outbox {
         );
         let at = mail.text.find("Enter ").expect("the code sentence") + "Enter ".len();
         mail.text[at..at + 6].to_owned()
-    }
-}
-
-impl Mailer for Outbox {
-    fn kind(&self) -> &'static str {
-        "test"
-    }
-
-    fn send<'a>(&'a self, mail: &'a OutboundMail) -> MailFuture<'a> {
-        Box::pin(async move {
-            self.0.lock().unwrap().push(mail.clone());
-            Ok(())
-        })
     }
 }
 

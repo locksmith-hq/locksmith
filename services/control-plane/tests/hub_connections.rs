@@ -6,9 +6,9 @@ mod common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::entities;
+use common::http::form;
+use common::jwt::pkce;
 use common::people::{Reply, World};
 use http_body_util::BodyExt as _;
 use ls_control_plane::agent_token::AgentTokenSigner;
@@ -18,7 +18,6 @@ use ls_control_plane::db::sql::{self, Row};
 use ls_control_plane::mcp_endpoint::McpEndpoint;
 use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -67,18 +66,6 @@ async fn register(w: &World) -> String {
         .as_str()
         .unwrap()
         .to_owned()
-}
-
-fn pkce() -> (String, String) {
-    let verifier = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    (verifier, challenge)
-}
-
-fn form(pairs: &[(&str, &str)]) -> String {
-    url::form_urlencoded::Serializer::new(String::new())
-        .extend_pairs(pairs)
-        .finish()
 }
 
 /// The Authorize button as `who` in `org`; the reply, and the code and verifier when it worked.

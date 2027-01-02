@@ -16,6 +16,7 @@
 //! Before it writes, the run reads the values a provider already holds for the keys this sync manages, when the
 //! provider can return them, so a key whose value did not change is counted as unchanged and not written again.
 
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -25,7 +26,7 @@ use std::time::Duration;
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, State};
-use axum::http::HeaderMap;
+
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use ls_providers::manifest::{Granularity, Manifest};
@@ -38,6 +39,7 @@ use zeroize::Zeroizing;
 use crate::decrypt::{CacheSettings, ControlPlane, Decryptor, DekCache, Internal, Unwrapper};
 use crate::egress::address_allowed;
 use crate::internal_hosts::InternalHosts;
+use crate::internal_route::{InternalOrg, internal_route};
 
 /// The route, relative to the gateway's root.
 pub const PATH: &str = "/internal/v1/syncs/{sync_id}/run";
@@ -75,6 +77,23 @@ pub struct SyncState {
 }
 
 impl SyncState {
+    /// The internal hosts a connection may reach: the install's, only when an owner or admin pointed the connection
+    /// somewhere. Refuses settings that name an address outside them.
+    fn reachable(
+        &self,
+        config: &BTreeMap<String, String>,
+        internal_allowed: bool,
+    ) -> Result<Arc<InternalHosts>, &'static str> {
+        let internal = if internal_allowed {
+            self.internal_hosts.clone()
+        } else {
+            Arc::new(InternalHosts::default())
+        };
+        config_hosts_allowed(config, self.local_test_provider, &internal)
+            .then_some(internal)
+            .ok_or("egress_denied")
+    }
+
     pub fn new(
         control_plane: Arc<ControlPlane>,
         unwrapper: Arc<dyn Unwrapper>,
@@ -157,11 +176,11 @@ struct Spec {
     provider: String,
     auth_method: String,
     #[serde(default)]
-    config: std::collections::BTreeMap<String, String>,
+    config: BTreeMap<String, String>,
     #[serde(default)]
     credentials: Vec<SpecCredential>,
     #[serde(default)]
-    scope: std::collections::BTreeMap<String, String>,
+    scope: BTreeMap<String, String>,
     #[serde(default)]
     options: SpecOptions,
     environment_name: String,
@@ -230,6 +249,8 @@ fn written_secrets(written: &[runtime::Written], entries: &[SpecSecret]) -> Vec<
     out
 }
 
+internal_route!(SyncState);
+
 pub fn router(state: SyncState) -> Router {
     Router::new()
         .route(PATH, post(run))
@@ -246,11 +267,11 @@ struct CheckSpec {
     provider: String,
     auth_method: String,
     #[serde(default)]
-    config: std::collections::BTreeMap<String, String>,
+    config: BTreeMap<String, String>,
     #[serde(default)]
     credentials: Vec<SpecCredential>,
     #[serde(default)]
-    scope: std::collections::BTreeMap<String, String>,
+    scope: BTreeMap<String, String>,
     #[serde(default)]
     internal_allowed: bool,
     /// Set when the console asks for a picker's choices (`ops.options`) rather than a check.
@@ -277,15 +298,8 @@ struct CheckReport {
 async fn check(
     State(state): State<SyncState>,
     Path(check_id): Path<Uuid>,
-    headers: HeaderMap,
+    InternalOrg(org): InternalOrg,
 ) -> Response {
-    let org = match state
-        .control_plane
-        .admit_internal(state.fixed_org, &headers)
-    {
-        Ok(org) => org,
-        Err(status) => return status.into_response(),
-    };
     let org_ref = std::sync::Mutex::new(String::from("-"));
     let (choices, error) = match tokio::time::timeout(
         CHECK_LIMIT,
@@ -355,14 +369,7 @@ async fn carry_out_check(
         return access.check(&binding).await.map(|()| None);
     }
     let manifest = (state.manifests)(&spec.provider).ok_or("unsupported")?;
-    let internal = if spec.internal_allowed {
-        state.internal_hosts.clone()
-    } else {
-        Arc::new(InternalHosts::default())
-    };
-    if !config_hosts_allowed(&spec.config, state.local_test_provider, &internal) {
-        return Err("egress_denied");
-    }
+    let internal = state.reachable(&spec.config, spec.internal_allowed)?;
     let refused = Arc::new(AtomicBool::new(false));
     let decryptor = Decryptor::new(
         org,
@@ -388,13 +395,7 @@ async fn carry_out_check(
     let http = client(state.local_test_provider, internal, refused.clone())?;
     let provider = ls_providers::build(manifest, http, auth, state.local_test_provider)
         .map_err(|e| e.slug())?;
-    let mut scope = Scope::new();
-    for (k, v) in &spec.scope {
-        scope = scope.field(k, v);
-    }
-    for (k, v) in &spec.config {
-        scope = scope.config(k, v);
-    }
+    let scope = scope_of(&spec.scope, &spec.config);
     let refusal = |e: ProviderError| {
         if refused.load(Ordering::Relaxed) {
             "egress_denied"
@@ -416,7 +417,7 @@ async fn carry_out_check(
 /// nothing anyway: the session's policy denies every action.
 async fn try_agent_role(
     state: &SyncState,
-    config: &std::collections::BTreeMap<String, String>,
+    config: &BTreeMap<String, String>,
 ) -> Result<(), &'static str> {
     let field = |name: &str| {
         config
@@ -446,15 +447,8 @@ async fn try_agent_role(
 async fn run(
     State(state): State<SyncState>,
     Path(sync_id): Path<Uuid>,
-    headers: HeaderMap,
+    InternalOrg(org): InternalOrg,
 ) -> Response {
-    let org = match state
-        .control_plane
-        .admit_internal(state.fixed_org, &headers)
-    {
-        Ok(org) => org,
-        Err(status) => return status.into_response(),
-    };
     // The control plane waits `RUN_LIMIT` plus a margin. Writes stop at `WRITE_DEADLINE` and report the keys left, so a
     // run nearly always answers with what it wrote; the outer limit only catches a listing that hangs.
     // The log names the sync and workspace by public id once the spec is read; never by uuid.
@@ -542,10 +536,20 @@ pub(crate) fn client(
     .map_err(|_| "setup")
 }
 
+/// What a connection's spec says about where to write, as the provider reads it.
+fn scope_of(fields: &BTreeMap<String, String>, config: &BTreeMap<String, String>) -> Scope {
+    let scope = fields
+        .iter()
+        .fold(Scope::new(), |scope, (k, v)| scope.field(k, v));
+    config
+        .iter()
+        .fold(scope, |scope, (k, v)| scope.config(k, v))
+}
+
 /// A settings URL whose host is an IP address must be a public one or an internal host (a name is checked when it
 /// connects).
 pub(crate) fn config_hosts_allowed(
-    config: &std::collections::BTreeMap<String, String>,
+    config: &BTreeMap<String, String>,
     allow_private: bool,
     internal: &InternalHosts,
 ) -> bool {
@@ -696,7 +700,7 @@ struct SignIn<'a> {
     credentials: &'a [SpecCredential],
     /// The run's workspace: an assumed role's external id.
     org_public_id: &'a str,
-    config: &'a std::collections::BTreeMap<String, String>,
+    config: &'a BTreeMap<String, String>,
 }
 
 fn text(v: SecretBytes) -> Result<Zeroizing<String>, &'static str> {
@@ -746,15 +750,7 @@ async fn carry_out(
     if importing.is_none() && !manifest.capabilities.sync_out {
         return Err("unsupported");
     }
-    // The internal list counts only for a connection an owner or admin pointed somewhere.
-    let internal = if spec.internal_allowed {
-        state.internal_hosts.clone()
-    } else {
-        Arc::new(InternalHosts::default())
-    };
-    if !config_hosts_allowed(&spec.config, state.local_test_provider, &internal) {
-        return Err("egress_denied");
-    }
+    let internal = state.reachable(&spec.config, spec.internal_allowed)?;
     let refused = Arc::new(AtomicBool::new(false));
     // A connection the resolver refused reads as `egress_denied`, not as a provider that did not answer.
     let why = |slug: &'static str| {
@@ -790,13 +786,7 @@ async fn carry_out(
         let http = client(state.local_test_provider, internal, refused.clone())?;
         let provider = ls_providers::build(manifest, http, auth, state.local_test_provider)
             .map_err(|e| e.slug())?;
-        let mut scope = Scope::new();
-        for (k, v) in &spec.scope {
-            scope = scope.field(k, v);
-        }
-        for (k, v) in &spec.config {
-            scope = scope.config(k, v);
-        }
+        let scope = scope_of(&spec.scope, &spec.config);
         let job = crate::sync_import::ImportJob {
             org,
             sync_id,
@@ -843,13 +833,7 @@ async fn carry_out(
     let http = client(state.local_test_provider, internal, refused.clone())?;
     let provider = ls_providers::build(manifest.clone(), http, auth, state.local_test_provider)
         .map_err(|e| e.slug())?;
-    let mut scope = Scope::new();
-    for (k, v) in &spec.scope {
-        scope = scope.field(k, v);
-    }
-    for (k, v) in &spec.config {
-        scope = scope.config(k, v);
-    }
+    let scope = scope_of(&spec.scope, &spec.config);
     let remote = match provider.list(&scope).await {
         Ok(r) => r,
         // A provider with no listing: every key is written, nothing is detected as existing.
@@ -865,7 +849,7 @@ async fn carry_out(
         .take(MAX_COMPARED)
         .cloned()
         .collect();
-    let remote_values: Option<std::collections::BTreeMap<String, SecretBytes>> =
+    let remote_values: Option<BTreeMap<String, SecretBytes>> =
         if ours.is_empty() || !manifest.capabilities.import {
             None
         } else {
@@ -936,19 +920,16 @@ async fn carry_out(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decrypt::testkit;
+    use crate::decrypt::testkit::{self, TOKEN};
     use axum::body::Body;
     use axum::http::Request;
     use axum::http::StatusCode;
-    use secrecy::SecretString;
     use std::collections::BTreeMap;
     use std::sync::Mutex;
     use tower::ServiceExt;
-    use url::Url;
     use wiremock::matchers::{header, method, path, path_regex};
     use wiremock::{Mock, MockServer, Respond, ResponseTemplate};
 
-    const TOKEN: &str = "test-only-gateway-service-token-0123456789";
     const ORG: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000a1);
     const SECRET: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000b2);
     const SYNC: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000d4);
@@ -1075,33 +1056,15 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             })))
             .mount(server)
             .await;
-        Mock::given(method("GET"))
-            .and(path(format!(
-                "/internal/v1/secrets/{SECRET}/versions/2/material"
-            )))
-            .respond_with(ResponseTemplate::new(200).set_body_json(sealed.json(SECRET, 2)))
-            .mount(server)
-            .await;
+        testkit::mount_material(server, &sealed, SECRET, 2).await;
         let store = Store::default();
         Mock::given(path_regex("^/apps/web/env.*"))
             .and(header("authorization", "Bearer canary-sync-value"))
             .respond_with(store.clone())
             .mount(server)
             .await;
-        let cp = ControlPlane::new(
-            Url::parse(&server.uri()).unwrap(),
-            Uuid::nil(),
-            SecretString::from(TOKEN),
-        )
-        .unwrap();
-        let mut state = SyncState::new(
-            Arc::new(cp),
-            Arc::new(testkit::FakeKms {
-                dek: Some(sealed.dek),
-                calls: Default::default(),
-            }),
-            None,
-        );
+        let cp = testkit::control_plane(&server.uri());
+        let mut state = SyncState::new(cp, Arc::new(testkit::FakeKms::opening(&sealed)), None);
         state.manifests = Arc::new(move |id| (id == "fake").then(|| manifest_of(values)));
         state.local_test_provider = true;
         (router(state), store)
@@ -1267,13 +1230,7 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             })))
             .mount(&server)
             .await;
-        Mock::given(method("GET"))
-            .and(path(format!(
-                "/internal/v1/secrets/{SECRET}/versions/1/material"
-            )))
-            .respond_with(ResponseTemplate::new(200).set_body_json(sealed.json(SECRET, 1)))
-            .mount(&server)
-            .await;
+        testkit::mount_material(&server, &sealed, SECRET, 1).await;
         Mock::given(path("/apps/web/env"))
             .and(header("authorization", "Bearer canary-oauth-access"))
             .respond_with(
@@ -1282,20 +1239,8 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             .expect(1)
             .mount(&server)
             .await;
-        let cp = ControlPlane::new(
-            Url::parse(&uri).unwrap(),
-            Uuid::nil(),
-            SecretString::from(TOKEN),
-        )
-        .unwrap();
-        let mut state = SyncState::new(
-            Arc::new(cp),
-            Arc::new(testkit::FakeKms {
-                dek: Some(sealed.dek),
-                calls: Default::default(),
-            }),
-            None,
-        );
+        let cp = testkit::control_plane(&uri);
+        let mut state = SyncState::new(cp, Arc::new(testkit::FakeKms::opening(&sealed)), None);
         state.manifests = Arc::new(|_: &str| Some(manifest_of(false)));
         state.local_test_provider = true;
         let resp = router(state)
@@ -1345,13 +1290,7 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             })))
             .mount(&server)
             .await;
-        Mock::given(method("GET"))
-            .and(path(format!(
-                "/internal/v1/secrets/{SECRET}/versions/2/material"
-            )))
-            .respond_with(ResponseTemplate::new(200).set_body_json(sealed.json(SECRET, 2)))
-            .mount(&server)
-            .await;
+        testkit::mount_material(&server, &sealed, SECRET, 2).await;
         Mock::given(method("POST"))
             .and(path(
                 "/11111111-2222-3333-4444-555555555555/oauth2/v2.0/token",
@@ -1396,20 +1335,8 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             .replace("https://{{scope.vault}}.vault.azure.net", &uri)
             .replace("*.vault.azure.net", "127.0.0.1");
         let manifest = Arc::new(Manifest::parse(&source).unwrap());
-        let cp = ControlPlane::new(
-            Url::parse(&uri).unwrap(),
-            Uuid::nil(),
-            SecretString::from(TOKEN),
-        )
-        .unwrap();
-        let mut state = SyncState::new(
-            Arc::new(cp),
-            Arc::new(testkit::FakeKms {
-                dek: Some(sealed.dek),
-                calls: Default::default(),
-            }),
-            None,
-        );
+        let cp = testkit::control_plane(&uri);
+        let mut state = SyncState::new(cp, Arc::new(testkit::FakeKms::opening(&sealed)), None);
         state.manifests = Arc::new(move |_: &str| Some(manifest.clone()));
         state.local_test_provider = true;
         let r = report(router(state)).await;
@@ -1451,13 +1378,7 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             })))
             .mount(&server)
             .await;
-        Mock::given(method("GET"))
-            .and(path(format!(
-                "/internal/v1/secrets/{SECRET}/versions/1/material"
-            )))
-            .respond_with(ResponseTemplate::new(200).set_body_json(sealed.json(SECRET, 1)))
-            .mount(&server)
-            .await;
+        testkit::mount_material(&server, &sealed, SECRET, 1).await;
         Mock::given(method("POST"))
             .and(path("/google/token"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -1474,20 +1395,8 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             .replace("https://secretmanager.googleapis.com", &uri)
             .replace("*.rep.googleapis.com", "127.0.0.1");
         let manifest = Arc::new(Manifest::parse(&source).unwrap());
-        let cp = ControlPlane::new(
-            Url::parse(&uri).unwrap(),
-            Uuid::nil(),
-            SecretString::from(TOKEN),
-        )
-        .unwrap();
-        let mut state = SyncState::new(
-            Arc::new(cp),
-            Arc::new(testkit::FakeKms {
-                dek: Some(sealed.dek),
-                calls: Default::default(),
-            }),
-            None,
-        );
+        let cp = testkit::control_plane(&uri);
+        let mut state = SyncState::new(cp, Arc::new(testkit::FakeKms::opening(&sealed)), None);
         state.gcp_trust.google.token_url = format!("{uri}/google/token");
         state.manifests = Arc::new(move |_: &str| Some(manifest.clone()));
         state.local_test_provider = true;
@@ -1589,14 +1498,9 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             )
             .mount(server)
             .await;
-        let cp = ControlPlane::new(
-            Url::parse(&uri).unwrap(),
-            Uuid::nil(),
-            SecretString::from(TOKEN),
-        )
-        .unwrap();
+        let cp = testkit::control_plane(&uri);
         let mut state = SyncState::new(
-            Arc::new(cp),
+            cp,
             Arc::new(testkit::FakeKms {
                 dek: None,
                 calls: Default::default(),
@@ -1756,12 +1660,7 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
                 .respond_with(as_account)
                 .mount(&server)
                 .await;
-            let cp = ControlPlane::new(
-                Url::parse(&uri).unwrap(),
-                Uuid::nil(),
-                SecretString::from(TOKEN),
-            )
-            .unwrap();
+            let cp = testkit::control_plane(&uri);
             let kms = testkit::FakeKms {
                 dek: None,
                 calls: Default::default(),
@@ -1782,7 +1681,7 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
                     },
                 )
             });
-            let state = SyncState::new(Arc::new(cp), Arc::new(kms), None).with_gcp_access(access);
+            let state = SyncState::new(cp, Arc::new(kms), None).with_gcp_access(access);
             let resp = router(state)
                 .oneshot(
                     Request::post(format!("/internal/v1/integration-checks/{CHECK}/run"))
@@ -1855,14 +1754,9 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             .replace("https://secretmanager.googleapis.com", &uri)
             .replace("*.rep.googleapis.com", "127.0.0.1");
         let manifest = Arc::new(Manifest::parse(&text).unwrap());
-        let cp = ControlPlane::new(
-            Url::parse(&uri).unwrap(),
-            Uuid::nil(),
-            SecretString::from(TOKEN),
-        )
-        .unwrap();
+        let cp = testkit::control_plane(&uri);
         let mut state = SyncState::new(
-            Arc::new(cp),
+            cp,
             Arc::new(testkit::FakeKms {
                 dek: None,
                 calls: Default::default(),
@@ -2001,14 +1895,9 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             })))
             .mount(&server)
             .await;
-        let cp = ControlPlane::new(
-            Url::parse(&server.uri()).unwrap(),
-            Uuid::nil(),
-            SecretString::from(TOKEN),
-        )
-        .unwrap();
+        let cp = testkit::control_plane(&server.uri());
         let mut state = SyncState::new(
-            Arc::new(cp),
+            cp,
             Arc::new(testkit::FakeKms {
                 dek: None,
                 calls: Default::default(),
@@ -2166,13 +2055,7 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             })))
             .mount(&server)
             .await;
-        Mock::given(method("GET"))
-            .and(path(format!(
-                "/internal/v1/secrets/{SECRET}/versions/2/material"
-            )))
-            .respond_with(ResponseTemplate::new(200).set_body_json(sealed.json(SECRET, 2)))
-            .mount(&server)
-            .await;
+        testkit::mount_material(&server, &sealed, SECRET, 2).await;
         Mock::given(method("GET"))
             .and(path(format!("/internal/v1/environments/{ENV}/reseal-key")))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -2201,20 +2084,8 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             s.insert("PROD_NEW_KEY".into(), "canary-imported-value".into());
             s.insert("DEV_OTHER".into(), "canary-other-value".into());
         }
-        let cp = ControlPlane::new(
-            Url::parse(&server.uri()).unwrap(),
-            Uuid::nil(),
-            SecretString::from(TOKEN),
-        )
-        .unwrap();
-        let mut state = SyncState::new(
-            Arc::new(cp),
-            Arc::new(testkit::FakeKms {
-                dek: Some(sealed.dek),
-                calls: Default::default(),
-            }),
-            None,
-        );
+        let cp = testkit::control_plane(&server.uri());
+        let mut state = SyncState::new(cp, Arc::new(testkit::FakeKms::opening(&sealed)), None);
         state.manifests = Arc::new(move |id| (id == "fake").then(|| manifest_of(true)));
         state.local_test_provider = true;
         let r = report(router(state)).await;

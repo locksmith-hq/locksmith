@@ -2,6 +2,7 @@
 // ledger events the gateway tagged with the session (`GET /v1/audit/events?session=<id>`): each call with its time,
 // what it was (method and host, Git fetch or push, AWS region, MCP tool), the secret it used and how it ended. The
 // ledger holds no value, header, body, path or query string, so neither does this page.
+import { agentHref } from "./agentName";
 import { shortWhen } from "./time";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -57,8 +58,6 @@ const secretRef = (s: Session) => (name: string) => {
   const found = seed.secrets.find((x) => x.name === name && x.project === s.project && x.env === s.env);
   return found ? `secret:${found.id}` : undefined;
 };
-
-const agentHref = (name: string) => `#/access/agents/${encodeURIComponent(name)}`;
 
 /** The icon of an action, from the area of its ledger code: `git.push` is Git. */
 const KIND_OF: Record<string, string> = { relay: "http", git: "git", aws: "aws", gcp: "aws", db: "db", mcp: "mcp" };

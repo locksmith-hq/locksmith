@@ -8,40 +8,15 @@
 //! response the caller gets does not contain it in any encoding the test checks, and a response
 //! to a disallowed host is refused. `just leak-scan` then covers Postgres, Loki and Tempo.
 
+use ls_e2e::{api, cp, cp_status, mint_canary, root, uniq, wiremock};
 use std::env;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use ls_e2e::{api, mint_canary, root, uniq, wiremock};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 
 const SERVICE_TOKEN: &str = "dev-only-gateway-service-token-0123456789";
-
-async fn cp(c: &Client, path: &str, org: Option<&str>, body: Value) -> Value {
-    cp_status(c, path, org, body, StatusCode::CREATED).await
-}
-
-async fn cp_status(
-    c: &Client,
-    path: &str,
-    org: Option<&str>,
-    body: Value,
-    expected: StatusCode,
-) -> Value {
-    let mut req = c.post(format!("{}{path}", api())).json(&body);
-    if let Some(o) = org {
-        req = req.header("X-Locksmith-Dev-Org", o);
-    }
-    let r = req
-        .send()
-        .await
-        .expect("reach locksmith-api (is `just api` running?)");
-    let status = r.status();
-    let v: Value = r.json().await.unwrap_or(Value::Null);
-    assert_eq!(status, expected, "POST {path}");
-    v
-}
 
 struct Gateway {
     child: Child,

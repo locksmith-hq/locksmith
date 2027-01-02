@@ -10,12 +10,11 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
-use reqwest::{StatusCode, Url};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::share_rewrap::ORG_HEADER;
+use crate::peer::{Peer, from_peer};
 
 /// What one batch of stored versions may take. The gateway stops opening them after 3 s and stores the marks it made; a
 /// call that is cut off before that has done nothing.
@@ -120,86 +119,33 @@ fn parse_found(body: &[u8]) -> Option<FoundMarks> {
     })
 }
 
+from_peer!(MarkError);
+
 /// Asks the gateway over HTTP. No `Debug`/`Clone`: it holds the service token.
-pub struct GatewayScanMarks {
-    client: reqwest::Client,
-    base: Url,
-    token: SecretString,
-}
+pub struct GatewayScanMarks(Peer);
 
 impl GatewayScanMarks {
     /// `url` is the gateway's base URL (`LOCKSMITH_GATEWAY_URL`); `token` the gateway service token.
     pub fn new(url: &str, token: &SecretString) -> Result<Self, MarkError> {
-        let client = ls_http::builder()
-            .map_err(|_| MarkError::Setup)?
-            .connect_timeout(Duration::from_secs(3))
-            .timeout(Duration::from_secs(5))
-            .build()
-            .map_err(|_| MarkError::Setup)?;
-        Ok(Self {
-            client,
-            base: Url::parse(url).map_err(|_| MarkError::Setup)?,
-            token: SecretString::from(token.expose_secret().to_owned()),
-        })
-    }
-
-    async fn call(
-        &self,
-        org_id: Uuid,
-        name: &'static str,
-        route: &str,
-        body: Vec<u8>,
-    ) -> Result<Vec<u8>, MarkError> {
-        let mut url = self.base.clone();
-        url.path_segments_mut()
-            .map_err(|_| MarkError::Setup)?
-            .pop_if_empty()
-            .extend(["internal", "v1", route, "marks"]);
-        let unanswered = |e: reqwest::Error| {
-            ls_service::telemetry::call_unanswered("gateway", name, ls_http::error_type(&e));
-            MarkError::Unavailable
-        };
-        let mut resp = self
-            .client
-            .post(url)
-            .bearer_auth(self.token.expose_secret())
-            .header(ORG_HEADER, org_id.to_string())
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(body)
-            .send()
-            .await
-            .map_err(unanswered)?;
-        if resp.status() != StatusCode::OK {
-            ls_service::telemetry::call_refused("gateway", name, resp.status().as_u16());
-            return Err(MarkError::Unavailable);
-        }
-        let mut out = Vec::new();
-        while let Some(chunk) = resp.chunk().await.map_err(unanswered)? {
-            if out.len() + chunk.len() > MAX_ANSWER {
-                return Err(MarkError::Malformed);
-            }
-            out.extend_from_slice(&chunk);
-        }
-        Ok(out)
+        Ok(Self(Peer::gateway(url, token, Duration::from_secs(5))?))
     }
 }
 
 impl ScanMarks for GatewayScanMarks {
     fn found(&self, org_id: Uuid, sealed: SealedFound) -> MarkFuture<'_, FoundMarks> {
         Box::pin(async move {
-            let body = serde_json::to_vec(&sealed).map_err(|_| MarkError::Malformed)?;
-            let answer = self
-                .call(org_id, "scan_found_marks", "scan-found", body)
-                .await?;
+            let call = self.0.post("scan_found_marks", &["scan-found", "marks"])?;
+            let answer = call.org(org_id).json(&sealed).ok(MAX_ANSWER).await?;
             parse_found(&answer).ok_or(MarkError::Malformed)
         })
     }
 
     fn secrets(&self, org_id: Uuid) -> MarkFuture<'_, bool> {
         Box::pin(async move {
-            let answer = self
-                .call(org_id, "scan_secrets_marks", "scan-secrets", Vec::new())
-                .await?;
+            let call = self
+                .0
+                .post("scan_secrets_marks", &["scan-secrets", "marks"])?;
+            let answer = call.org(org_id).ok(MAX_ANSWER).await?;
             serde_json::from_slice::<SecretsWire>(&answer)
                 .map(|a| a.left)
                 .map_err(|_| MarkError::Malformed)

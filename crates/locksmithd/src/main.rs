@@ -92,6 +92,16 @@ pub fn rec(
     }
 }
 
+/// A process known only by its loopback connection, which `what` names.
+pub fn tcp_actor(p: ProcId, what: &str) -> Actor {
+    Actor {
+        pid: p.pid,
+        start: p.start,
+        exe: format!("({what} over loopback TCP)"),
+        exe_hash: String::new(),
+    }
+}
+
 pub struct State {
     pub vault: Option<Vault>,
     pub leases: Leases,

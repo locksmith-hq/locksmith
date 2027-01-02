@@ -3,9 +3,9 @@
 //! The upstream credential is read from the vault per request and only ever goes to the
 //! forwarder's upstream leg.
 
-use crate::{Actor, Daemon, deny_response, deny_rule, err, now, rec};
+use crate::{Actor, Daemon, deny_response, deny_rule, err, now, rec, tcp_actor};
 use ls_ipc::{ErrorCode, Response};
-use ls_platform::proc::{Peer, ProcId};
+use ls_platform::proc::Peer;
 use ls_proxy::{Authority, Deny, Grant, Route, github};
 use ls_redact::binding::{Binding, parse};
 use std::collections::HashMap;
@@ -102,6 +102,9 @@ pub fn hosts() -> Vec<String> {
 fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
+
+/// What the audit log calls a process that reached this relay.
+const CLIENT: &str = "git";
 
 /// The include file: rewrites for https, scp-style ssh and `ssh://` remotes, and a credential
 /// helper scoped to the forwarder that resets any other helper (so no keychain stores or serves
@@ -344,22 +347,6 @@ pub fn info(d: &Daemon) -> Response {
 /// The forwarder's view of the daemon.
 pub struct Gate(pub Arc<Daemon>);
 
-fn deny(status: u16, m: impl Into<String>) -> Deny {
-    Deny {
-        status,
-        message: m.into(),
-    }
-}
-
-fn tcp_actor(p: ProcId) -> Actor {
-    Actor {
-        pid: p.pid,
-        start: p.start,
-        exe: "(git over loopback TCP)".into(),
-        exe_hash: String::new(),
-    }
-}
-
 impl Authority for Gate {
     fn authorize(
         &self,
@@ -370,13 +357,19 @@ impl Authority for Gate {
     ) -> Result<Grant, Deny> {
         let d = &self.0;
         let Some(token) = token else {
-            return Err(deny(401, "Locksmith forwarder: authentication required"));
+            return Err(Deny::new(
+                401,
+                "Locksmith forwarder: authentication required",
+            ));
         };
         let target = norm(&route.host, &route.repo);
         let (lease, project, env, key, protected, allowed_here) = {
             let toks = d.git.tokens.lock().unwrap_or_else(|e| e.into_inner());
             let Some(k) = toks.get(token) else {
-                return Err(deny(401, "unknown or expired Locksmith forwarder token"));
+                return Err(Deny::new(
+                    401,
+                    "unknown or expired Locksmith forwarder token",
+                ));
             };
             (
                 k.lease.clone(),
@@ -404,24 +397,24 @@ impl Authority for Gate {
             Ok(o) if !o.is_empty() => o,
             _ => {
                 block(&mut st, &d.me, "git_peer_unknown");
-                return Err(deny(
+                return Err(Deny::new(
                     403,
                     "Locksmith could not identify the process using the forwarder",
                 ));
             }
         };
-        let actor = tcp_actor(owners[0]);
+        let actor = tcp_actor(owners[0], CLIENT);
         // Every process holding the client socket must be inside this token's live session.
         for o in &owners {
             match st.leases.authorize(*o, "git", &project, &env, t) {
                 Ok(l) if l.id == lease => {}
                 Ok(_) => {
-                    block(&mut st, &tcp_actor(*o), "git_other_session");
-                    return Err(deny(403, "forwarder token belongs to another session"));
+                    block(&mut st, &tcp_actor(*o, CLIENT), "git_other_session");
+                    return Err(Deny::new(403, "forwarder token belongs to another session"));
                 }
                 Err(den) => {
-                    block(&mut st, &tcp_actor(*o), &deny_rule(&den));
-                    return Err(deny(
+                    block(&mut st, &tcp_actor(*o, CLIENT), &deny_rule(&den));
+                    return Err(Deny::new(
                         403,
                         format!("Locksmith refused the Git request: {den}"),
                     ));
@@ -430,7 +423,7 @@ impl Authority for Gate {
         }
         if !allowed_here {
             block(&mut st, &actor, "git_repo_not_allowed");
-            return Err(deny(
+            return Err(Deny::new(
                 403,
                 format!("{target} is not in this session's Git allowlist"),
             ));
@@ -438,13 +431,13 @@ impl Authority for Gate {
         let secret = match &st.vault {
             None => {
                 block(&mut st, &actor, "vault_locked");
-                return Err(deny(403, "Locksmith vault is locked"));
+                return Err(Deny::new(403, "Locksmith vault is locked"));
             }
             Some(v) => match v.get_secret(&project, &env, &key) {
                 Ok(s) => Zeroizing::new(s.expose().to_vec()),
                 Err(_) => {
                     block(&mut st, &actor, "git_credential_missing");
-                    return Err(deny(
+                    return Err(Deny::new(
                         403,
                         format!(
                             "vault key {key} for {} is missing in {project}/{env}",
@@ -462,7 +455,7 @@ impl Authority for Gate {
             "ALLOW",
             Some(lease.clone()),
         )) {
-            return Err(deny(500, e));
+            return Err(Deny::new(500, e));
         }
         drop(st); // minting an App token is a network call
         let header = github::parse_credential(&secret)
@@ -474,7 +467,7 @@ impl Authority for Gate {
                 }
                 github::upstream_header(&c, &d.git.cache, &route.repo, now())
             })
-            .map_err(|e| deny(502, format!("upstream credential for {}: {e}", route.host)))?;
+            .map_err(|e| Deny::new(502, format!("upstream credential for {}: {e}", route.host)))?;
         d.git
             .actors
             .lock()

@@ -1,11 +1,11 @@
 //! Writes secret values to a workspace, each encrypted here for its environment, as the console does in the browser:
 //! the server stores ciphertext and never sees a value or a data key.
 
+use crate::fail;
 use crate::server_cmd::{Api, text};
 use crate::{Fail, user_login};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use ls_core::ExitCode;
 use ls_crypto::SecretBytes;
 use ls_envelope::{EnvelopeError, KeyId, SealKey, SealTarget, SealedWrite, seal_for_environment};
 use reqwest::Method;
@@ -14,10 +14,6 @@ use serde_json::json;
 
 /// The largest value the API takes, whose limit is on the encrypted one in base64.
 pub const MAX_VALUE: usize = 74_000;
-
-fn fail(msg: impl Into<String>) -> Fail {
-    Fail(ExitCode::Failure, msg.into())
-}
 
 fn unexpected() -> Fail {
     fail("the server's answer about the environment's key could not be read; nothing was sent")

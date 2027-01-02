@@ -52,7 +52,6 @@ use crate::plans::{self, Counted};
 use crate::problem::{ApiError, Kind, Problem};
 use crate::public_id::Kind as PublicKind;
 
-const MAX_STATE: usize = 1024;
 const MAX_SECRET_IDS: usize = 200;
 const MAX_REFRESH_TOKEN: usize = 256;
 
@@ -315,22 +314,13 @@ struct Approval {
 }
 
 fn approval(input: AuthorizeRequest) -> Result<Approval, ApiError> {
-    let client =
-        clients::decode(&input.client_id).ok_or_else(|| ApiError::validation("unknown client"))?;
-    if input.redirect_uri.len() > 2048 || !clients::redirect_allowed(&client, &input.redirect_uri) {
-        return Err(ApiError::validation(
-            "redirect_uri is not registered for this client",
-        ));
-    }
-    let redirect = Url::parse(&input.redirect_uri)
-        .map_err(|_| ApiError::validation("redirect_uri is not registered for this client"))?;
-    let method = input.code_challenge_method.as_deref().unwrap_or("S256");
-    if method != "S256" || !clients::is_challenge(&input.code_challenge) {
-        return Err(ApiError::validation("a S256 code_challenge is required"));
-    }
-    if input.state.as_ref().is_some_and(|s| s.len() > MAX_STATE) {
-        return Err(ApiError::validation("state is too long"));
-    }
+    let (client, redirect) = clients::check_request(&clients::SignInRequest {
+        client_id: &input.client_id,
+        redirect_uri: &input.redirect_uri,
+        code_challenge: &input.code_challenge,
+        code_challenge_method: input.code_challenge_method.as_deref(),
+        state: input.state.as_deref(),
+    })?;
     let secret_ids = match input.secret_ids {
         None => None,
         Some(ids) if ids.len() > MAX_SECRET_IDS => {
@@ -403,25 +393,6 @@ pub(super) async fn free_name(c: &mut PgConnection, base: &str) -> Result<String
         }
         n += 1;
     }
-}
-
-/// The client's redirect URI with the code, the state and the issuer (RFC 9207).
-fn redirect_back(mut back: Url, code: &SecretString, state: Option<&str>, issuer: &str) -> String {
-    let kept: Vec<(String, String)> = back
-        .query_pairs()
-        .filter(|(name, _)| !matches!(name.as_ref(), "code" | "state" | "iss"))
-        .map(|(name, value)| (name.into_owned(), value.into_owned()))
-        .collect();
-    {
-        let mut query = back.query_pairs_mut();
-        query.clear().extend_pairs(kept);
-        query.append_pair("code", code.expose_secret());
-        if let Some(state) = state {
-            query.append_pair("state", state);
-        }
-        query.append_pair("iss", issuer);
-    }
-    back.into()
 }
 
 /// The Connect page's Allow: makes the client's agent, grants it secrets and returns where to
@@ -578,7 +549,7 @@ pub async fn authorize(
         .await?;
     tracing::info!(agent_id = %agent_id, granted, "MCP client approved");
     let result = AuthorizeResult {
-        redirect_to: redirect_back(redirect, &code, state_param.as_deref(), &issuer),
+        redirect_to: clients::redirect_back(redirect, &code, state_param.as_deref(), &issuer),
         agent: ConnectedAgent { id: agent_id, name },
         granted,
     };

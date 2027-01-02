@@ -278,7 +278,7 @@ fn names(asked: Option<Vec<String>>) -> Result<Option<Vec<String>>, ApiError> {
     Ok(Some(asked))
 }
 
-fn try_again() -> ApiError {
+pub(super) fn try_again() -> ApiError {
     ApiError::new(
         Kind::Unavailable,
         "Locksmith could not prepare these secrets. Try again.",

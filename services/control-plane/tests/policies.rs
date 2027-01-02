@@ -7,10 +7,10 @@ mod common;
 use axum::http::StatusCode;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use common::people::World;
+use common::people::{World, id, sorted};
 use ls_control_plane::agent_token::AgentTokenSigner;
 use ls_control_plane::app::{AgentOAuth, AppState};
-use serde_json::{Value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -42,10 +42,6 @@ struct Team {
     prod_env: Uuid,
     dev_key: Uuid,
     prod_key: Uuid,
-}
-
-fn id(v: &Value) -> Uuid {
-    v["id"].as_str().unwrap().parse().unwrap()
 }
 
 impl Team {
@@ -207,11 +203,6 @@ impl Team {
                 .collect(),
         )
     }
-}
-
-fn sorted(mut ids: Vec<Uuid>) -> Vec<Uuid> {
-    ids.sort();
-    ids
 }
 
 #[tokio::test]

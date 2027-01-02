@@ -4,6 +4,7 @@
 
 mod common;
 
+use common::mail::Outbox;
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
@@ -12,7 +13,7 @@ use ls_control_plane::app::AgentOAuth;
 use ls_control_plane::db::sql::Row as _;
 use ls_control_plane::install::SingleWorkspace;
 use ls_control_plane::issuer_admin::{IssuerAdmin, IssuerAdminConfig};
-use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
+use ls_control_plane::notify::mailer::{Mailer, OutboundMail};
 use serde_json::{Value, json};
 use uuid::Uuid;
 use wiremock::matchers::{method, path, path_regex};
@@ -23,22 +24,6 @@ const ISSUER: &str = "https://id.example.test/realms/acme";
 const SETUP: &str = "/v1/setup";
 const RESET: &str = "/v1/password-reset";
 const REQUEST: &str = "/v1/password-reset/request";
-
-#[derive(Default)]
-struct Outbox(Mutex<Vec<OutboundMail>>);
-
-impl Mailer for Outbox {
-    fn kind(&self) -> &'static str {
-        "test"
-    }
-
-    fn send<'a>(&'a self, mail: &'a OutboundMail) -> MailFuture<'a> {
-        Box::pin(async move {
-            self.0.lock().unwrap().push(mail.clone());
-            Ok(())
-        })
-    }
-}
 
 impl Outbox {
     fn sent(&self) -> Vec<OutboundMail> {

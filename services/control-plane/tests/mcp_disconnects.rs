@@ -8,6 +8,7 @@
 
 mod common;
 
+use common::mcp::told;
 use std::sync::Arc;
 
 use axum::http::StatusCode;
@@ -16,21 +17,6 @@ use common::people::World;
 use ls_control_plane::db::sql;
 use serde_json::{Value, json};
 use uuid::Uuid;
-
-async fn told(w: &World, who: &str, org: Uuid, kind: &str) -> Vec<Value> {
-    let page = as_in(w, who, org)
-        .get("/v1/notifications")
-        .await
-        .expect(StatusCode::OK)
-        .body;
-    page["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|i| i["kind"] == kind)
-        .cloned()
-        .collect()
-}
 
 /// What the gateway sends on `server` for `agent`: `failures` calls that could not reach it (the last for
 /// `reason`) and `successes` that worked.

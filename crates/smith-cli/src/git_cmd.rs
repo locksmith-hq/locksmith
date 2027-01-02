@@ -2,6 +2,7 @@
 //! through the daemon's loopback forwarder; this side only edits Git config and asks the daemon
 //! for a session-scoped forwarder token. The upstream credential never passes through here.
 
+use crate::fail_with;
 use crate::session::{call, connect, exit_of};
 use crate::{Fail, binding, session};
 use clap::{Args, Subcommand};
@@ -45,15 +46,11 @@ pub struct Scope {
     gateway: Option<String>,
 }
 
-fn fail(c: ExitCode, m: impl Into<String>) -> Fail {
-    Fail(c, m.into())
-}
-
 fn git(args: &[&str]) -> Result<std::process::Output, Fail> {
     Command::new("git")
         .args(args)
         .output()
-        .map_err(|e| fail(ExitCode::Failure, format!("cannot run git: {e}")))
+        .map_err(|e| fail_with(ExitCode::Failure, format!("cannot run git: {e}")))
 }
 
 fn in_repo() -> bool {
@@ -65,7 +62,7 @@ fn scope_flag(s: &Scope) -> Result<&'static str, Fail> {
         return Ok("--global");
     }
     if s.repo && !in_repo() {
-        return Err(fail(ExitCode::Usage, "--repo needs a Git repository"));
+        return Err(fail_with(ExitCode::Usage, "--repo needs a Git repository"));
     }
     Ok(if in_repo() { "--local" } else { "--global" })
 }
@@ -79,8 +76,8 @@ fn info() -> Result<(u16, PathBuf, Vec<String>), Fail> {
             include,
             hosts,
         } => Ok((port, include, hosts)),
-        Response::Error { code, message } => Err(fail(exit_of(code), message)),
-        _ => Err(fail(ExitCode::Failure, "unexpected daemon reply")),
+        Response::Error { code, message } => Err(fail_with(exit_of(code), message)),
+        _ => Err(fail_with(ExitCode::Failure, "unexpected daemon reply")),
     }
 }
 
@@ -99,7 +96,7 @@ fn host_name(raw: &str) -> Result<String, Fail> {
         && h.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b".-:".contains(&b));
     ok.then_some(())
-        .ok_or_else(|| fail(ExitCode::Usage, format!("invalid host {h:?}")))?;
+        .ok_or_else(|| fail_with(ExitCode::Usage, format!("invalid host {h:?}")))?;
     Ok(h)
 }
 
@@ -109,18 +106,18 @@ fn add_hosts(hosts: &[String]) -> Result<(), Fail> {
     }
     let dir = ls_core::config_dir().join("git");
     ls_platform::fs::ensure_private_dir(&dir)
-        .map_err(|e| fail(ExitCode::Failure, e.to_string()))?;
+        .map_err(|e| fail_with(ExitCode::Failure, e.to_string()))?;
     let path = dir.join("hosts");
     let have = std::fs::read_to_string(&path).unwrap_or_default();
     let mut f = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&path)
-        .map_err(|e| fail(ExitCode::Failure, e.to_string()))?;
+        .map_err(|e| fail_with(ExitCode::Failure, e.to_string()))?;
     for h in hosts {
         let h = host_name(h)?;
         if !have.lines().any(|l| l.trim() == h) {
-            writeln!(f, "{h}").map_err(|e| fail(ExitCode::Failure, e.to_string()))?;
+            writeln!(f, "{h}").map_err(|e| fail_with(ExitCode::Failure, e.to_string()))?;
         }
     }
     Ok(())
@@ -137,7 +134,7 @@ pub fn run(json: bool, cmd: GitCmd) -> Result<ExitCode, Fail> {
             if !installed(flag, &include) {
                 let o = git(&["config", flag, "--add", "include.path", &inc])?;
                 if !o.status.success() {
-                    return Err(fail(
+                    return Err(fail_with(
                         ExitCode::Failure,
                         String::from_utf8_lossy(&o.stderr).trim().to_string(),
                     ));
@@ -261,18 +258,19 @@ pub fn gateway_gitconfig(gateway: &str, hosts: &[String]) -> String {
 fn gateway_setup(json: bool, s: &Scope) -> Result<ExitCode, Fail> {
     let flag = scope_flag(s)?;
     let gateway = ls_connector::parse_endpoint(s.gateway.as_deref().unwrap_or_default())
-        .map_err(|e| fail(ExitCode::Usage, e.to_string()))?;
+        .map_err(|e| fail_with(ExitCode::Usage, e.to_string()))?;
     let hosts = gateway_hosts(&s.host)?;
     let include = gateway_include_path();
     let dir = include.parent().unwrap_or(Path::new("."));
-    ls_platform::fs::ensure_private_dir(dir).map_err(|e| fail(ExitCode::Failure, e.to_string()))?;
+    ls_platform::fs::ensure_private_dir(dir)
+        .map_err(|e| fail_with(ExitCode::Failure, e.to_string()))?;
     std::fs::write(&include, gateway_gitconfig(&gateway, &hosts))
-        .map_err(|e| fail(ExitCode::Failure, e.to_string()))?;
+        .map_err(|e| fail_with(ExitCode::Failure, e.to_string()))?;
     if !installed(flag, &include) {
         let inc = include.display().to_string();
         let o = git(&["config", flag, "--add", "include.path", &inc])?;
         if !o.status.success() {
-            return Err(fail(
+            return Err(fail_with(
                 ExitCode::Failure,
                 String::from_utf8_lossy(&o.stderr).trim().to_string(),
             ));
@@ -317,17 +315,17 @@ fn gateway_credential(op: &str) -> Result<ExitCode, Fail> {
     }
     // Consume Git's request; the answer does not depend on it.
     for l in std::io::stdin().lock().lines() {
-        if l.map_err(|e| fail(ExitCode::Failure, e.to_string()))?
+        if l.map_err(|e| fail_with(ExitCode::Failure, e.to_string()))?
             .is_empty()
         {
             break;
         }
     }
-    let st =
-        ls_connector::State::load_fresh().map_err(|e| fail(ExitCode::Failure, e.to_string()))?;
+    let st = ls_connector::State::load_fresh()
+        .map_err(|e| fail_with(ExitCode::Failure, e.to_string()))?;
     let mut out = std::io::stdout().lock();
     out.write_all(st.git_credential_lines().as_bytes())
-        .map_err(|e| fail(ExitCode::Failure, e.to_string()))?;
+        .map_err(|e| fail_with(ExitCode::Failure, e.to_string()))?;
     Ok(ExitCode::Ok)
 }
 
@@ -383,7 +381,7 @@ fn credential(op: &str) -> Result<ExitCode, Fail> {
     }
     let mut path = None;
     for l in std::io::stdin().lock().lines() {
-        let l = l.map_err(|e| fail(ExitCode::Failure, e.to_string()))?;
+        let l = l.map_err(|e| fail_with(ExitCode::Failure, e.to_string()))?;
         if l.is_empty() {
             break;
         }
@@ -398,12 +396,12 @@ fn credential(op: &str) -> Result<ExitCode, Fail> {
         .and_then(|p| p.split_once('/'))
         .map(|(h, r)| (h.to_string(), r.trim_end_matches(".git").to_string()))
     else {
-        return Err(fail(
+        return Err(fail_with(
             ExitCode::Usage,
             "Locksmith credential helper: no forwarder path (is useHttpPath set?)",
         ));
     };
-    let cwd = std::env::current_dir().map_err(|e| fail(ExitCode::Failure, e.to_string()))?;
+    let cwd = std::env::current_dir().map_err(|e| fail_with(ExitCode::Failure, e.to_string()))?;
     let binding = match binding::find(&cwd) {
         Some(p) => Some(binding::load(&p)?.1),
         None => None,
@@ -420,8 +418,8 @@ fn credential(op: &str) -> Result<ExitCode, Fail> {
             println!("username={username}\npassword={token}");
             Ok(ExitCode::Ok)
         }
-        Response::Error { code, message } => Err(fail(exit_of(code), message)),
-        _ => Err(fail(ExitCode::Failure, "unexpected daemon reply")),
+        Response::Error { code, message } => Err(fail_with(exit_of(code), message)),
+        _ => Err(fail_with(ExitCode::Failure, "unexpected daemon reply")),
     }
 }
 

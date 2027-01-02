@@ -1,10 +1,10 @@
 //! `smith mcp bridge <name>` (m2-mcp-gateway task 6.2) against a mock control plane and gateway.
 mod common;
 
+use common::{Home, text};
 use std::io::Write;
 use std::process::Output;
 
-use common::Home;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -26,14 +26,6 @@ async fn run(home: &Home, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> O
     })
     .await
     .unwrap()
-}
-
-fn text(o: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&o.stdout),
-        String::from_utf8_lossy(&o.stderr)
-    )
 }
 
 /// Log in against a mock control plane; the token lives `expires_in` seconds.

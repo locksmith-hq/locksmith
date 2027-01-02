@@ -2,11 +2,11 @@
 
 mod common;
 
+use common::people::{Reply, World, detail, id};
 use std::sync::Arc;
 
 use axum::http::StatusCode;
 use common::mcp::{FakeCheck, ManagedAccess};
-use common::people::{Reply, World};
 use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::authz::Permission;
 use ls_control_plane::authz::roles::RoleSource;
@@ -223,14 +223,6 @@ impl Shop {
             .map(|i| (i["kind"].as_str().unwrap().to_owned(), i.to_string()))
             .collect()
     }
-}
-
-fn id(v: &Value) -> Uuid {
-    v["id"].as_str().unwrap().parse().unwrap()
-}
-
-fn detail(r: &Reply) -> &str {
-    r.body["detail"].as_str().unwrap_or_default()
 }
 
 #[tokio::test]

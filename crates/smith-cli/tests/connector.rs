@@ -1,10 +1,10 @@
 //! `smith login --agent`, `smith grants`, `smith relay` against a mock control plane and gateway.
 mod common;
 
+use common::{Home, text};
 use std::io::Write;
 use std::process::Output;
 
-use common::Home;
 use wiremock::matchers::{body_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -30,14 +30,6 @@ async fn smith(home: &Home, args: &[&str], stdin: &str, env: &[(&str, &str)]) ->
 }
 
 const ENROLL_ENV: &str = "LOCKSMITH_ENROLLMENT_SECRET";
-
-fn text(o: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&o.stdout),
-        String::from_utf8_lossy(&o.stderr)
-    )
-}
 
 async fn token_server(expires_in: u64) -> MockServer {
     let cp = MockServer::start().await;

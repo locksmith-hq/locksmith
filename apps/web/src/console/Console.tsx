@@ -44,7 +44,7 @@ import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { SecretUsages } from "./secret-usages";
 import { McpAttention } from "./mcp-attention";
 import { Dropdown, Option } from "../Dropdown";
-import { localZone, setTimeZonePref, useTimeZonePref } from "./time";
+import { localZone, plural, setTimeZonePref, useTimeZonePref } from "./time";
 import { usePaging } from "./pages/kms-parts";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -238,7 +238,6 @@ const LiveIntegrations = whenShown(() => import("./pages/integrations").then((m)
 const GiveAccess = whenShown(() => import("./Grants").then((m) => m.GiveAccess), null);
 const Grants = whenShown(() => import("./Grants").then((m) => m.Grants));
 
-const plural = (n: number, w: string) => `${n} ${n === 1 ? w : `${w}s`}`;
 const until = (ts: number | null) =>
   ts === null
     ? "no expiry"
@@ -4064,6 +4063,21 @@ function Project({
     );
   };
 
+  /** Lists a secret another form just made, opens it, and says what to do next. */
+  const showAdded = (
+    name: string,
+    newId: string | undefined,
+    kind: Pick<Secret, "version" | "cloudRole">,
+    description: string,
+  ) => {
+    const sid = newId ?? `sec_new_${db.secrets.length}`;
+    const made = { id: sid, project: id, env, name, updated: NOW, lastUsed: null, ...kind };
+    db.setSecrets((ss) => [{ ...made, grants: [] }, ...ss]);
+    setQ("");
+    setOpen(sid);
+    toast.success(`Added ${name}`, { description });
+  };
+
   return (
     <section>
       <Head
@@ -4218,24 +4232,8 @@ function Project({
           taken={names}
           onClose={() => setAddingRole(false)}
           onAdded={(name, newId) => {
-            const sid = newId ?? `sec_new_${db.secrets.length}`;
-            const made = {
-              id: sid,
-              project: id,
-              env,
-              name,
-              version: 0,
-              updated: NOW,
-              lastUsed: null,
-              cloudRole: true,
-            };
-            db.setSecrets((ss) => [{ ...made, grants: [] }, ...ss]);
             setAddingRole(false);
-            setQ("");
-            setOpen(sid);
-            toast.success(`Added ${name}`, {
-              description: "Now set up your cloud to trust Locksmith.",
-            });
+            showAdded(name, newId, { version: 0, cloudRole: true }, "Now set up your cloud to trust Locksmith.");
           }}
         />
       )}
@@ -4246,25 +4244,13 @@ function Project({
           taken={names}
           onClose={() => setAddingServer(false)}
           onAdded={(name, newId, waits) => {
-            const sid = newId ?? `sec_new_${db.secrets.length}`;
-            const made = {
-              id: sid,
-              project: id,
-              env,
-              name,
-              version: waits ? 0 : 1,
-              updated: NOW,
-              lastUsed: null,
-            };
-            db.setSecrets((ss) => [{ ...made, grants: [] }, ...ss]);
             setAddingServer(false);
-            setQ("");
-            setOpen(sid);
-            toast.success(`Added ${name}`, {
-              description: waits
-                ? "Its key waits for approval. Then give agents access to it."
-                : "Now give agents access to it.",
-            });
+            showAdded(
+              name,
+              newId,
+              { version: waits ? 0 : 1 },
+              waits ? "Its key waits for approval. Then give agents access to it." : "Now give agents access to it.",
+            );
           }}
         />
       )}
@@ -4275,25 +4261,15 @@ function Project({
           taken={names}
           onClose={() => setAddingDatabase(false)}
           onAdded={(name, newId, waits) => {
-            const sid = newId ?? `sec_new_${db.secrets.length}`;
-            const made = {
-              id: sid,
-              project: id,
-              env,
-              name,
-              version: waits ? 0 : 1,
-              updated: NOW,
-              lastUsed: null,
-            };
-            db.setSecrets((ss) => [{ ...made, grants: [] }, ...ss]);
             setAddingDatabase(false);
-            setQ("");
-            setOpen(sid);
-            toast.success(`Added ${name}`, {
-              description: waits
+            showAdded(
+              name,
+              newId,
+              { version: waits ? 0 : 1 },
+              waits
                 ? "Its password waits for approval. Then give agents access to it."
                 : "Now give agents access to it.",
-            });
+            );
           }}
         />
       )}

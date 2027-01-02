@@ -2,6 +2,7 @@
 // docs/design/email-codes-and-sign-in-rules.md). The API asks for it when a workspace requires it or the user turned
 // it on for themselves. Shown as a page between sign-in and the console, and as a dialog when a change in the console
 // needs this sign-in proven first. Also the page for a workspace that does not accept how the user signed in.
+import { errorText } from "./words";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
@@ -68,8 +69,6 @@ export const stepUpApi = (send: Send): CodeApi => ({
   verify: (code) => send("POST", "/v1/me/sign-in-code/verify", { code }) as Promise<CodeStatus>,
 });
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
 /** Seconds until `at`, at least 0. */
 const secondsTo = (at?: string | null) => (at ? Math.max(0, Math.ceil((Date.parse(at) - Date.now()) / 1000)) : 0);
 
@@ -117,7 +116,7 @@ export function EmailCodeForm({ api, done }: { api: CodeApi; done: () => void })
         setWait(secondsTo(s.send_after));
         if (s.proven) done();
       })
-      .catch((e: unknown) => setProblem(message(e)))
+      .catch((e: unknown) => setProblem(errorText(e)))
       .finally(() => {
         sending.current = false;
         setBusy(false);
@@ -137,7 +136,7 @@ export function EmailCodeForm({ api, done }: { api: CodeApi; done: () => void })
         if (s.code_expires_at && secondsTo(s.code_expires_at) > 60) return setWait(secondsTo(s.send_after));
         sendCode();
       })
-      .catch((e: unknown) => setProblem(message(e)));
+      .catch((e: unknown) => setProblem(errorText(e)));
   }, []);
 
   useEffect(() => {
@@ -162,7 +161,7 @@ export function EmailCodeForm({ api, done }: { api: CodeApi; done: () => void })
       })
       .catch((e: unknown) => {
         setCode("");
-        setProblem(message(e));
+        setProblem(errorText(e));
       })
       .finally(() => setBusy(false));
   };

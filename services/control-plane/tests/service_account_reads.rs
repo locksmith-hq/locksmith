@@ -4,13 +4,14 @@
 
 mod common;
 
+use common::jwt::signer;
 use std::sync::{Arc, Mutex};
 
 use axum::http::{Method, StatusCode};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use common::people::{Reply, World};
-use ls_control_plane::agent_token::{AgentTokenSigner, ServiceGrant, key_fingerprint};
+use ls_control_plane::agent_token::{ServiceGrant, key_fingerprint};
 use ls_control_plane::app::AgentOAuth;
 use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::public_id::to_ref;
@@ -20,17 +21,12 @@ use secrecy::{ExposeSecret as _, SecretString};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 const URL: &str = "/v1/service-accounts";
 const READ: &str = "/v1/service-account-reads";
 const KEY_TOKENS: &str = "/v1/service-account-tokens/api-key";
 const CONFIRM: &str = "/internal/v1/service-account-reads/confirm";
 const GATEWAY: &str = "test-only-gateway-service-token-0123456789";
-
-fn signer() -> AgentTokenSigner {
-    AgentTokenSigner::from_seed(Zeroizing::new([0x5a; 32])).unwrap()
-}
 
 fn public_key(seed: u8) -> Vec<u8> {
     vec![seed; 1216]

@@ -4,32 +4,16 @@
 
 mod common;
 
-use std::sync::{Arc, Mutex};
+use common::mail::Outbox;
+use std::sync::Arc;
 
 use axum::http::StatusCode;
 use common::people::World;
 use ls_control_plane::app::AgentOAuth;
-use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
+use ls_control_plane::notify::mailer::Mailer;
 use serde_json::json;
 
 const INVITES: &str = "/v1/orgs/current/invites";
-
-/// A mailer that keeps what it was given.
-#[derive(Default)]
-struct Outbox(Mutex<Vec<OutboundMail>>);
-
-impl Mailer for Outbox {
-    fn kind(&self) -> &'static str {
-        "test"
-    }
-
-    fn send<'a>(&'a self, mail: &'a OutboundMail) -> MailFuture<'a> {
-        Box::pin(async move {
-            self.0.lock().unwrap().push(mail.clone());
-            Ok(())
-        })
-    }
-}
 
 #[tokio::test]
 async fn one_person_owns_at_most_the_capped_number_of_workspaces() {

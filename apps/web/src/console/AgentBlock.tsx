@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { localDay, localTime, localWeekday, sameShownDay } from "./time";
+import { dayField, localDay, localTime, localWeekday, sameShownDay } from "./time";
 import { Ban, ChevronDown } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
@@ -60,9 +60,6 @@ export function blockedUntil(block: NonNullable<Block>): string {
   return `until ${localDay(d)}, ${time}`;
 }
 
-const pad = (n: number) => String(n).padStart(2, "0");
-const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-
 /**
  * The parts of blocking, for any menu: `items` (the lengths, a date and time, until unblocked) go inside a
  * DropdownMenuContent or DropdownMenuSubContent, and `dialogs` (the confirmation and the date picker) go beside the
@@ -87,7 +84,7 @@ export function useAgentBlock({
   const [asking, setAsking] = useState<{ ms: number | null; words: string } | null>(null);
   const [custom, setCustom] = useState(false);
   const tomorrow = new Date(Date.now() + 24 * HOUR);
-  const [day, setDay] = useState(ymd(tomorrow));
+  const [day, setDay] = useState(dayField(tomorrow));
   const [time, setTime] = useState("09:00");
   const at = new Date(`${day}T${time || "00:00"}`);
   const late = new Date(Date.now() + MAX_DAYS * 24 * HOUR);
@@ -99,7 +96,7 @@ export function useAgentBlock({
         ? `At most a year away. For longer, block ${person ? "them" : "it"} until you unblock ${person ? "them" : "it"}.`
         : "";
   const openCustom = () => {
-    setDay(ymd(tomorrow));
+    setDay(dayField(tomorrow));
     setTime("09:00");
     setCustom(true);
   };
@@ -179,8 +176,8 @@ export function useAgentBlock({
                 label="Day"
                 required
                 value={day}
-                min={ymd(new Date())}
-                max={ymd(late)}
+                min={dayField(new Date())}
+                max={dayField(late)}
                 presets={[1, 3, 7, 30]}
                 onChange={setDay}
               />

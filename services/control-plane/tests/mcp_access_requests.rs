@@ -2,11 +2,11 @@
 
 mod common;
 
+use common::people::{Reply, World, detail, id};
 use std::sync::Arc;
 
 use axum::http::StatusCode;
 use common::mcp::*;
-use common::people::{Reply, World};
 use ls_control_plane::notify::fanout;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -154,14 +154,6 @@ impl Desk {
             .map(|i| i["title"].as_str().unwrap().to_owned())
             .collect()
     }
-}
-
-fn id(v: &Value) -> Uuid {
-    v["id"].as_str().unwrap().parse().unwrap()
-}
-
-fn detail(r: &Reply) -> &str {
-    r.body["detail"].as_str().unwrap_or_default()
 }
 
 fn names(tools: &[&str]) -> Option<Vec<String>> {

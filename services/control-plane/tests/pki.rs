@@ -4,6 +4,7 @@
 
 mod common;
 
+use common::people::{World, new_org};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
@@ -11,7 +12,6 @@ use std::time::SystemTime;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use common::people::World;
 use http_body_util::BodyExt as _;
 use ls_control_plane::app::AppState;
 use ls_control_plane::auth::{OrgBinding, ServiceToken};
@@ -135,15 +135,6 @@ struct Setup {
     state: AppState,
     org: Uuid,
     other: Uuid,
-}
-
-async fn new_org(w: &World, name: &str) -> Uuid {
-    let r = w
-        .anonymous()
-        .post("/v1/orgs", json!({ "name": name }))
-        .await;
-    w.internal_id(r.expect(StatusCode::CREATED).body["id"].as_str().unwrap())
-        .await
 }
 
 async fn setup(name: &str) -> Setup {

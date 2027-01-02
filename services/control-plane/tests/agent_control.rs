@@ -4,7 +4,7 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::people::World;
+use common::people::{World, events};
 use ls_control_plane::db::sql;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -98,21 +98,6 @@ fn sorted(ids: &[Uuid]) -> Vec<String> {
 
 fn time(v: &Value) -> OffsetDateTime {
     OffsetDateTime::parse(v.as_str().unwrap(), &Rfc3339).unwrap()
-}
-
-/// The org's ledger as `(kind, actor, target, attrs)` without the type tags of the attributes.
-async fn events(w: &World, org: Uuid) -> Vec<(String, String, Option<String>, Value)> {
-    let ledger = w.ledger(org).await.into_iter();
-    ledger
-        .map(|(kind, actor, target, attrs)| {
-            let stored: serde_json::Map<String, Value> = serde_json::from_str(&attrs).unwrap();
-            let plain = stored.into_iter().map(|(name, tagged)| {
-                let value = tagged.as_object().and_then(|o| o.values().next().cloned());
-                (name, value.unwrap())
-            });
-            (kind, actor, target, Value::Object(plain.collect()))
-        })
-        .collect()
 }
 
 #[tokio::test]

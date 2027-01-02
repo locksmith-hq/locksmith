@@ -1005,6 +1005,20 @@ async fn name_approval(
     Ok(())
 }
 
+/// `201` with the event just recorded, or `200` with the one already there for this attempt.
+fn recorded_once(
+    once: crate::audit::Once,
+) -> Result<(StatusCode, ls_audit::pg::Appended), ApiError> {
+    match once {
+        crate::audit::Once::Appended(a) => Ok((StatusCode::CREATED, a)),
+        crate::audit::Once::Existing(a) => Ok((StatusCode::OK, a)),
+        crate::audit::Once::Conflict => Err(ApiError::new(
+            Kind::Conflict,
+            "a different outcome is already recorded for this attempt",
+        )),
+    }
+}
+
 /// An AWS region code: lowercase letters, digits and inner hyphens.
 fn valid_region(r: &str) -> bool {
     !r.is_empty()
@@ -1334,16 +1348,7 @@ pub async fn append_event(
         })
         .await
         .map_err(ApiError::from)?;
-    let (status, a) = match appended {
-        crate::audit::Once::Appended(a) => (StatusCode::CREATED, a),
-        crate::audit::Once::Existing(a) => (StatusCode::OK, a),
-        crate::audit::Once::Conflict => {
-            return Err(ApiError::new(
-                Kind::Conflict,
-                "a different outcome is already recorded for this attempt",
-            ));
-        }
-    };
+    let (status, a) = recorded_once(appended)?;
     if let Some(secret) = used_secret {
         // Best effort, after the event is in the ledger: a failure here never refuses or slows a relay.
         let marked = state
@@ -2197,16 +2202,7 @@ pub async fn append_mcp_upstream_call(
         })
         .await
         .map_err(ApiError::from)?;
-    let (status, a) = match appended {
-        crate::audit::Once::Appended(a) => (StatusCode::CREATED, a),
-        crate::audit::Once::Existing(a) => (StatusCode::OK, a),
-        crate::audit::Once::Conflict => {
-            return Err(ApiError::new(
-                Kind::Conflict,
-                "a different outcome is already recorded for this attempt",
-            ));
-        }
-    };
+    let (status, a) = recorded_once(appended)?;
     Ok((
         status,
         Json(AppendedEvent {

@@ -48,7 +48,6 @@ use crate::project_access::Access;
 use crate::sync_run::{RunError, RunReport};
 use ls_audit::Actor;
 
-const MAX_NAME_CHARS: usize = 100;
 const MAX_FIELD_CHARS: usize = 2000;
 const MAX_AFFIX_CHARS: usize = 64;
 /// How long the gateway may take to read a run's spec after the run started.
@@ -365,15 +364,6 @@ fn check_credentials(
         }
     }
     Ok(out)
-}
-
-fn check_name(name: &str) -> Result<String, ApiError> {
-    let name = name.trim();
-    if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
-        return Err(ApiError::validation("`name` must be 1 to 100 characters"));
-    }
-    super::validate_visible("name", name)?;
-    Ok(name.to_owned())
 }
 
 /// `404` unless the caller may open the project; `PolicyDenied` unless they manage it.
@@ -888,12 +878,12 @@ pub async fn list_connections(
     ApiPath(project_id): ApiPath<Uuid>,
 ) -> Result<Json<ConnectionList>, ApiError> {
     let access = state.access(org);
-    let (items, truncated) = state
+    let list = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 require_manager(c, &access, project_id).await?;
-                let mut rows = sql::query(AssertSqlSafe(format!(
+                let rows = sql::query(AssertSqlSafe(format!(
                     "SELECT {CONNECTION_COLS} WHERE c.project_id = $1 OR c.all_projects OR EXISTS ( \
                          SELECT 1 FROM integration_connection_projects s \
                          WHERE s.org_id = c.org_id AND s.connection_id = c.id AND s.project_id = $1) \
@@ -903,13 +893,11 @@ pub async fn list_connections(
                 .bind(MAX_LIST + 1)
                 .fetch_all(&mut *c)
                 .await?;
-                let truncated = super::cap(&mut rows, MAX_LIST);
-                let items = rows.iter().map(connection_row).collect::<sql::Result<Vec<_>>>()?;
-                Ok::<_, ApiError>((items, truncated))
+                connection_list(rows)
             })
         })
         .await?;
-    Ok(Json(ConnectionList { items, truncated }))
+    Ok(Json(list))
 }
 
 #[utoipa::path(
@@ -929,26 +917,31 @@ pub async fn list_workspace_connections(
     org: OrgBinding,
 ) -> Result<Json<ConnectionList>, ApiError> {
     org.require(Permission::ConnectionsManage)?;
-    let (items, truncated) = state
+    let list = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let mut rows = sql::query(AssertSqlSafe(format!(
+                let rows = sql::query(AssertSqlSafe(format!(
                     "SELECT {CONNECTION_COLS} ORDER BY lower(c.name), c.id LIMIT $1"
                 )))
                 .bind(MAX_LIST + 1)
                 .fetch_all(&mut *c)
                 .await?;
-                let truncated = super::cap(&mut rows, MAX_LIST);
-                let items = rows
-                    .iter()
-                    .map(connection_row)
-                    .collect::<sql::Result<Vec<_>>>()?;
-                Ok::<_, ApiError>((items, truncated))
+                connection_list(rows)
             })
         })
         .await?;
-    Ok(Json(ConnectionList { items, truncated }))
+    Ok(Json(list))
+}
+
+/// Rows of `CONNECTION_COLS`, read with a limit one over [`MAX_LIST`].
+fn connection_list(mut rows: Vec<sql::PgRow>) -> Result<ConnectionList, ApiError> {
+    let truncated = super::cap(&mut rows, MAX_LIST);
+    let items = rows
+        .iter()
+        .map(connection_row)
+        .collect::<sql::Result<_>>()?;
+    Ok(ConnectionList { items, truncated })
 }
 
 /// The refusal when one who is not a workspace owner or admin asks for a connection of every project.
@@ -1323,7 +1316,7 @@ pub async fn create_connection(
     ApiJson(input): ApiJson<NewConnection>,
 ) -> Result<Response, ApiError> {
     let m = manifest(&input.provider)?;
-    let name = check_name(&input.name)?;
+    let name = super::visible_name(&input.name)?;
     let config = check_plain(&m.config, &input.config, "config")?;
     let creds = check_credentials(&m, &input.auth_method, &input.credentials)?;
     // No sync yet, so no target.
@@ -1663,7 +1656,7 @@ pub async fn update_connection(
                 require_home_manager(c, &access, binder, current.project_id).await?;
                 let m = manifest(&current.provider)?;
                 let name = match &input.name {
-                    Some(n) if n.trim() != current.name => check_name(n)?,
+                    Some(n) if n.trim() != current.name => super::visible_name(n)?,
                     _ => current.name.clone(),
                 };
                 let config = match &input.config {
@@ -2457,7 +2450,7 @@ pub async fn create_sync(
     org: OrgBinding,
     ApiJson(input): ApiJson<NewSync>,
 ) -> Result<Response, ApiError> {
-    let name = check_name(&input.name)?;
+    let name = super::visible_name(&input.name)?;
     let org_id = org.org_id;
     let actor = org.actor();
     let me = org.user;
@@ -2553,7 +2546,7 @@ pub async fn update_sync(
                 require_manager(c, &access, current.project_id).await?;
                 let m = manifest(&current.provider)?;
                 let name = match &input.name {
-                    Some(n) if n.trim() != current.name => check_name(n)?,
+                    Some(n) if n.trim() != current.name => super::visible_name(n)?,
                     _ => current.name.clone(),
                 };
                 let scope = match &input.scope {

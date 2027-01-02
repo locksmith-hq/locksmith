@@ -3,12 +3,12 @@
 
 mod common;
 
+use common::{Pg, sqlstate};
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use common::Pg;
 use ls_control_plane::app::{self, AppState};
 use ls_control_plane::db::sql::PgConnection;
 use ls_control_plane::db::{Database, DbReadiness, PoolSettings, sql};
@@ -86,12 +86,6 @@ fn migration_versions() -> Vec<i64> {
         .collect();
     versions.sort_unstable();
     versions
-}
-
-fn sqlstate(e: &sql::Error) -> Option<String> {
-    e.as_database_error()
-        .and_then(|d| d.code())
-        .map(|c| c.into_owned())
 }
 
 /// Scenario: fresh database, then restart (applies nothing). Tables are owned by

@@ -1,6 +1,7 @@
 //! `smith scan [--staged | --since COMMIT | --history | --transcripts | --job-logs FOLDER | PATH]` (M4 task 3.1). Findings are `path:line: NAME`, with the
 //! commit when commits were read; values are never printed.
 
+use crate::fail;
 use crate::input::Opts;
 use crate::{Fail, scan_history, scan_transcripts, vault_cmds};
 use clap::Args;
@@ -137,10 +138,6 @@ pub(crate) enum Source {
         warned: bool,
     },
     None,
-}
-
-fn fail(msg: String) -> Fail {
-    Fail(ExitCode::Failure, msg)
 }
 
 /// Daemon when it is running and unlocked, else the vault opened directly (prompts unless
@@ -685,7 +682,7 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
                 "--diff-filter=ACMR",
             ],
         )
-        .ok_or_else(|| fail("cannot list staged files (not a git repository?)".into()))?;
+        .ok_or_else(|| fail("cannot list staged files (not a git repository?)"))?;
         for n in nul_list(&names) {
             if let Some(data) = git(&cwd, &["show", &format!(":{n}")]) {
                 found.extend(scan_bytes(&mut src, &ignore, &n, &data));

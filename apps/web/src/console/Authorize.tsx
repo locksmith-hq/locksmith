@@ -6,6 +6,7 @@
 //
 // The app's name in the request is the app's own word, so the page says so and never puts it in the heading; where the
 // person goes back to is a fact, and is shown beside it.
+import { WorkspacePicker } from "./WorkspacePicker";
 import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { AppearanceToggle, useAppearance } from "@locksmith-hq/ui/appearance";
 import { Badge } from "@locksmith-hq/ui/badge";
@@ -309,23 +310,7 @@ export function Authorize({
               <h2 id="where" className="m-0 text-sm font-semibold">
                 Where it may work
               </h2>
-              {orgs.length > 1 && (
-                <label className="flex flex-col gap-1.5 text-sm font-medium">
-                  Workspace
-                  <Select value={org} onValueChange={setOrg}>
-                    <SelectTrigger aria-label="Workspace" className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {orgs.map((o) => (
-                        <SelectItem key={o.id} value={o.id}>
-                          {o.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </label>
-              )}
+              <WorkspacePicker orgs={orgs} value={org} onChange={setOrg} />
               <p className="m-0 text-[13px] text-muted-foreground">
                 Pick the projects and environments it may work in. Projects added later are not included until you
                 authorize them too.

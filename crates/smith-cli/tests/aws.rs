@@ -9,18 +9,14 @@ use common::*;
 use ls_proxy::aws::sigv4::{self, ChunkReader, Request};
 use std::io::{BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, Mutex, Once};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 const REGION: &str = "us-east-1";
 const KEY: &str = "AWS_DEV";
 const ROLE: &str = "arn:aws:iam::123456789012:role/dev";
-
-fn s(b: &[u8]) -> String {
-    String::from_utf8_lossy(b).into_owned()
-}
 
 fn up_key() -> String {
     ["AKIA", "UPSTREAMREALKEY1"].concat()
@@ -46,43 +42,6 @@ macro_rules! need_aws {
             return;
         }
     };
-}
-
-fn bin_dir() -> PathBuf {
-    Path::new(env!("CARGO_BIN_EXE_smith"))
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
-
-fn locksmithd() -> PathBuf {
-    static BUILD: Once = Once::new();
-    let p = bin_dir().join("locksmithd");
-    BUILD.call_once(|| {
-        if !p.exists() {
-            let cargo = std::env::var("CARGO").unwrap_or("cargo".into());
-            assert!(
-                Command::new(cargo)
-                    .args(["build", "-p", "locksmithd"])
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-        }
-    });
-    p
-}
-
-fn wait_for(p: &Path) {
-    let t = Instant::now();
-    while !p.exists() {
-        assert!(
-            t.elapsed() < Duration::from_secs(30),
-            "timed out: {}",
-            p.display()
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
 }
 
 // ---- fake AWS upstream ----
@@ -485,14 +444,6 @@ impl Drop for Env {
         }
         let _ = std::fs::remove_dir_all(&self.run);
     }
-}
-
-fn has(ev: &[serde_json::Value], action: &str, needle: &str) -> bool {
-    ev.iter().any(|e| {
-        e["action"] == action
-            && (e["target"].as_str().unwrap_or("").contains(needle)
-                || e["policy_rule"].as_str().unwrap_or("").contains(needle))
-    })
 }
 
 fn assert_all_verified(e: &Env) {

@@ -11,6 +11,7 @@
 //! the policy is refused at exchange, and after the grant is revoked a relay is refused and the
 //! upstream sees nothing more. `just leak-scan` then covers Postgres, Loki and Tempo.
 
+use ls_e2e::{api, id_of, mint_canary, root, uniq, wiremock};
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -19,7 +20,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ls_e2e::{api, mint_canary, root, uniq, wiremock};
 use p256::pkcs8::EncodePrivateKey as _;
 use reqwest::{Client, StatusCode};
 use rustls_pki_types::pem::PemObject as _;
@@ -68,10 +68,6 @@ async fn cp_status(
 
 async fn cp(c: &Client, path: &str, org: Option<&str>, body: Value) -> Value {
     cp_status(c, "POST", path, org, Some(body), StatusCode::CREATED).await
-}
-
-fn id_of(v: &Value) -> String {
-    v["id"].as_str().unwrap().to_owned()
 }
 
 struct Gateway {

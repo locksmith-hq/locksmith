@@ -6,6 +6,7 @@
 
 mod common;
 
+use common::attr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,13 +27,6 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 // Test-only fake signature (not a real key's output; nothing verifies it here).
 const SIG: [u8; 64] = [0x5a; 64];
-
-fn attr<'a>(span: &'a SpanData, key: &str) -> Option<&'a Value> {
-    span.attributes
-        .iter()
-        .find(|kv| kv.key.as_str() == key)
-        .map(|kv| &kv.value)
-}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn checkpoint_span_has_org_seq_and_outcome_only() {

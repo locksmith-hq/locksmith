@@ -11,6 +11,7 @@
 //! session policy and expiry, not hidden). A denial is one fixed message.
 
 use crate::Fail;
+use crate::fail;
 use clap::{Args, Subcommand};
 use ls_connector::State;
 use ls_core::ExitCode;
@@ -104,10 +105,6 @@ pub fn run(o: &crate::input::Opts, c: AwsCmd) -> Result<ExitCode, Fail> {
         return crate::session::run_via_daemon(None, None, vec![], false, a.cmd, aws);
     }
     crate::session::run_leased(o, None, None, vec![], false, a.cmd, aws)
-}
-
-fn fail(msg: &str) -> Fail {
-    Fail(ExitCode::Failure, msg.to_owned())
 }
 
 fn credential_process(a: CredentialProcessArgs) -> Result<ExitCode, Fail> {

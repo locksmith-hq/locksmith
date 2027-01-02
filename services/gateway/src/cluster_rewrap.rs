@@ -12,18 +12,20 @@
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
-use ls_envelope::{SealKeyKind, SealPublicKey, ShareBinding, rewrap_for_link};
+use ls_envelope::{SealPublicKey, ShareBinding, rewrap_for_link};
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use crate::decrypt::{ControlPlane, Internal, MaterialSource, Unwrapper, open_data_key};
+use crate::internal_route::{InternalOrg, internal_route};
+use crate::share_rewrap::x_wing_key;
 
 /// The route, relative to the gateway's root.
 pub const PATH: &str = "/internal/v1/kubernetes-clusters/{cluster_id}/rewrap";
@@ -68,6 +70,8 @@ struct Rewrapped {
     keys: Vec<Key>,
 }
 
+internal_route!(ClusterRewrapState);
+
 pub fn router(state: ClusterRewrapState) -> Router {
     Router::new().route(PATH, post(rewrap)).with_state(state)
 }
@@ -75,15 +79,8 @@ pub fn router(state: ClusterRewrapState) -> Router {
 async fn rewrap(
     State(state): State<ClusterRewrapState>,
     Path(cluster_id): Path<Uuid>,
-    headers: HeaderMap,
+    InternalOrg(org): InternalOrg,
 ) -> Response {
-    let org = match state
-        .control_plane
-        .admit_internal(state.fixed_org, &headers)
-    {
-        Ok(org) => org,
-        Err(status) => return status.into_response(),
-    };
     match seal_all(&state, org, cluster_id).await {
         Ok(keys) => {
             tracing::info!(org_id = %org, cluster_id = %cluster_id, count = keys.len(), "data keys sealed to a cluster");
@@ -113,12 +110,7 @@ async fn seal_all(
             _ => StatusCode::BAD_GATEWAY,
         })?;
     let target: Target = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_GATEWAY)?;
-    let public = B64
-        .decode(target.public_key.as_bytes())
-        .ok()
-        .and_then(|b| SealPublicKey::from_bytes(&b).ok())
-        .filter(|k| k.kind() == SealKeyKind::XWing)
-        .ok_or(StatusCode::BAD_GATEWAY)?;
+    let public = x_wing_key(&target.public_key).ok_or(StatusCode::BAD_GATEWAY)?;
     if target.cluster_id != cluster_id || target.items.len() > MAX_KEYS {
         return Err(StatusCode::BAD_GATEWAY);
     }
@@ -182,17 +174,14 @@ async fn seal_one(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decrypt::testkit;
+    use crate::decrypt::testkit::{self, TOKEN};
     use axum::body::Body;
     use axum::http::Request;
     use ls_envelope::{SecretKey32, link_public_key, open_share};
-    use secrecy::SecretString;
     use tower::ServiceExt;
-    use url::Url;
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    const TOKEN: &str = "test-only-gateway-service-token-0123456789";
     const ORG: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000a1);
     const SECRET: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000b2);
     const CLUSTER: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000c4);
@@ -219,25 +208,11 @@ mod tests {
             })))
             .mount(server)
             .await;
-        Mock::given(method("GET"))
-            .and(path(format!(
-                "/internal/v1/secrets/{SECRET}/versions/3/material"
-            )))
-            .respond_with(ResponseTemplate::new(200).set_body_json(sealed.json(SECRET, 3)))
-            .mount(server)
-            .await;
-        let cp = ControlPlane::new(
-            Url::parse(&server.uri()).unwrap(),
-            Uuid::nil(),
-            SecretString::from(TOKEN),
-        )
-        .unwrap();
+        testkit::mount_material(server, &sealed, SECRET, 3).await;
+        let cp = testkit::control_plane(&server.uri());
         let router = router(ClusterRewrapState {
-            control_plane: Arc::new(cp),
-            unwrapper: Arc::new(testkit::FakeKms {
-                dek: Some(sealed.dek),
-                calls: Default::default(),
-            }),
+            control_plane: cp,
+            unwrapper: Arc::new(testkit::FakeKms::opening(&sealed)),
             fixed_org,
         });
         (router, sealed)

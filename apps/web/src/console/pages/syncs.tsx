@@ -2,6 +2,7 @@
 // the environments it copies there. A connection's secret sign-in field is a token encrypted in this browser
 // (TokenField) or a secret of the project, so the API never holds a sign-in value; the gateway opens it when a sync
 // runs. Only those who manage the project see this page.
+import { ProviderInput, type ProviderField } from "../ProviderInput";
 import { localTime } from "../time";
 import { DocsLink } from "../docs";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
@@ -31,7 +32,6 @@ import { AddConnection, companyIcon } from "../AddConnection";
 import { CheckNow, HealthBadge } from "../ConnectionHealth";
 
 type LiveSync = Sync & { env: string };
-type ProviderField = IntegrationProvider["config"][number];
 
 const STATE: Record<string, { text: string; tone: "secondary" | "outline" | "destructive" | "default" }> = {
   pending: { text: "Not run yet", tone: "outline" },
@@ -142,38 +142,6 @@ export function runSummary(r: { created?: number; updated?: number; deleted?: nu
   return parts.length ? parts.join(", ") : "nothing to change";
 }
 
-/** One field of a provider's form: a plain input, or a choice. */
-function PlainField({ f, prefix }: { f: ProviderField; prefix: string }) {
-  const name = `${prefix}.${f.name}`;
-  // One with a default may be left empty: the API fills it in.
-  const required = f.required && !f.default;
-  return (
-    <Field>
-      <FieldLabel htmlFor={name} required={required}>
-        {f.label}
-      </FieldLabel>
-      {f.choices ? (
-        <Dropdown name={name} defaultValue={f.default ?? f.choices[0]} aria-required={required} aria-label={f.label}>
-          {f.choices.map((c) => (
-            <Option key={c}>{c}</Option>
-          ))}
-        </Dropdown>
-      ) : (
-        <Input
-          id={name}
-          name={name}
-          required={required}
-          defaultValue={f.default ?? ""}
-          placeholder={f.example ?? ""}
-          autoComplete="off"
-          spellCheck={false}
-        />
-      )}
-      {f.help && <FieldDescription>{f.help}</FieldDescription>}
-    </Field>
-  );
-}
-
 /**
  * A sync's target field. When the provider lists it (`options`), the choices come from the provider through the
  * connection and the field is a picker; while they load, or when they cannot be listed, the id is typed.
@@ -229,7 +197,7 @@ function ScopeField({ f, connectionId, listed }: { f: ProviderField; connectionI
     );
   return (
     <div className="grid gap-1.5">
-      <PlainField f={f} prefix="scope" />
+      <ProviderInput f={f} prefix="scope" />
       {listed && choices === null && <FieldDescription>Listing them…</FieldDescription>}
       {listed && choices?.length === 0 && !note && <FieldDescription>None found. Type the id.</FieldDescription>}
       {note && <FieldDescription>{note}</FieldDescription>}

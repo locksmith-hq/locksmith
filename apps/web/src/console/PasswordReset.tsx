@@ -4,6 +4,7 @@
 //   page says to ask an owner or admin.
 // - #/reset/<token>: a link from that email, or one an owner or admin made on the user's page: choose a new
 //   password, then sign in with it.
+import { errorText } from "./words";
 import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
@@ -25,8 +26,6 @@ export function passwordProblem(password: string, again: string): string | undef
   if (password !== again) return "The two passwords are not the same.";
   return undefined;
 }
-
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 // The same card as the sign-in and email-code pages: these open from the sign-in page and lead back to it.
 function Page({ title, sub, children }: { title: string; sub: string; children: ReactNode }) {
@@ -60,7 +59,7 @@ export function ForgotPasswordPage({ client }: { client?: Client }) {
       await client.send("POST", "/v1/password-reset/request", { email: email.trim() });
       setState({ at: "sent" });
     } catch (err) {
-      setState({ at: "problem", text: message(err) });
+      setState({ at: "problem", text: errorText(err) });
     }
   };
   if (state.at === "sent")
@@ -134,7 +133,7 @@ export function ResetPasswordPage({ client, token }: { client?: Client; token: s
       const status = (err as { status?: number }).status;
       setState({
         at: "problem",
-        text: status === 404 ? "This link has expired or was already used. Ask for a new one." : message(err),
+        text: status === 404 ? "This link has expired or was already used. Ask for a new one." : errorText(err),
       });
     }
   };

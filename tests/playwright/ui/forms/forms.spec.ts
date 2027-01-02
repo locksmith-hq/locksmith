@@ -420,7 +420,7 @@ const NOT_OPENED: Record<string, [count: number, why: string]> = {
   "ShareConnection.tsx": [1, "the list of projects to share with; needs the API"],
   "SignIn.tsx": [1, "a page"],
   "pages/broker.tsx": [1, "on the settings page"],
-  "pages/certs.tsx": [2, "one or two fields: a reason, and the name to confirm"],
+  "pages/certs.tsx": [1, "one or two fields: a reason, and the name to confirm; used to revoke and to disable"],
   "pages/kms-live.tsx": [2, "a settings page, and the same form as Create a key; needs the API"],
   "pages/kms.tsx": [1, "on the settings page"],
   "pages/mcp-servers.tsx": [1, "on the server's settings page"],

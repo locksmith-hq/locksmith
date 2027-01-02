@@ -8,10 +8,6 @@ use std::process::{Command, Output, Stdio};
 
 const DB: &str = "postgres://app:DBPASS_canary_77881@db/app";
 
-fn s(b: &[u8]) -> String {
-    String::from_utf8_lossy(b).into_owned()
-}
-
 /// Initialised vault holding DATABASE_URL and STRIPE_KEY, plus an empty work dir.
 fn setup() -> (Home, PathBuf) {
     let h = Home::new();

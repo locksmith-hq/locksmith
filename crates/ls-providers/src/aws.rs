@@ -8,22 +8,25 @@
 //! so a sync never reads or writes anything else in the account.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use hmac::{Hmac, KeyInit, Mac};
-use reqwest::header::{CONTENT_TYPE, HeaderValue, RETRY_AFTER};
+use reqwest::header::{CONTENT_TYPE, HeaderValue};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
 use crate::Provider;
 use crate::error::ProviderError;
-use crate::manifest::{Manifest, host_allowed};
+use crate::manifest::Manifest;
 use crate::model::{AuthContext, Item, PutResult, RemoteKey, Scope, SecretBytes};
+use crate::outbound::{
+    Pacer, check_method, check_url, config_hosts, parse, read_body, retry_after,
+};
+use crate::rest::{field, wipe};
 
 /// Largest answer read.
 const MAX_BODY: usize = 4 * 1024 * 1024;
@@ -86,7 +89,7 @@ pub struct AwsProvider {
     creds: Credentials,
     allow_http: bool,
     /// When the last write left: writes keep the manifest's `rps` apart.
-    pace: Mutex<Option<Instant>>,
+    pacer: Pacer,
 }
 
 /// An error AWS answered: the kind the runtime sees, and AWS's error code to branch on. The code is a fixed name
@@ -139,14 +142,6 @@ fn short_code(raw: &str) -> &str {
     raw.rsplit('#').next().unwrap_or(raw).trim()
 }
 
-fn field<'a>(scope: &'a Scope, name: &str) -> Option<&'a str> {
-    scope
-        .fields
-        .get(name)
-        .map(|v| v.trim())
-        .filter(|v| !v.is_empty())
-}
-
 /// A random idempotency token (Secrets Manager asks a raw request for one on every version it writes).
 fn request_token() -> String {
     let mut b = [0u8; 16];
@@ -164,13 +159,7 @@ impl AwsProvider {
         auth: AuthContext,
     ) -> Result<Self, ProviderError> {
         let service = Service::of(&manifest.id).ok_or(ProviderError::Unsupported)?;
-        if !manifest
-            .auth
-            .iter()
-            .any(|a| a.method.as_str() == auth.method)
-        {
-            return Err(ProviderError::Auth);
-        }
+        check_method(&manifest, &auth)?;
         let get = |name: &str| {
             auth.get(name)
                 .map(str::trim)
@@ -188,7 +177,7 @@ impl AwsProvider {
             service,
             creds,
             allow_http: false,
-            pace: Mutex::new(None),
+            pacer: Pacer::default(),
         })
     }
 
@@ -235,40 +224,11 @@ impl AwsProvider {
                 )
             });
         let url = url::Url::parse(&format!("{base}/")).map_err(|_| ProviderError::Invalid)?;
-        let scheme_ok = url.scheme() == "https" || (self.allow_http && url.scheme() == "http");
-        let host = url.host_str().ok_or(ProviderError::EgressDenied)?;
-        if !scheme_ok || !url.username().is_empty() || url.password().is_some() || url.path() != "/"
-        {
+        if url.path() != "/" {
             return Err(ProviderError::EgressDenied);
         }
-        let config_hosts: Vec<(String, String)> = scope
-            .config
-            .iter()
-            .filter_map(|(k, v)| {
-                url::Url::parse(v)
-                    .ok()
-                    .and_then(|u| u.host_str().map(|h| (k.clone(), h.to_owned())))
-            })
-            .collect();
-        if !host_allowed(&self.manifest.egress, host, &config_hosts) {
-            return Err(ProviderError::EgressDenied);
-        }
+        check_url(&self.manifest, &url, self.allow_http, &config_hosts(scope))?;
         Ok(url)
-    }
-
-    async fn pace(&self) {
-        let Some(rps) = self.manifest.limits.rps.filter(|r| *r > 0.0) else {
-            return;
-        };
-        let gap = Duration::from_secs_f64(1.0 / rps);
-        let mut last = self.pace.lock().await;
-        if let Some(t) = *last {
-            let since = t.elapsed();
-            if since < gap {
-                tokio::time::sleep(gap - since).await;
-            }
-        }
-        *last = Some(Instant::now());
     }
 
     /// One operation. `write` paces it. The body is built by the caller and may hold a value: it is dropped (and
@@ -283,7 +243,7 @@ impl AwsProvider {
         let region = self.region(scope)?;
         let url = self.url(scope, region)?;
         if write {
-            self.pace().await;
+            self.pacer.wait(&self.manifest).await;
         }
         let host = match url.port() {
             Some(p) => format!("{}:{p}", url.host_str().unwrap_or_default()),
@@ -329,26 +289,13 @@ impl AwsProvider {
             .await
             .map_err(|_| ProviderError::Transient)?;
         let status = resp.status();
-        let retry = resp
-            .headers()
-            .get(RETRY_AFTER)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .map(Duration::from_secs);
+        let retry = retry_after(&resp);
         let header_code = resp
             .headers()
             .get("x-amzn-errortype")
             .and_then(|v| v.to_str().ok())
             .map(|v| short_code(v).to_owned());
-        let mut buf = Vec::new();
-        while let Some(chunk) = resp.chunk().await.map_err(|_| ProviderError::Transient)? {
-            if buf.len() + chunk.len() > MAX_BODY {
-                return Err(ProviderError::Invalid.into());
-            }
-            buf.extend_from_slice(&chunk);
-        }
-        // Zeroized when dropped: a read answers values.
-        let buf = Zeroizing::new(buf);
+        let buf = read_body(&mut resp, MAX_BODY).await?;
         if !status.is_success() {
             let code = serde_json::from_slice::<Value>(&buf)
                 .ok()
@@ -364,10 +311,7 @@ impl AwsProvider {
                 code,
             });
         }
-        if buf.iter().all(u8::is_ascii_whitespace) {
-            return Ok(Value::Null);
-        }
-        serde_json::from_slice(&buf).map_err(|_| ProviderError::Invalid.into())
+        parse(&buf).map_err(Into::into)
     }
 
     /// [`Self::call`] with a body that holds no value.
@@ -481,16 +425,6 @@ fn secret_value(v: &mut Value) -> Option<SecretBytes> {
     }
     let b = v.get("SecretBinary").and_then(Value::as_str)?;
     B64.decode(b).ok().map(SecretBytes::new)
-}
-
-/// Wipes every string in an answer that held values.
-fn wipe(v: &mut Value) {
-    match v {
-        Value::String(s) => zeroize::Zeroize::zeroize(s),
-        Value::Array(a) => a.iter_mut().for_each(wipe),
-        Value::Object(o) => o.values_mut().for_each(wipe),
-        _ => {}
-    }
 }
 
 impl AwsProvider {

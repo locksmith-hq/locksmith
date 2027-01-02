@@ -6,6 +6,7 @@
 use crate::user_login::{self, TokenSet};
 use crate::util::{self, plain, when};
 use crate::{Fail, input};
+use crate::{fail, usage};
 use clap::{Args, Subcommand};
 use ls_core::ExitCode;
 use reqwest::Method;
@@ -70,14 +71,6 @@ pub enum ServerCmd {
         #[arg(long)]
         yes: bool,
     },
-}
-
-fn fail(msg: impl Into<String>) -> Fail {
-    Fail(ExitCode::Failure, msg.into())
-}
-
-fn usage(msg: impl Into<String>) -> Fail {
-    Fail(ExitCode::Usage, msg.into())
 }
 
 /// A Locksmith server's API, called as the user a token belongs to. No Debug.

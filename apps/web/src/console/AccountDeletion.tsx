@@ -3,6 +3,7 @@
  * ends at once; for 30 days signing in undoes it, then the account is erased. The same 30 days hold for a workspace,
  * which any of its owners can restore.
  */
+import { errorText } from "./words";
 import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
@@ -25,8 +26,6 @@ import {
   restoreWorkspace,
 } from "./live";
 import { withFreshCode } from "./stepUp";
-
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Sample data, for the console without a control plane. */
 const SAMPLE: AccountDeletionView = {
@@ -111,7 +110,7 @@ export function DeleteAccount({ say }: { say: (note: string) => void }) {
     myDeletion().then(setIt, (e: unknown) => {
       // An API older than this console has no such route.
       if ((e as { status?: number }).status === 404) setAbsent(true);
-      else setFailed(message(e));
+      else setFailed(errorText(e));
     });
   }, []);
   useEffect(() => {
@@ -132,7 +131,7 @@ export function DeleteAccount({ say }: { say: (note: string) => void }) {
       signOut();
     } catch (e) {
       setBusy(false);
-      warn(message(e));
+      warn(errorText(e));
       load();
     }
   };
@@ -240,7 +239,7 @@ export function DeletedWorkspaceList({
                 setFailed(undefined);
                 restore(w).catch((e: unknown) => {
                   setBusy(undefined);
-                  setFailed(message(e));
+                  setFailed(errorText(e));
                 });
               }}
             >
@@ -339,7 +338,7 @@ export function KeepAccountPage({
           setFailed(undefined);
           keep().catch((e: unknown) => {
             setBusy(false);
-            setFailed(message(e));
+            setFailed(errorText(e));
           });
         }}
       >

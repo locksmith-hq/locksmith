@@ -9,6 +9,7 @@
 mod common;
 
 use axum::http::StatusCode;
+use common::mcp::told;
 use common::mcp::*;
 use common::people::World;
 use serde_json::{Value, json};
@@ -26,21 +27,6 @@ async fn held(w: &World, org: Uuid, server: Uuid, agent: Uuid, args: char) -> Va
         .await
         .expect(StatusCode::OK)
         .body
-}
-
-async fn told(w: &World, who: &str, org: Uuid, kind: &str) -> Vec<Value> {
-    let page = as_in(w, who, org)
-        .get("/v1/notifications")
-        .await
-        .expect(StatusCode::OK)
-        .body;
-    page["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|i| i["kind"] == kind)
-        .cloned()
-        .collect()
 }
 
 /// A server everyone may use, whose `send_email` waits for approval for the agents named.

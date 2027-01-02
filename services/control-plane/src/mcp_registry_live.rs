@@ -8,11 +8,11 @@
 use std::time::Duration;
 
 use reqwest::{StatusCode, Url};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use uuid::Uuid;
 
 use crate::mcp_registry::{self, Entry};
-use crate::share_rewrap::ORG_HEADER;
+use crate::peer::{Peer, with_path};
 
 const MAX_PAGE: usize = 4 * 1024 * 1024;
 /// Most registry pages read for one answer: a page can hold only servers with nothing to connect to.
@@ -27,15 +27,9 @@ const CALL: &str = "mcp_registry_page";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Setup;
 
-struct Gateway {
-    client: reqwest::Client,
-    base: Url,
-    token: SecretString,
-}
-
 /// Reads the registry. No `Debug`/`Clone`: it holds the service token.
 pub struct Live {
-    gateway: Option<Gateway>,
+    gateway: Option<Peer>,
     direct: reqwest::Client,
     registry: Url,
     deadline: Duration,
@@ -54,20 +48,10 @@ impl Live {
     /// `registry` is [`mcp_registry::REGISTRY_URL`] outside tests; `gateway` the gateway's base URL and service token.
     pub fn new(registry: &str, gateway: Option<(&str, &SecretString)>) -> Result<Self, Setup> {
         let gateway = gateway
-            .map(|(url, token)| {
-                Ok(Gateway {
-                    client: ls_http::builder()
-                        .map_err(|_| Setup)?
-                        .connect_timeout(Duration::from_secs(3))
-                        // Leaves time in the deadline to ask the registry directly.
-                        .timeout(Duration::from_secs(5))
-                        .build()
-                        .map_err(|_| Setup)?,
-                    base: Url::parse(url).map_err(|_| Setup)?,
-                    token: SecretString::from(token.expose_secret().to_owned()),
-                })
-            })
-            .transpose()?;
+            // Leaves time in the deadline to ask the registry directly.
+            .map(|(url, token)| Peer::gateway(url, token, Duration::from_secs(5)))
+            .transpose()
+            .map_err(|_| Setup)?;
         Ok(Self {
             gateway,
             direct: mcp_registry::page_client().ok_or(Setup)?,
@@ -122,58 +106,48 @@ impl Live {
     }
 
     async fn read(&self, org_id: Uuid, ask: Ask<'_>) -> Option<Vec<u8>> {
-        if let Some(g) = &self.gateway {
-            let mut url = with_path(&g.base, &["internal", "v1", "mcp-registry"])?;
-            add(&mut url, ask);
-            let req = g
-                .client
-                .get(url)
-                .bearer_auth(g.token.expose_secret())
-                .header(ORG_HEADER, org_id.to_string());
-            if let Some(body) = send(req, "gateway").await {
+        if let Some(gateway) = &self.gateway {
+            let call = gateway.get(CALL, &["mcp-registry"]).ok()?.org(org_id);
+            let call = call.with(|r| r.query(&query(ask)));
+            if let Ok(body) = call.ok(MAX_PAGE).await {
                 return Some(body);
             }
         }
-        let mut url = with_path(&self.registry, &["v0.1", "servers"])?;
-        url.query_pairs_mut().append_pair("version", "latest");
-        add(&mut url, ask);
-        // Someone is waiting for the page, unlike the mirror.
-        let req = self.direct.get(url).timeout(Duration::from_secs(8));
-        send(req, "mcp_registry").await
+        let url = with_path(&self.registry, &["v0.1", "servers"])?;
+        let req = self
+            .direct
+            .get(url)
+            .query(&[("version", "latest")])
+            .query(&query(ask))
+            // Someone is waiting for the page, unlike the mirror.
+            .timeout(Duration::from_secs(8));
+        send(req).await
     }
 }
 
-fn with_path(base: &Url, path: &[&str]) -> Option<Url> {
-    let mut url = base.clone();
-    url.path_segments_mut().ok()?.pop_if_empty().extend(path);
-    Some(url)
+/// What to look for, as both the gateway and the registry take it.
+fn query(ask: Ask<'_>) -> Vec<(&'static str, String)> {
+    let mut query = vec![("limit", ask.limit.to_string())];
+    query.extend(ask.search.map(|s| ("search", s.to_owned())));
+    query.extend(ask.cursor.map(|c| ("cursor", c.to_owned())));
+    query
 }
 
-fn add(url: &mut Url, ask: Ask<'_>) {
-    let mut q = url.query_pairs_mut();
-    q.append_pair("limit", &ask.limit.to_string());
-    if let Some(s) = ask.search {
-        q.append_pair("search", s);
-    }
-    if let Some(c) = ask.cursor {
-        q.append_pair("cursor", c);
-    }
-}
-
-async fn send(req: reqwest::RequestBuilder, peer: &'static str) -> Option<Vec<u8>> {
+/// Asks the registry itself.
+async fn send(req: reqwest::RequestBuilder) -> Option<Vec<u8>> {
     let resp = match req.send().await {
         Ok(r) => r,
         Err(e) => {
-            ls_service::telemetry::call_unanswered(peer, CALL, ls_http::error_type(&e));
+            ls_service::telemetry::call_unanswered("mcp_registry", CALL, ls_http::error_type(&e));
             return None;
         }
     };
     if resp.status() != StatusCode::OK {
-        ls_service::telemetry::call_refused(peer, CALL, resp.status().as_u16());
+        ls_service::telemetry::call_refused("mcp_registry", CALL, resp.status().as_u16());
         return None;
     }
     ls_http::read_capped(resp, MAX_PAGE)
         .await
-        .inspect_err(|_| ls_service::telemetry::call_unanswered(peer, CALL, "body"))
+        .inspect_err(|_| ls_service::telemetry::call_unanswered("mcp_registry", CALL, "body"))
         .ok()
 }

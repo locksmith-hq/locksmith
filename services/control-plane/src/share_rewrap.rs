@@ -16,10 +16,11 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
-use reqwest::{StatusCode, Url};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde::Deserialize;
 use uuid::Uuid;
+
+use crate::peer::{Peer, from_peer};
 
 /// The org header the gateway's internal routes read, as on this API's.
 pub const ORG_HEADER: &str = "X-Locksmith-Org";
@@ -78,78 +79,29 @@ pub fn parse(body: &[u8], share_id: Uuid) -> Result<Vec<u8>, RewrapError> {
     Ok(blob)
 }
 
+from_peer!(RewrapError);
+
 /// Asks the gateway over HTTP. No `Debug`/`Clone`: it holds the service token.
-pub struct GatewayRewrap {
-    client: reqwest::Client,
-    base: Url,
-    token: SecretString,
-}
+pub struct GatewayRewrap(Peer);
 
 impl GatewayRewrap {
     /// `url` is the gateway's base URL (`LOCKSMITH_GATEWAY_URL`); `token` the gateway service token.
     pub fn new(url: &str, token: &SecretString) -> Result<Self, RewrapError> {
-        let client = ls_http::builder()
-            .map_err(|_| RewrapError::Setup)?
-            .connect_timeout(Duration::from_secs(3))
-            .timeout(Duration::from_secs(10))
-            .build()
-            .map_err(|_| RewrapError::Setup)?;
-        let base = Url::parse(url).map_err(|_| RewrapError::Setup)?;
-        Ok(Self {
-            client,
-            base,
-            token: SecretString::from(token.expose_secret().to_owned()),
-        })
-    }
-
-    fn url(&self, share_id: Uuid) -> Result<Url, RewrapError> {
-        let mut url = self.base.clone();
-        url.path_segments_mut()
-            .map_err(|_| RewrapError::Setup)?
-            .pop_if_empty()
-            .extend(["internal", "v1", "shares", &share_id.to_string(), "rewrap"]);
-        Ok(url)
+        Ok(Self(Peer::gateway(url, token, Duration::from_secs(10))?))
     }
 }
 
 impl ShareRewrap for GatewayRewrap {
     fn rewrap(&self, org_id: Uuid, share_id: Uuid) -> RewrapFuture<'_> {
         Box::pin(async move {
-            let resp = self
-                .client
-                .post(self.url(share_id)?)
-                .bearer_auth(self.token.expose_secret())
-                .header(ORG_HEADER, org_id.to_string())
-                .send()
-                .await
-                .map_err(|e| {
-                    ls_service::telemetry::call_unanswered(
-                        "gateway",
-                        "share_rewrap",
-                        ls_http::error_type(&e),
-                    );
-                    RewrapError::Unavailable
-                })?;
-            if resp.status() != StatusCode::OK {
-                ls_service::telemetry::call_refused(
-                    "gateway",
-                    "share_rewrap",
-                    resp.status().as_u16(),
-                );
-                return Err(RewrapError::Unavailable);
-            }
-            let bytes = resp.bytes().await.map_err(|e| {
-                ls_service::telemetry::call_unanswered(
-                    "gateway",
-                    "share_rewrap",
-                    ls_http::error_type(&e),
-                );
-                RewrapError::Unavailable
-            })?;
-            if bytes.len() > 4 * 1024 {
-                return Err(RewrapError::Malformed);
-            }
-            parse(&bytes, share_id)
+            let path = ["shares", &share_id.to_string(), "rewrap"];
+            let answer = self
+                .0
+                .post("share_rewrap", &path)?
+                .org(org_id)
+                .ok(4 * 1024)
+                .await?;
+            parse(&answer, share_id)
         })
     }
 }
@@ -196,14 +148,14 @@ mod tests {
         }
     }
 
-    #[test]
-    fn builds_the_rewrap_url() {
-        for base in ["http://127.0.0.1:8080", "http://127.0.0.1:8080/"] {
-            let g = GatewayRewrap::new(base, &SecretString::from("t".to_owned())).unwrap();
-            assert_eq!(
-                g.url(SHARE).unwrap().as_str(),
-                format!("http://127.0.0.1:8080/internal/v1/shares/{SHARE}/rewrap")
-            );
-        }
+    #[tokio::test]
+    async fn asks_for_the_share() {
+        let asked = crate::peer::testing::asked(|url, token| async move {
+            GatewayRewrap::new(&url, &token)?
+                .rewrap(Uuid::from_u128(7), SHARE)
+                .await
+        })
+        .await;
+        assert_eq!(asked, format!("POST /internal/v1/shares/{SHARE}/rewrap"));
     }
 }

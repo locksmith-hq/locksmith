@@ -11,7 +11,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -20,10 +20,13 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::agent_profile::clean;
+use crate::problem::ApiError;
 
 const CLIENT_PREFIX: &str = "lsc_";
 const CODE_PREFIX: &str = "lsac_";
 const MAX_CLIENT_ID: usize = 4096;
+const MAX_REDIRECT_URI: usize = 2048;
+const MAX_STATE: usize = 1024;
 const MAX_URIS: usize = 8;
 const MAX_URI: usize = 512;
 const MAX_NAME: usize = 64;
@@ -240,12 +243,59 @@ pub fn redirect_allowed(client: &OAuthClient, uri: &str) -> bool {
     })
 }
 
+/// What an app sends to have a person sign in, for either approval page.
+pub struct SignInRequest<'a> {
+    pub client_id: &'a str,
+    pub redirect_uri: &'a str,
+    pub code_challenge: &'a str,
+    pub code_challenge_method: Option<&'a str>,
+    pub state: Option<&'a str>,
+}
+
+/// The client that asks and where its answer goes, or a `400` for a request it may not make.
+pub fn check_request(r: &SignInRequest<'_>) -> Result<(OAuthClient, Url), ApiError> {
+    let unregistered = || ApiError::validation("redirect_uri is not registered for this client");
+    let client = decode(r.client_id).ok_or_else(|| ApiError::validation("unknown client"))?;
+    if r.redirect_uri.len() > MAX_REDIRECT_URI || !redirect_allowed(&client, r.redirect_uri) {
+        return Err(unregistered());
+    }
+    let redirect = Url::parse(r.redirect_uri).map_err(|_| unregistered())?;
+    if r.code_challenge_method.unwrap_or("S256") != "S256" || !is_challenge(r.code_challenge) {
+        return Err(ApiError::validation("a S256 code_challenge is required"));
+    }
+    if r.state.is_some_and(|s| s.len() > MAX_STATE) {
+        return Err(ApiError::validation("state is too long"));
+    }
+    Ok((client, redirect))
+}
+
+/// The client's redirect URI with the code, the state and the issuer (RFC 9207).
+pub fn redirect_back(
+    mut back: Url,
+    code: &SecretString,
+    state: Option<&str>,
+    issuer: &str,
+) -> String {
+    let kept: Vec<(String, String)> = back
+        .query_pairs()
+        .filter(|(name, _)| !matches!(name.as_ref(), "code" | "state" | "iss"))
+        .map(|(name, value)| (name.into_owned(), value.into_owned()))
+        .collect();
+    {
+        let mut query = back.query_pairs_mut();
+        query.clear().extend_pairs(kept);
+        query.append_pair("code", code.expose_secret());
+        if let Some(state) = state {
+            query.append_pair("state", state);
+        }
+        query.append_pair("iss", issuer);
+    }
+    back.into()
+}
+
 /// SHA-256 of `s` as lower-case hex: what `agent_oauth_codes.code_hash` holds.
 pub fn sha256_hex(s: &str) -> String {
-    Sha256::digest(s.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hex::encode(Sha256::digest(s.as_bytes()))
 }
 
 /// A new authorization code, `lsac_` + base64url(org id (16 bytes) || random (32 bytes)), and

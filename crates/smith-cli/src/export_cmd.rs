@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use crate::Fail;
+use crate::fail;
 use crate::input::agent_detected;
 use crate::server_cmd::{self, Api, text};
 use crate::session;
@@ -32,10 +33,6 @@ const ASK_EVERY: Duration = Duration::from_secs(2);
 const WAIT: Duration = Duration::from_secs(11 * 60);
 /// Tries of one page, when the server could not prepare it.
 const TRIES: u32 = 3;
-
-fn fail(msg: impl Into<String>) -> Fail {
-    Fail(ExitCode::Failure, msg.into())
-}
 
 pub fn run(json: bool, org: Option<&str>, format: Format, out: &Path) -> Result<(), Fail> {
     let agent =

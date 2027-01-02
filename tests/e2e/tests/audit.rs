@@ -17,32 +17,17 @@
 //! recipe then exports, verifies (`--db` and `--dir`) and runs `just leak-scan`. Nothing printed
 //! here contains the canary or a token.
 
+use ls_e2e::{api, cp, id_of, mint_canary, root, uniq, wiremock};
 use std::env;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use ls_e2e::{api, mint_canary, root, uniq, wiremock};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 
 const SERVICE_TOKEN: &str = "dev-only-gateway-service-token-0123456789";
 /// The checkpoint job signs at most 60 s after an org's oldest unsigned event, plus a 5 s tick.
 const CHECKPOINT_WAIT: Duration = Duration::from_secs(150);
-
-async fn cp(c: &Client, path: &str, org: Option<&str>, body: Value) -> Value {
-    let mut req = c.post(format!("{}{path}", api())).json(&body);
-    if let Some(o) = org {
-        req = req.header("X-Locksmith-Dev-Org", o);
-    }
-    let r = req
-        .send()
-        .await
-        .expect("reach locksmith-api (is `just api` running?)");
-    let status = r.status();
-    let v: Value = r.json().await.unwrap_or(Value::Null);
-    assert_eq!(status, StatusCode::CREATED, "POST {path}");
-    v
-}
 
 async fn cp_get(c: &Client, path: &str, org: &str) -> Value {
     let r = c
@@ -53,10 +38,6 @@ async fn cp_get(c: &Client, path: &str, org: &str) -> Value {
         .expect("reach locksmith-api");
     assert_eq!(r.status(), StatusCode::OK, "GET {path}");
     r.json().await.unwrap()
-}
-
-fn id_of(v: &Value) -> String {
-    v["id"].as_str().unwrap().to_owned()
 }
 
 struct Gateway {

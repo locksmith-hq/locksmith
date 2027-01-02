@@ -6,8 +6,6 @@
 //! `ls_audit::hybrid`). Message and signature are public; the OpenBao token stays inside
 //! `ls_envelope::TransitSigner`. Errors are problem+json with static text.
 
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 
 use axum::Json;
@@ -18,87 +16,26 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use http::{HeaderValue, StatusCode, header};
 use ls_audit::CheckpointBody;
-use ls_audit::hybrid::MlDsaCheckpointKey;
-use ls_envelope::{BaoToken, TransitSigner, WrapError};
-use secrecy::ExposeSecret as _;
+pub use ls_audit::signer::{CheckpointSigner, SignFuture, Signed};
+use ls_envelope::WrapError;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 use crate::app::AppState;
 use crate::audit_api::problem;
 use crate::config::CheckpointKms;
 
-/// A checkpoint signature and the key that made it (`<transit key>:<version>`, or
-/// `<transit key>:<version>+ml-dsa-65:<id>` for a hybrid key).
-pub struct Signed {
-    pub key_id: String,
-    /// Ed25519 (64 bytes), or Ed25519 then ML-DSA-65 (3373 bytes).
-    pub signature: Vec<u8>,
-}
-
-/// The future [`CheckpointSigner::sign`] returns.
-pub type SignFuture<'a> = Pin<Box<dyn Future<Output = Result<Signed, WrapError>> + Send + 'a>>;
-
-/// Signs checkpoint messages (Ed25519, or hybrid). Object-safe so the state holds `Arc<dyn ...>`.
-pub trait CheckpointSigner: Send + Sync {
-    fn sign<'a>(&'a self, message: &'a [u8]) -> SignFuture<'a>;
-}
-
-impl CheckpointSigner for TransitSigner {
-    fn sign<'a>(&'a self, message: &'a [u8]) -> SignFuture<'a> {
-        Box::pin(async move {
-            let s = TransitSigner::sign(self, message).await?;
-            if s.signature.len() != ls_audit::hybrid::ED25519_SIGNATURE_LEN {
-                return Err(WrapError::BadResponse);
-            }
-            let signature = s.signature;
-            Ok(Signed {
-                key_id: format!("{}:{}", self.key(), s.key_version),
-                signature,
-            })
-        })
-    }
-}
-
-/// The KMS signs with Ed25519, then this adds ML-DSA-65 over the same message.
-struct HybridSigner {
-    ed25519: Arc<dyn CheckpointSigner>,
-    ml_dsa: MlDsaCheckpointKey,
-}
-
-impl CheckpointSigner for HybridSigner {
-    fn sign<'a>(&'a self, message: &'a [u8]) -> SignFuture<'a> {
-        Box::pin(async move {
-            let ed = self.ed25519.sign(message).await?;
-            let (key_id, signature) = self.ml_dsa.combine(&ed.key_id, &ed.signature, message);
-            Ok(Signed { key_id, signature })
-        })
-    }
-}
-
-/// Build the OpenBao transit signer from configuration (token zeroized on drop), made hybrid with
-/// ML-DSA-65 when its seed is set. Errors say nothing about the token or the seed.
+/// Build the OpenBao transit signer from configuration, made hybrid with ML-DSA-65 when its seed is set. Errors say
+/// nothing about the token or the seed.
 pub fn openbao(config: &CheckpointKms) -> Result<Arc<dyn CheckpointSigner>, WrapError> {
-    let token = BaoToken::new(config.token.expose_secret().to_owned());
-    let ed25519: Arc<dyn CheckpointSigner> =
-        Arc::new(TransitSigner::new(&config.addr, &config.key, token)?);
-    let Some(seed) = &config.ml_dsa_seed else {
-        return Ok(ed25519);
-    };
-    let bytes = Zeroizing::new(
-        B64.decode(seed.expose_secret().trim())
-            .map_err(|_| WrapError::InvalidConfig)?,
-    );
-    let seed = Zeroizing::new(
-        <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| WrapError::InvalidConfig)?,
-    );
-    Ok(Arc::new(HybridSigner {
-        ed25519,
-        ml_dsa: MlDsaCheckpointKey::from_seed(seed),
-    }))
+    ls_audit::signer::transit(
+        &config.addr,
+        &config.key,
+        &config.token,
+        config.ml_dsa_seed.as_ref(),
+    )
 }
 
 #[derive(Deserialize)]

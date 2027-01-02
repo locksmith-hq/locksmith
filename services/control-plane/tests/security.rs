@@ -5,12 +5,11 @@
 
 mod common;
 
+use common::people::{Person, World, ledger};
 use std::sync::Arc;
 
 use axum::http::StatusCode;
-use common::people::{Person, World};
 use ls_audit::{Actor, Attrs, Code, Event, Target, attr, kind, outcome};
-use ls_control_plane::audit;
 use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::db::sql;
 use ls_control_plane::kms::DekWrapper;
@@ -109,16 +108,6 @@ async fn setup() -> Setup {
         env,
         real,
     }
-}
-
-async fn ledger(w: &World, org: Uuid, event: Event) {
-    w.pg.app_db(Default::default())
-        .with_org(org, move |c| {
-            Box::pin(async move { audit::append(c, org, &event).await.map(|_| ()) })
-        })
-        .await
-        .map_err(|e: sql::Error| e)
-        .unwrap();
 }
 
 async fn inbox(w: &World) -> Value {

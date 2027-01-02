@@ -4,14 +4,15 @@
 
 mod common;
 
+use common::http::{Reply, call, send};
+use common::jwt::payload;
 use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
-use axum::http::{HeaderMap, Request, StatusCode};
+use axum::http::{Request, StatusCode};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use http_body_util::BodyExt;
 use ls_control_plane::agent_token::{
     AUDIENCE, AgentClaims, AgentTokenSigner, JwkSet, VerifyError, verify,
 };
@@ -23,7 +24,6 @@ use secrecy::SecretString;
 use serde_json::{Value, json};
 use sqlx_core::connection::Connection;
 use time::OffsetDateTime;
-use tower::ServiceExt;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -43,47 +43,6 @@ fn state(db: Database, with_signer: bool) -> AppState {
     } else {
         s
     }
-}
-
-struct Reply {
-    status: StatusCode,
-    headers: HeaderMap,
-    body: Value,
-    raw: String,
-}
-
-async fn send(app: &Router, req: Request<Body>) -> Reply {
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let (parts, body) = resp.into_parts();
-    let bytes = body.collect().await.unwrap().to_bytes();
-    Reply {
-        status: parts.status,
-        headers: parts.headers,
-        body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-        raw: String::from_utf8_lossy(&bytes).into_owned(),
-    }
-}
-
-/// A request as `org` through dev auth (or no org binding when `None`).
-async fn call(
-    app: &Router,
-    method: &str,
-    uri: &str,
-    org: Option<Uuid>,
-    body: Option<Value>,
-) -> Reply {
-    let mut b = Request::builder().method(method).uri(uri);
-    if let Some(o) = org {
-        b = b.header("x-locksmith-dev-org", o.to_string());
-    }
-    let req = match body {
-        Some(v) => b
-            .header("content-type", "application/json")
-            .body(Body::from(v.to_string())),
-        None => b.body(Body::empty()),
-    }
-    .unwrap();
-    send(app, req).await
 }
 
 /// `GET` an internal route with the service token, acting for `org`.
@@ -233,12 +192,6 @@ impl Fixture {
         c.close().await.unwrap();
         out
     }
-}
-
-/// Decode a JWT payload without verifying it (to inspect the claim names).
-fn payload(token: &str) -> Value {
-    let part = token.split('.').nth(1).unwrap();
-    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(part).unwrap()).unwrap()
 }
 
 /// Scenario "one-time enrollment secret": registration shows it once (no-store), no read path

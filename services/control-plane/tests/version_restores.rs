@@ -3,6 +3,7 @@
 
 mod common;
 
+use common::people::{World, new_org};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -12,7 +13,6 @@ use axum::http::{Method, Request, StatusCode};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use common::entities;
-use common::people::World;
 use http_body_util::BodyExt as _;
 use ls_control_plane::app::AppState;
 use ls_control_plane::auth::{OrgBinding, OrgRole, ServiceToken};
@@ -178,15 +178,6 @@ impl Setup {
         .await
         .unwrap()
     }
-}
-
-async fn new_org(w: &World, name: &str) -> Uuid {
-    let r = w
-        .anonymous()
-        .post("/v1/orgs", json!({ "name": name }))
-        .await;
-    w.internal_id(r.expect(StatusCode::CREATED).body["id"].as_str().unwrap())
-        .await
 }
 
 /// A secret with three sealed versions.

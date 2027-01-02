@@ -14,27 +14,19 @@
 //! Skips (passes with a note) without the stack or `python3`; `E2E_REQUIRE_MCP_GATEWAY=1` makes
 //! that a failure. The key is a fake and is never printed.
 
+use ls_e2e::{agent_cmd, api, bin, files, id_of, root, uniq};
 use std::env;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use ls_e2e::{api, root, uniq};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 
 const SERVICE_TOKEN: &str = "dev-only-gateway-service-token-0123456789";
 /// Fake upstream key; it must reach the upstream only.
 const UPSTREAM_KEY: &str = "ls-mcp-smoke-fake-upstream-key-Qw7Zr2LmN8";
-
-fn id_of(v: &Value) -> String {
-    v["id"].as_str().unwrap().to_owned()
-}
-
-fn bin(name: &str, var: &str) -> String {
-    env::var(var).unwrap_or_else(|_| format!("{}/target/debug/{name}", root()))
-}
 
 struct Proc(Child);
 
@@ -76,30 +68,6 @@ async fn create(c: &Client, path: &str, org: Option<&str>, body: Value) -> Value
     let (st, v) = cp(c, "POST", path, org, Some(body)).await;
     assert_eq!(st, StatusCode::CREATED, "POST {path}");
     v
-}
-
-fn files(dir: &Path, out: &mut Vec<PathBuf>) {
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                files(&p, out);
-            } else {
-                out.push(p);
-            }
-        }
-    }
-}
-
-fn agent_cmd(program: &str, home: &Path, gw: &str) -> Command {
-    let mut c = Command::new(program);
-    c.env_clear()
-        .env("PATH", env::var("PATH").unwrap_or_default())
-        .env("HOME", home)
-        .env("LOCKSMITH_HOME", home.join(".locksmith"))
-        .env("LOCKSMITH_CONTROL_PLANE_URL", api())
-        .env("LOCKSMITH_GATEWAY_URL", gw);
-    c
 }
 
 /// The upstream fixture; its port file is read once it is up.

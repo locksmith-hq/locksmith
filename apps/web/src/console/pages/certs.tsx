@@ -537,63 +537,103 @@ function NotFound({ what, tab }: { what: string; tab: string }) {
 /** While a detail page waits for its data, the shape of a table instead of a "not found". */
 const Waiting = () => <DataTable loading columns={[{ key: "a", label: "Loading" }]} rows={[]} />;
 
-function RevokeDialog({ cert, onClose, say }: { cert: Certificate | null; onClose: () => void; say: Say }) {
-  const [reason, setReason] = useState("superseded");
+/** Confirms stopping a certificate or an authority for good, with the reason its revocation list gives when it has one. */
+function StopDialog({
+  title,
+  about,
+  action,
+  reasons,
+  first,
+  run,
+  done,
+  onClose,
+  say,
+}: {
+  title: string;
+  about: string;
+  action: string;
+  /** Left out when no list records the stop: then no reason is asked. */
+  reasons?: typeof REASONS;
+  /** The reason picked at first. */
+  first: string;
+  run: (reason: string) => Promise<unknown>;
+  /** What the toast says once it is done. */
+  done: string;
+  onClose: () => void;
+  say: Say;
+}) {
+  const [reason, setReason] = useState(first);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!cert) return;
     setBusy(true);
     setError(null);
-    revoke(cert.id, reason)
+    run(reason)
       .then(
         () => {
-          say(`${mainName(cert)} is revoked`);
+          say(done);
           onClose();
         },
         (err: Error) => setError(err.message),
       )
       .finally(() => setBusy(false));
   };
-  if (!cert) return null;
   return (
     <Modal onClose={() => !busy && onClose()}>
       <form className="contents" onSubmit={submit}>
         <ModalHeader icon={<Icon name="alert" />} iconTone="danger">
-          <ModalTitle>Revoke {mainName(cert)}?</ModalTitle>
-          <ModalDescription>
-            It goes on its authority's revocation list, and systems that check the list stop trusting it. This cannot be
-            undone.
-          </ModalDescription>
+          <ModalTitle>{title}</ModalTitle>
+          <ModalDescription>{about}</ModalDescription>
         </ModalHeader>
-        <ModalBody className="grid content-start gap-4 ct-form">
-          <Label className="grid gap-1.5">
-            Reason
-            <Dropdown value={reason} onChange={(v) => setReason(String(v))} aria-label="Reason" className="w-full">
-              {REASONS.filter(([id]) => id !== "ca_compromise").map(([id, l]) => (
-                <Option key={id} value={id}>
-                  {l}
-                </Option>
-              ))}
-            </Dropdown>
-          </Label>
-          {error && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-        </ModalBody>
+        {(reasons || error) && (
+          <ModalBody className="grid content-start gap-4 ct-form">
+            {reasons && (
+              <Label className="grid gap-1.5">
+                Reason
+                <Dropdown value={reason} onChange={(v) => setReason(String(v))} aria-label="Reason" className="w-full">
+                  {reasons.map(([id, l]) => (
+                    <Option key={id} value={id}>
+                      {l}
+                    </Option>
+                  ))}
+                </Dropdown>
+              </Label>
+            )}
+            {error && (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+          </ModalBody>
+        )}
         <ModalFooter>
           <Button variant="outline" type="button" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
           <Button variant="destructive" type="submit" disabled={busy}>
-            Revoke certificate
+            {action}
           </Button>
         </ModalFooter>
       </form>
     </Modal>
+  );
+}
+
+function RevokeDialog({ cert, onClose, say }: { cert: Certificate | null; onClose: () => void; say: Say }) {
+  if (!cert) return null;
+  return (
+    <StopDialog
+      title={`Revoke ${mainName(cert)}?`}
+      about="It goes on its authority's revocation list, and systems that check the list stop trusting it. This cannot be undone."
+      action="Revoke certificate"
+      reasons={REASONS.filter(([id]) => id !== "ca_compromise")}
+      first="superseded"
+      run={(reason) => revoke(cert.id, reason)}
+      done={`${mainName(cert)} is revoked`}
+      onClose={onClose}
+      say={say}
+    />
   );
 }
 
@@ -1275,68 +1315,24 @@ function AuthorityDialog({
 }
 
 function DisableDialog({ a, onClose, say }: { a: Authority | null; onClose: () => void; say: Say }) {
-  const [reason, setReason] = useState("cessation_of_operation");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const root = !a?.parent_id;
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!a) return;
-    setBusy(true);
-    setError(null);
-    disable(a.id, root ? undefined : reason)
-      .then(
-        () => {
-          say(`${a.name} is turned off`);
-          onClose();
-        },
-        (err: Error) => setError(err.message),
-      )
-      .finally(() => setBusy(false));
-  };
   if (!a) return null;
+  const root = !a.parent_id;
   return (
-    <Modal onClose={() => !busy && onClose()}>
-      <form className="contents" onSubmit={submit}>
-        <ModalHeader icon={<Icon name="alert" />} iconTone="danger">
-          <ModalTitle>Turn off {a.name}?</ModalTitle>
-          <ModalDescription>
-            {root
-              ? "It signs nothing more, and neither does anything under it. Certificates already issued stay valid until they end or are revoked."
-              : "It signs nothing more, and goes on its parent's revocation list at once, so systems stop trusting what it issued. This cannot be undone."}
-          </ModalDescription>
-        </ModalHeader>
-        {(!root || error) && (
-          <ModalBody className="grid content-start gap-4 ct-form">
-            {!root && (
-              <Label className="grid gap-1.5">
-                Reason
-                <Dropdown value={reason} onChange={(v) => setReason(String(v))} aria-label="Reason" className="w-full">
-                  {REASONS.filter(([id]) => id !== "unspecified").map(([id, l]) => (
-                    <Option key={id} value={id}>
-                      {l}
-                    </Option>
-                  ))}
-                </Dropdown>
-              </Label>
-            )}
-            {error && (
-              <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
-          </ModalBody>
-        )}
-        <ModalFooter>
-          <Button variant="outline" type="button" onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
-          <Button variant="destructive" type="submit" disabled={busy}>
-            Turn off authority
-          </Button>
-        </ModalFooter>
-      </form>
-    </Modal>
+    <StopDialog
+      title={`Turn off ${a.name}?`}
+      about={
+        root
+          ? "It signs nothing more, and neither does anything under it. Certificates already issued stay valid until they end or are revoked."
+          : "It signs nothing more, and goes on its parent's revocation list at once, so systems stop trusting what it issued. This cannot be undone."
+      }
+      action="Turn off authority"
+      reasons={root ? undefined : REASONS.filter(([id]) => id !== "unspecified")}
+      first="cessation_of_operation"
+      run={(reason) => disable(a.id, root ? undefined : reason)}
+      done={`${a.name} is turned off`}
+      onClose={onClose}
+      say={say}
+    />
   );
 }
 

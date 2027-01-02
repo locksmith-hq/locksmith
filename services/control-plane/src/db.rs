@@ -240,13 +240,7 @@ impl Database {
         E: From<sql::Error> + Send,
         F: for<'c> FnOnce(&'c mut PgConnection) -> TxFuture<'c, T, E> + Send,
     {
-        let span = tracing::info_span!(
-            "db.transaction",
-            otel.kind = "client",
-            db.system.name = "postgresql",
-            error = tracing::field::Empty,
-        );
-        self.transaction(None, f).instrument(span).await
+        self.transaction(None, f).instrument(unbound_span()).await
     }
 
     /// Run `f` in one transaction for a sign-in (T1 design decision 6): no org is bound yet, but
@@ -266,18 +260,14 @@ impl Database {
         E: From<sql::Error> + Send,
         F: for<'c> FnOnce(&'c mut PgConnection) -> TxFuture<'c, T, E> + Send,
     {
-        let span = tracing::info_span!(
-            "db.transaction",
-            otel.kind = "client",
-            db.system.name = "postgresql",
-            error = tracing::field::Empty,
-        );
         let login = Login {
             issuer: issuer.to_owned(),
             subject: subject.to_owned(),
             email: verified_email.map(str::to_lowercase),
         };
-        self.run(None, Some(login), None, f).instrument(span).await
+        self.run(None, Some(login), None, f)
+            .instrument(unbound_span())
+            .await
     }
 
     /// Run `f` in one transaction for a verified user's own account (decision WA-2, migration 0122): no workspace is
@@ -291,14 +281,8 @@ impl Database {
         E: From<sql::Error> + Send,
         F: for<'c> FnOnce(&'c mut PgConnection) -> TxFuture<'c, T, E> + Send,
     {
-        let span = tracing::info_span!(
-            "db.transaction",
-            otel.kind = "client",
-            db.system.name = "postgresql",
-            error = tracing::field::Empty,
-        );
         self.run(None, None, Some(user_id), f)
-            .instrument(span)
+            .instrument(unbound_span())
             .await
     }
 
@@ -604,6 +588,16 @@ impl Readiness for DbReadiness {
     fn is_ready(&self) -> bool {
         self.is_migrated() && self.is_reachable()
     }
+}
+
+/// The span of a transaction with no org bound.
+fn unbound_span() -> tracing::Span {
+    tracing::info_span!(
+        "db.transaction",
+        otel.kind = "client",
+        db.system.name = "postgresql",
+        error = tracing::field::Empty,
+    )
 }
 
 #[cfg(test)]

@@ -17,20 +17,21 @@
 use std::sync::Arc;
 
 use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use ls_agent_token::key_fingerprint;
-use ls_envelope::{SealKeyKind, SealPublicKey};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::auth::{AgentAuth, AuthError};
 use crate::cluster_rewrap::{Key, Version, seal_versions};
 use crate::decrypt::{ControlPlane, Unwrapper};
+use crate::internal_route::{InternalOrg, internal_route};
+use crate::share_rewrap::{x_wing, x_wing_key};
 
 /// The route, relative to the gateway's root.
 pub const PATH: &str = "/internal/v1/service-account-reads/rewrap";
@@ -91,6 +92,8 @@ struct Rewrapped {
     keys: Vec<Key>,
 }
 
+internal_route!(ReadRewrapState);
+
 pub fn router(state: ReadRewrapState) -> Router {
     Router::new()
         .route(PATH, post(rewrap))
@@ -101,17 +104,9 @@ pub fn router(state: ReadRewrapState) -> Router {
 
 async fn rewrap(
     State(state): State<ReadRewrapState>,
-    headers: HeaderMap,
+    InternalOrg(org): InternalOrg,
     body: axum::body::Bytes,
 ) -> Response {
-    // The service token first: nothing of the request is read for anyone else.
-    let org = match state
-        .control_plane
-        .admit_internal(state.fixed_org, &headers)
-    {
-        Ok(org) => org,
-        Err(status) => return status.into_response(),
-    };
     let Ok(ask) = serde_json::from_slice::<Ask>(&body) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
@@ -130,16 +125,9 @@ async fn rewrap(
 async fn rewrap_export(
     State(state): State<ReadRewrapState>,
     Path(export_id): Path<Uuid>,
-    headers: HeaderMap,
+    InternalOrg(org): InternalOrg,
     body: axum::body::Bytes,
 ) -> Response {
-    let org = match state
-        .control_plane
-        .admit_internal(state.fixed_org, &headers)
-    {
-        Ok(org) => org,
-        Err(status) => return status.into_response(),
-    };
     let Ok(ask) = serde_json::from_slice::<ExportAsk>(&body) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
@@ -175,17 +163,9 @@ async fn seal_export(
     };
     let public = serde_json::from_slice::<ExportKey>(&answer)
         .ok()
-        .and_then(|k| B64.decode(k.public_key.as_bytes()).ok())
-        .and_then(|k| x_wing(&k))
+        .and_then(|k| x_wing_key(&k.public_key))
         .ok_or(StatusCode::BAD_GATEWAY)?;
     seal_versions(&state.unwrapper, cp, org, public, items).await
-}
-
-/// Only an X-Wing key, which is post-quantum like every new seal key.
-fn x_wing(key: &[u8]) -> Option<SealPublicKey> {
-    SealPublicKey::from_bytes(key)
-        .ok()
-        .filter(|k| k.kind() == SealKeyKind::XWing)
 }
 
 async fn seal(state: &ReadRewrapState, org: Uuid, ask: Ask) -> Result<Vec<Key>, StatusCode> {
@@ -230,20 +210,17 @@ mod tests {
     use super::*;
     use crate::auth::JwksSettings;
     use crate::auth::testkit::StubJwks;
-    use crate::decrypt::testkit;
+    use crate::decrypt::testkit::{self, TOKEN};
     use axum::body::Body;
     use axum::http::Request;
     use ls_agent_token::{AgentTokenSigner, ServiceGrant};
     use ls_envelope::{SecretKey32, ShareBinding, link_public_key, open_share};
-    use secrecy::SecretString;
     use serde_json::{Value, json};
     use tower::ServiceExt;
-    use url::Url;
     use wiremock::matchers::{body_json, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
     use zeroize::Zeroizing;
 
-    const TOKEN: &str = "test-only-gateway-service-token-0123456789";
     const ORG: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000a1);
     const SECRET: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000b2);
     const ACCOUNT: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000c3);
@@ -285,26 +262,12 @@ mod tests {
             .respond_with(ResponseTemplate::new(204))
             .mount(server)
             .await;
-        Mock::given(method("GET"))
-            .and(path(format!(
-                "/internal/v1/secrets/{SECRET}/versions/3/material"
-            )))
-            .respond_with(ResponseTemplate::new(200).set_body_json(sealed.json(SECRET, 3)))
-            .mount(server)
-            .await;
-        let cp = ControlPlane::new(
-            Url::parse(&server.uri()).unwrap(),
-            Uuid::nil(),
-            SecretString::from(TOKEN),
-        )
-        .unwrap();
+        testkit::mount_material(server, &sealed, SECRET, 3).await;
+        let cp = testkit::control_plane(&server.uri());
         let jwks = Arc::new(StubJwks::with(signer().jwks()));
         let router = router(ReadRewrapState {
-            control_plane: Arc::new(cp),
-            unwrapper: Arc::new(testkit::FakeKms {
-                dek: Some(sealed.dek),
-                calls: Default::default(),
-            }),
+            control_plane: cp,
+            unwrapper: Arc::new(testkit::FakeKms::opening(&sealed)),
             tokens: Arc::new(AgentAuth::any_org(jwks, JwksSettings::default())),
             fixed_org,
         });

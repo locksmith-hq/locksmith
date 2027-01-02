@@ -636,18 +636,7 @@ async fn denied(
     }
     let code = ls_audit::Code::try_new(reason).unwrap_or(ls_audit::Code::new("refused"));
     let event = audit::workload_identity_denied(reg.id, None, issuer, code, claims);
-    let result = state
-        .db()
-        .with_org(org_id, move |c| {
-            Box::pin(async move {
-                audit::append(c, org_id, &event).await?;
-                Ok::<_, ApiError>(())
-            })
-        })
-        .await;
-    if let Err(e) = result {
-        tracing::warn!(org_id = %org_id, error.type = e.error_type(), error.source = e.source_line(), "workload_identity.denied event could not be recorded");
-    }
+    super::workload_tokens::append_denied(state, org_id, event).await;
 }
 
 /// `(claim, value)` for the id claims worth keeping, from a verified grant only.

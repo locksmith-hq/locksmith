@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
@@ -42,6 +42,7 @@ use uuid::Uuid;
 use crate::decrypt::{
     BoxFuture, ControlPlane, DecryptError, MaterialSource, Unwrapper, open_data_key,
 };
+use crate::internal_route::{InternalOrg, internal_route};
 use crate::reseal::ResealStore;
 
 /// The routes, relative to the gateway's root.
@@ -185,6 +186,8 @@ struct Marks<'a> {
     items: &'a [VersionMark],
 }
 
+internal_route!(MatchState);
+
 pub fn router(state: MatchState) -> Router {
     Router::new()
         .route(
@@ -197,16 +200,9 @@ pub fn router(state: MatchState) -> Router {
 
 async fn found(
     State(state): State<MatchState>,
-    headers: HeaderMap,
+    InternalOrg(org): InternalOrg,
     body: axum::body::Bytes,
 ) -> Response {
-    let org = match state
-        .control_plane
-        .admit_internal(state.fixed_org, &headers)
-    {
-        Ok(org) => org,
-        Err(status) => return status.into_response(),
-    };
     match mark_found(&state, org, &body).await {
         Ok(marks) => {
             tracing::info!(org_id = %org, count = marks.items.len(), "scan findings marked");
@@ -242,14 +238,7 @@ async fn mark_found(state: &MatchState, org: Uuid, body: &[u8]) -> Result<FoundM
     })
 }
 
-async fn secrets(State(state): State<MatchState>, headers: HeaderMap) -> Response {
-    let org = match state
-        .control_plane
-        .admit_internal(state.fixed_org, &headers)
-    {
-        Ok(org) => org,
-        Err(status) => return status.into_response(),
-    };
+async fn secrets(State(state): State<MatchState>, InternalOrg(org): InternalOrg) -> Response {
     match mark_secrets(&state, org).await {
         Ok(done) => {
             tracing::info!(
@@ -410,18 +399,15 @@ impl Unwrapper for Remember<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decrypt::testkit;
+    use crate::decrypt::testkit::{self, TOKEN};
     use axum::body::Body;
     use axum::http::Request;
     use ls_envelope::{Found, SecretBytes, seal_found};
-    use secrecy::SecretString;
     use std::sync::atomic::Ordering;
     use tower::ServiceExt;
-    use url::Url;
     use wiremock::matchers::{header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    const TOKEN: &str = "test-only-gateway-service-token-0123456789";
     const ORG: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000002a1);
     const SECRET: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000002b2);
     const KEY: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000002d4);
@@ -478,18 +464,10 @@ mod tests {
             .respond_with(ResponseTemplate::new(stored))
             .mount(server)
             .await;
-        let cp = ControlPlane::new(
-            Url::parse(&server.uri()).unwrap(),
-            Uuid::nil(),
-            SecretString::from(TOKEN),
-        )
-        .unwrap();
+        let cp = testkit::control_plane(&server.uri());
         let router = router(MatchState {
-            control_plane: Arc::new(cp),
-            unwrapper: Arc::new(testkit::FakeKms {
-                dek: Some(sealed.dek),
-                calls: Default::default(),
-            }),
+            control_plane: cp,
+            unwrapper: Arc::new(testkit::FakeKms::opening(&sealed)),
             fixed_org: None,
         });
         (router, sealed)

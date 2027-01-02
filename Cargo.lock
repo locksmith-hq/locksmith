@@ -3203,11 +3203,14 @@ dependencies = [
 name = "ls-audit"
 version = "0.1.1"
 dependencies = [
+ "base64 0.23.1",
  "ed25519-dalek",
  "hex",
+ "ls-envelope",
  "ls-pg-test",
  "ml-dsa",
  "proptest",
+ "secrecy",
  "serde_json",
  "sha2 0.11.3",
  "sqlx-core",

@@ -41,7 +41,6 @@ use crate::db::sql::{self, PgConnection, PgRow, Row};
 use crate::problem::{ApiError, Kind};
 use crate::share_rewrap::LINK_PUBLIC_KEY_LEN;
 
-const MAX_NAME_CHARS: usize = 100;
 /// Rewraps one pull waits for. Each keeps what it did, so a first pull of a larger environment ends in the next one.
 const MAX_ROUNDS: usize = 20;
 
@@ -211,11 +210,7 @@ pub async fn create(
     org: OrgBinding,
     ApiJson(input): ApiJson<NewKubernetesCluster>,
 ) -> Result<Response, ApiError> {
-    let name = input.name.trim().to_owned();
-    if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
-        return Err(ApiError::validation("`name` must be 1 to 100 characters"));
-    }
-    super::validate_visible("name", &name)?;
+    let name = super::visible_name(&input.name)?;
     let hash = lookup_hash(&input.lookup)
         .ok_or_else(|| ApiError::validation("`lookup` must be 32 bytes in base64url"))?;
     let public = B64

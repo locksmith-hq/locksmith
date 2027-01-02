@@ -908,10 +908,48 @@ pub(crate) mod testkit {
         }
     }
 
+    /// The service token of [`control_plane`].
+    pub const TOKEN: &str = "test-only-gateway-service-token-0123456789";
+
+    /// A control-plane client for no org yet, as an internal route's state holds it.
+    pub fn control_plane(uri: &str) -> std::sync::Arc<ControlPlane> {
+        let client = ControlPlane::new(uri.parse().unwrap(), Uuid::nil(), TOKEN.into());
+        std::sync::Arc::new(client.unwrap())
+    }
+
+    /// The control plane answers the version's sealed material.
+    pub async fn mount_material(
+        server: &wiremock::MockServer,
+        sealed: &Sealed,
+        secret: Uuid,
+        version: u32,
+    ) {
+        use wiremock::matchers::{method, path};
+        wiremock::Mock::given(method("GET"))
+            .and(path(format!(
+                "/internal/v1/secrets/{secret}/versions/{version}/material"
+            )))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(sealed.json(secret, version)),
+            )
+            .mount(server)
+            .await;
+    }
+
     /// Returns a fixed DEK (or an error) and counts unwrap calls.
     pub struct FakeKms {
         pub dek: Option<[u8; 32]>,
         pub calls: AtomicUsize,
+    }
+
+    impl FakeKms {
+        /// A KMS that opens this version.
+        pub fn opening(sealed: &Sealed) -> Self {
+            Self {
+                dek: Some(sealed.dek),
+                calls: AtomicUsize::new(0),
+            }
+        }
     }
 
     impl Unwrapper for FakeKms {

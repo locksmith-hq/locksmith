@@ -13,8 +13,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use reqwest::{StatusCode, Url};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde::Deserialize;
+
+use crate::peer::{Peer, from_peer, with_path};
 
 /// Largest answer read: a list of provider ids.
 const MAX_ANSWER: usize = 16 * 1024;
@@ -130,14 +132,16 @@ pub fn parse(body: &[u8]) -> Result<Vec<String>, AppsError> {
     Ok(out)
 }
 
+from_peer!(AppsError);
+
+/// How this call is named in the logs.
+const CALL: &str = "oauth_apps";
+
 /// Asks the gateway over HTTP. No `Debug`/`Clone`: it holds the service token.
 pub struct GatewayOAuthApps {
-    client: reqwest::Client,
-    /// Where this API calls the gateway.
-    internal: Url,
+    gateway: Peer,
     /// The gateway's public URL, which the browser opens.
     public: Url,
-    token: SecretString,
     cache: Mutex<Option<(Instant, Vec<String>)>>,
 }
 
@@ -145,33 +149,22 @@ impl GatewayOAuthApps {
     /// `internal` is where this API reaches the gateway, `public` where a browser does; `token` the gateway service
     /// token.
     pub fn new(internal: &str, public: &str, token: &SecretString) -> Result<Self, AppsError> {
-        let client = ls_http::builder()
-            .map_err(|_| AppsError::Setup)?
-            .connect_timeout(Duration::from_secs(3))
-            .timeout(Duration::from_secs(5))
-            .build()
-            .map_err(|_| AppsError::Setup)?;
-        let internal = Url::parse(internal).map_err(|_| AppsError::Setup)?;
         let public = Url::parse(public).map_err(|_| AppsError::Setup)?;
         if public.cannot_be_a_base() {
             return Err(AppsError::Setup);
         }
         Ok(Self {
-            client,
-            internal,
+            gateway: Peer::gateway(internal, token, Duration::from_secs(5))?,
             public,
-            token: SecretString::from(token.expose_secret().to_owned()),
             cache: Mutex::new(None),
         })
     }
 
-    fn url(base: &Url, segments: &[&str]) -> Result<Url, AppsError> {
-        let mut url = base.clone();
-        url.path_segments_mut()
-            .map_err(|_| AppsError::Setup)?
-            .pop_if_empty()
-            .extend(segments);
-        Ok(url)
+    /// A page of the gateway for the browser, for the flow `state`.
+    fn page(&self, path: &[&str], state: &str) -> String {
+        let mut url = with_path(&self.public, path).unwrap_or_else(|| self.public.clone());
+        url.query_pairs_mut().append_pair("state", state);
+        url.into()
     }
 
     fn cached(&self) -> Option<Vec<String>> {
@@ -188,43 +181,8 @@ impl OAuthApps for GatewayOAuthApps {
             if let Some(v) = self.cached() {
                 return Ok(v);
             }
-            let resp = self
-                .client
-                .get(Self::url(
-                    &self.internal,
-                    &["internal", "v1", "oauth", "apps"],
-                )?)
-                .bearer_auth(self.token.expose_secret())
-                .send()
-                .await
-                .map_err(|e| {
-                    ls_service::telemetry::call_unanswered(
-                        "gateway",
-                        "oauth_apps",
-                        ls_http::error_type(&e),
-                    );
-                    AppsError::Unavailable
-                })?;
-            if resp.status() != StatusCode::OK {
-                ls_service::telemetry::call_refused(
-                    "gateway",
-                    "oauth_apps",
-                    resp.status().as_u16(),
-                );
-                return Err(AppsError::Unavailable);
-            }
-            let bytes = resp.bytes().await.map_err(|e| {
-                ls_service::telemetry::call_unanswered(
-                    "gateway",
-                    "oauth_apps",
-                    ls_http::error_type(&e),
-                );
-                AppsError::Unavailable
-            })?;
-            if bytes.len() > MAX_ANSWER {
-                return Err(AppsError::Malformed);
-            }
-            let v = parse(&bytes)?;
+            let call = self.gateway.get(CALL, &["oauth", "apps"])?;
+            let v = parse(&call.ok(MAX_ANSWER).await?)?;
             if let Ok(mut g) = self.cache.lock() {
                 *g = Some((Instant::now(), v.clone()));
             }
@@ -233,52 +191,14 @@ impl OAuthApps for GatewayOAuthApps {
     }
 
     fn start_url(&self, state: &str) -> String {
-        let mut url =
-            Self::url(&self.public, &["oauth", "start"]).unwrap_or_else(|_| self.public.clone());
-        url.query_pairs_mut().append_pair("state", state);
-        url.into()
+        self.page(&["oauth", "start"], state)
     }
 
     fn github_app(&self) -> StatusFuture<'_> {
         Box::pin(async move {
-            let resp = self
-                .client
-                .get(Self::url(
-                    &self.internal,
-                    &["internal", "v1", "github-app"],
-                )?)
-                .bearer_auth(self.token.expose_secret())
-                .send()
-                .await
-                .map_err(|e| {
-                    ls_service::telemetry::call_unanswered(
-                        "gateway",
-                        "oauth_apps",
-                        ls_http::error_type(&e),
-                    );
-                    AppsError::Unavailable
-                })?;
-            if resp.status() != StatusCode::OK {
-                ls_service::telemetry::call_refused(
-                    "gateway",
-                    "oauth_apps",
-                    resp.status().as_u16(),
-                );
-                return Err(AppsError::Unavailable);
-            }
-            let bytes = resp.bytes().await.map_err(|e| {
-                ls_service::telemetry::call_unanswered(
-                    "gateway",
-                    "oauth_apps",
-                    ls_http::error_type(&e),
-                );
-                AppsError::Unavailable
-            })?;
-            if bytes.len() > MAX_ANSWER {
-                return Err(AppsError::Malformed);
-            }
-            let status: GithubAppStatus =
-                serde_json::from_slice(&bytes).map_err(|_| AppsError::Malformed)?;
+            let call = self.gateway.get(CALL, &["github-app"])?;
+            let status: GithubAppStatus = serde_json::from_slice(&call.ok(MAX_ANSWER).await?)
+                .map_err(|_| AppsError::Malformed)?;
             // An app made since the list was kept: read the list again next time, so the connect dialog offers it at
             // once.
             if status.app.is_some()
@@ -298,50 +218,31 @@ impl OAuthApps for GatewayOAuthApps {
         organization: Option<&'a str>,
     ) -> SetupFuture<'a> {
         Box::pin(async move {
-            let url = Self::url(&self.internal, &["internal", "v1", "github-app", "setups"])
-                .map_err(|_| SetupError::Unavailable)?;
-            let resp = self
-                .client
-                .post(url)
-                .bearer_auth(self.token.expose_secret())
-                .header(reqwest::header::CONTENT_TYPE, "application/json")
-                .body(
-                    serde_json::json!({
-                        "binding_hash": binding_hash,
-                        "organization": organization,
-                    })
-                    .to_string(),
-                )
+            let unavailable = |_| SetupError::Unavailable;
+            let answer = self
+                .gateway
+                .post(CALL, &["github-app", "setups"])
+                .map_err(unavailable)?
+                .json(&serde_json::json!({
+                    "binding_hash": binding_hash,
+                    "organization": organization,
+                }))
                 .send()
                 .await
-                .map_err(|e| {
-                    ls_service::telemetry::call_unanswered(
-                        "gateway",
-                        "oauth_apps",
-                        ls_http::error_type(&e),
-                    );
-                    SetupError::Unavailable
-                })?;
-            match resp.status() {
+                .map_err(unavailable)?;
+            match answer.status() {
                 StatusCode::OK => {}
                 StatusCode::CONFLICT => return Err(SetupError::NotAvailable),
                 StatusCode::BAD_REQUEST => return Err(SetupError::BadOrganization),
                 StatusCode::TOO_MANY_REQUESTS => return Err(SetupError::Busy),
-                _ => return Err(SetupError::Unavailable),
+                _ => return Err(unavailable(answer.refused())),
             }
-            let bytes = resp.bytes().await.map_err(|e| {
-                ls_service::telemetry::call_unanswered(
-                    "gateway",
-                    "oauth_apps",
-                    ls_http::error_type(&e),
-                );
-                SetupError::Unavailable
-            })?;
+            let body = answer.read(MAX_ANSWER).await.map_err(unavailable)?;
             #[derive(Deserialize)]
             struct Made {
                 state: String,
             }
-            let made: Made = serde_json::from_slice(&bytes).map_err(|_| SetupError::Unavailable)?;
+            let made: Made = serde_json::from_slice(&body).map_err(|_| SetupError::Unavailable)?;
             let ok = made.state.len() == 43
                 && made
                     .state
@@ -356,10 +257,7 @@ impl OAuthApps for GatewayOAuthApps {
     }
 
     fn github_app_setup_url(&self, state: &str) -> String {
-        let mut url = Self::url(&self.public, &["oauth", "github-app", "new"])
-            .unwrap_or_else(|_| self.public.clone());
-        url.query_pairs_mut().append_pair("state", state);
-        url.into()
+        self.page(&["oauth", "github-app", "new"], state)
     }
 }
 

@@ -5,17 +5,18 @@
 
 mod common;
 
+use common::http::{Reply, call, send};
+use common::jwt::{TestKey, now, payload, signer, stub_issuer};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
-use axum::http::{HeaderMap, Request, StatusCode};
+use axum::http::{Request, StatusCode};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use http_body_util::BodyExt;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
-use ls_control_plane::agent_token::{AUDIENCE, AgentTokenSigner, JwkSet, verify};
+use ls_control_plane::agent_token::{AUDIENCE, JwkSet, verify};
 use ls_control_plane::app::{self, AppState};
 use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::auth::abuse::AbuseLimits;
@@ -28,11 +29,8 @@ use p256::pkcs8::EncodePrivateKey as _;
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use sqlx_core::connection::Connection;
-use tower::ServiceExt;
 use uuid::Uuid;
-use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
-use zeroize::Zeroizing;
+use wiremock::MockServer;
 
 // Test-only values.
 const SERVICE_TOKEN: &str = "test-only-gateway-service-token-0123456789";
@@ -40,62 +38,6 @@ const AUD: &str = "https://locksmith.example";
 const DEV: IssuerAccess = IssuerAccess {
     allow_private_hosts: true,
 };
-
-struct TestKey {
-    kid: String,
-    signing: p256::ecdsa::SigningKey,
-}
-
-impl TestKey {
-    fn new(kid: &str, seed: u8) -> Self {
-        Self {
-            kid: kid.to_owned(),
-            signing: p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap(),
-        }
-    }
-
-    fn jwk(&self) -> Value {
-        let point = self.signing.verifying_key().to_sec1_point(false);
-        json!({
-            "kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig", "kid": self.kid,
-            "x": URL_SAFE_NO_PAD.encode(point.x().unwrap()),
-            "y": URL_SAFE_NO_PAD.encode(point.y().unwrap()),
-        })
-    }
-
-    fn mint(&self, claims: &Value) -> String {
-        let mut header = Header::new(Algorithm::ES256);
-        header.kid = Some(self.kid.clone());
-        let der = self.signing.to_pkcs8_der().unwrap();
-        jsonwebtoken::encode(&header, claims, &EncodingKey::from_ec_der(der.as_bytes())).unwrap()
-    }
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
-}
-
-/// A stub OpenID issuer: discovery plus one JWKS.
-async fn stub_issuer(key: &TestKey) -> MockServer {
-    let server = MockServer::start().await;
-    let url = server.uri();
-    Mock::given(method("GET"))
-        .and(path("/.well-known/openid-configuration"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "issuer": url, "jwks_uri": format!("{url}/jwks"),
-        })))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/jwks"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "keys": [key.jwk()] })))
-        .mount(&server)
-        .await;
-    server
-}
 
 /// GitHub-shaped claims for `issuer`. `canary` rides in `actor`, a claim no policy names.
 fn claims(issuer: &str, git_ref: &str) -> Value {
@@ -107,46 +49,6 @@ fn claims(issuer: &str, git_ref: &str) -> Value {
     })
 }
 
-struct Reply {
-    status: StatusCode,
-    headers: HeaderMap,
-    body: Value,
-    raw: String,
-}
-
-async fn send(app: &Router, req: Request<Body>) -> Reply {
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let (parts, body) = resp.into_parts();
-    let bytes = body.collect().await.unwrap().to_bytes();
-    Reply {
-        status: parts.status,
-        headers: parts.headers,
-        body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-        raw: String::from_utf8_lossy(&bytes).into_owned(),
-    }
-}
-
-async fn call(
-    app: &Router,
-    method: &str,
-    uri: &str,
-    org: Option<Uuid>,
-    body: Option<Value>,
-) -> Reply {
-    let mut b = Request::builder().method(method).uri(uri);
-    if let Some(o) = org {
-        b = b.header("x-locksmith-dev-org", o.to_string());
-    }
-    let req = match body {
-        Some(v) => b
-            .header("content-type", "application/json")
-            .body(Body::from(v.to_string())),
-        None => b.body(Body::empty()),
-    }
-    .unwrap();
-    send(app, req).await
-}
-
 async fn exchange(app: &Router, policy: &str, token: &str) -> Reply {
     call(
         app,
@@ -156,10 +58,6 @@ async fn exchange(app: &Router, policy: &str, token: &str) -> Reply {
         Some(json!({ "policy": policy, "token": token })),
     )
     .await
-}
-
-fn signer() -> AgentTokenSigner {
-    AgentTokenSigner::from_seed(Zeroizing::new([0x5a; 32])).unwrap()
 }
 
 fn state(
@@ -373,11 +271,6 @@ async fn insert_policy_ref(
     .unwrap();
     c.close().await.unwrap();
     policy
-}
-
-fn payload(token: &str) -> Value {
-    let part = token.split('.').nth(1).unwrap();
-    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(part).unwrap()).unwrap()
 }
 
 fn keys(v: &Value) -> Vec<&str> {

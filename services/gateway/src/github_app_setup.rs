@@ -521,7 +521,7 @@ async fn claim(
     )) {
         resp.headers_mut().insert(header::SET_COOKIE, v);
     }
-    no_store(resp.headers_mut());
+    crate::answer::private_page(resp.headers_mut());
     resp
 }
 
@@ -735,14 +735,6 @@ fn write_file(path: &Path, file: &AppFile) -> std::io::Result<()> {
     result
 }
 
-fn no_store(h: &mut HeaderMap) {
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    h.insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
-    );
-}
-
 fn html_response(status: StatusCode, html: String, csp: &str) -> Response {
     let mut resp = (status, html).into_response();
     let h = resp.headers_mut();
@@ -753,7 +745,7 @@ fn html_response(status: StatusCode, html: String, csp: &str) -> Response {
     if let Ok(v) = HeaderValue::from_str(csp) {
         h.insert(header::CONTENT_SECURITY_POLICY, v);
     }
-    no_store(h);
+    crate::answer::private_page(h);
     resp
 }
 

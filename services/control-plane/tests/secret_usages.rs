@@ -4,7 +4,8 @@
 
 mod common;
 
-use std::sync::{Arc, Mutex};
+use common::mail::Outbox;
+use std::sync::Arc;
 
 use axum::http::StatusCode;
 use common::mcp::*;
@@ -12,27 +13,9 @@ use common::people::World;
 use ls_control_plane::app::AgentOAuth;
 use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::db::sql;
-use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
 use secrecy::SecretString;
 use serde_json::Value;
 use uuid::Uuid;
-
-/// A mailer that keeps what it was given.
-#[derive(Default)]
-struct Outbox(Mutex<Vec<OutboundMail>>);
-
-impl Mailer for Outbox {
-    fn kind(&self) -> &'static str {
-        "test"
-    }
-
-    fn send<'a>(&'a self, mail: &'a OutboundMail) -> MailFuture<'a> {
-        Box::pin(async move {
-            self.0.lock().unwrap().push(mail.clone());
-            Ok(())
-        })
-    }
-}
 
 async fn path_of(w: &World, secret: Uuid) -> String {
     let mut c = w.pg.admin().await;

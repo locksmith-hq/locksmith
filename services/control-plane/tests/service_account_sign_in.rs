@@ -6,8 +6,9 @@ mod common;
 use axum::http::{Method, StatusCode};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use common::jwt::signer;
 use common::people::{Call, Reply, World};
-use ls_control_plane::agent_token::{AgentTokenSigner, ServiceClaims, verify, verify_service};
+use ls_control_plane::agent_token::{ServiceClaims, verify, verify_service};
 use ls_control_plane::app::AgentOAuth;
 use ls_control_plane::auth::external::{DEFAULT_MAX_LIFETIME, ExternalVerifier};
 use ls_control_plane::auth::issuers::{IssuerAccess, IssuerRegistry};
@@ -17,16 +18,11 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
-use zeroize::Zeroizing;
 
 const URL: &str = "/v1/service-accounts";
 const SIGN_IN: &str = "/v1/service-account-tokens";
 /// This server's own address, which every identity token must be made for.
 const SERVER: &str = "https://console.example.test/v1/oauth";
-
-fn signer() -> AgentTokenSigner {
-    AgentTokenSigner::from_seed(Zeroizing::new([0x5a; 32])).unwrap()
-}
 
 fn production() -> Value {
     json!({ "platform": "github", "repository": "acme/shop", "repository_id": "42", "environment": "production" })

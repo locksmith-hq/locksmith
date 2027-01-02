@@ -40,6 +40,8 @@ example `https://git.corp.example`). Nothing else changes for agents.
   A host name that resolves to loopback stays blocked.
 - A network entry must be private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `fc00::/7`, or
   loopback and link-local as above). Public addresses need no entry, and a wide entry such as `0.0.0.0/0` is refused.
+- Reserved ranges such as `198.18.0.0/15` and `240.0.0.0/4` are not public. If your network uses one, list the service
+  by its host name.
 - A secret with no binding is never sent to an internal service on its first use: internal services are reached only
   through a binding someone saved.
 - A sync reaches a listed internal host only when a workspace owner or admin saved its connection's settings (the

@@ -1,4 +1,5 @@
 use super::*;
+use std::net::IpAddr;
 
 fn ip(s: &str) -> IpAddr {
     s.parse().unwrap()
@@ -138,6 +139,27 @@ fn guard_ranges() {
         "::ffff:127.0.0.1",
         "::ffff:10.0.0.1",
         "::ffff:169.254.169.254",
+        "192.0.0.8",
+        "192.0.2.1",
+        "198.18.0.1",
+        "198.19.255.255",
+        "198.51.100.1",
+        "203.0.113.1",
+        "224.0.0.1",
+        "240.0.0.1",
+        "::10.0.0.1",
+        "::8.8.8.8",
+        "fec0::1",
+        "100::1",
+        "ff02::1",
+        "2001:db8::1",
+        "3fff:fff::1",
+        "2001:0:808:808::1",
+        "2001:2::1",
+        "2002:808:808::1",
+        "64:ff9b::10.0.0.1",
+        "64:ff9b::127.0.0.1",
+        "64:ff9b:1::8.8.8.8",
     ] {
         assert!(is_private(ip(p)), "{p} should be private");
     }
@@ -149,13 +171,38 @@ fn guard_ranges() {
         "172.32.0.1",
         "2606:4700::1111",
         "::ffff:8.8.8.8",
+        "192.0.1.1",
+        "198.17.255.255",
+        "198.20.0.1",
+        "223.255.255.255",
+        "2001:200::1",
+        "2001:4860:4860::8888",
+        "2a00:1450::1",
+        // How an IPv6-only network reaches an IPv4 host.
+        "64:ff9b::8.8.8.8",
     ] {
         assert!(!is_private(ip(p)), "{p} should be public");
     }
-    for m in ["169.254.169.254", "::ffff:169.254.169.254", "fd00:ec2::254"] {
+    for m in [
+        "169.254.169.254",
+        "::ffff:169.254.169.254",
+        "64:ff9b::169.254.169.254",
+        "64:ff9b:1::169.254.169.254",
+        "fd00:ec2::254",
+    ] {
         assert!(is_metadata(ip(m)), "{m}");
+        assert!(!address_allowed(ip(m), true), "{m}");
     }
     assert!(!is_metadata(ip("169.254.169.253")));
+    for t in ["::10.0.0.1", "2002:a00:1::1", "2001:0:a00:1::1"] {
+        assert!(is_tunnel(ip(t)), "{t}");
+        assert!(!address_allowed(ip(t), true), "{t}");
+    }
+    for p in ["::1", "10.0.0.1", "64:ff9b::10.0.0.1", "fd12::1"] {
+        assert!(!is_tunnel(ip(p)), "{p}");
+        assert!(address_allowed(ip(p), true), "{p}");
+        assert!(!address_allowed(ip(p), false), "{p}");
+    }
 }
 
 #[test]

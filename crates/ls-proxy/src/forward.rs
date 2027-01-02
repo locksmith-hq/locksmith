@@ -4,10 +4,14 @@
 //! header and `Connection: close`; the response is copied verbatim until upstream EOF. Nothing in
 //! this module logs, and the upstream credential never appears in a client-visible message.
 
+mod addresses;
+
+pub use addresses::{address_allowed, destination, is_metadata, is_private, is_tunnel};
+
 use crate::{Authority, RefUpdate, Route, policy};
 use base64::Engine;
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 use zeroize::Zeroizing;
@@ -598,48 +602,6 @@ fn allow_private() -> Vec<SocketAddr> {
         .clone()
 }
 
-/// Cloud instance metadata (AWS/GCP/Azure IPv4, AWS IPv6): never reachable, even if allowlisted.
-pub fn is_metadata(ip: IpAddr) -> bool {
-    match ip.to_canonical() {
-        IpAddr::V4(v) => v == Ipv4Addr::new(169, 254, 169, 254),
-        IpAddr::V6(v) => v == Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254),
-    }
-}
-
-/// Not a public internet address: loopback, RFC 1918, link-local, carrier-grade NAT,
-/// unspecified / "this network", broadcast, IPv6 ULA and link-local; IPv4-mapped IPv6 is judged
-/// as the IPv4 address it carries.
-pub fn is_private(ip: IpAddr) -> bool {
-    match ip.to_canonical() {
-        IpAddr::V4(v) => {
-            let [a, b, ..] = v.octets();
-            v.is_loopback()
-                || v.is_private()
-                || v.is_link_local()
-                || v.is_broadcast()
-                || a == 0
-                || (a == 100 && b & 0xc0 == 64)
-        }
-        IpAddr::V6(v) => {
-            v.is_loopback()
-                || v.is_unspecified()
-                || v.is_unique_local()
-                || v.is_unicast_link_local()
-        }
-    }
-}
-
-/// The one outbound-address rule (the gateway's egress, sync runs, the control plane's issuer
-/// and MCP registry fetches): never cloud metadata, multicast or unspecified; a private address
-/// only when `allow_private`.
-pub fn address_allowed(ip: IpAddr, allow_private: bool) -> bool {
-    let ip = ip.to_canonical();
-    if is_metadata(ip) || ip.is_multicast() || ip.is_unspecified() {
-        return false;
-    }
-    allow_private || !is_private(ip)
-}
-
 /// Name resolution, injectable for tests (a rebinding stub).
 pub type Resolve<'a> = &'a dyn Fn(&str, u16) -> io::Result<Vec<SocketAddr>>;
 
@@ -660,6 +622,7 @@ pub fn checked_addrs(
         .filter(|a| {
             let ip = a.ip().to_canonical();
             !is_metadata(ip)
+                && !is_tunnel(ip)
                 && (!is_private(ip)
                     || allow
                         .iter()

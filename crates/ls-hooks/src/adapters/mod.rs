@@ -2,6 +2,7 @@
 //! that agent's answer (design D1). Schemas verified against the agents' docs, see
 //! `tests/fixtures/README.md`. The engine (`decide`) never sees JSON.
 
+pub mod antigravity;
 pub mod claude_code;
 pub mod cline;
 pub mod codex;
@@ -117,6 +118,7 @@ pub fn cannot_decide(agent: &str, event: &str) -> Option<Out> {
         "opencode" => opencode::malformed(event),
         "kiro" => kiro::malformed(event),
         "windsurf" => windsurf::malformed(event),
+        "antigravity" => antigravity::malformed(event),
         _ => return None,
     })
 }
@@ -130,6 +132,9 @@ pub fn conversation(input: &str) -> Option<String> {
         .get("sessionContext")
         .and_then(|c| field(c, "rootSessionId"));
     let names = [
+        // Antigravity gives a helper an id of its own, and beside it that of the conversation.
+        "rootConversationId",
+        "conversationId",
         "session_id",
         "sessionId",
         "sessionID",
@@ -161,6 +166,11 @@ pub fn handle(agent: &str, event: &str, input: &str, v: &dyn Vault) -> Option<Ha
         "opencode" => (opencode::parse, opencode::render, opencode::malformed),
         "kiro" => (kiro::parse, kiro::render, kiro::malformed),
         "windsurf" => (windsurf::parse, windsurf::render, windsurf::malformed),
+        "antigravity" => (
+            antigravity::parse,
+            antigravity::render,
+            antigravity::malformed,
+        ),
         _ => return None,
     };
     let bad_in = || Handled {
@@ -304,6 +314,13 @@ fn guard(agent: &str) -> Option<Guard> {
             shell: windsurf::shell_keys,
             content: windsurf::content_keys,
         },
+        "antigravity" => Guard {
+            call: antigravity::call,
+            known: antigravity::KNOWN_TOOLS,
+            primary: antigravity::primary,
+            shell: antigravity::shell_keys,
+            content: antigravity::content_keys,
+        },
         _ => return None,
     })
 }
@@ -343,15 +360,26 @@ const MCP_CONTENT: &[&str] = &[
     "title",
 ];
 
-/// The events of an MCP tool call in Claude Code or Codex, which both name such a tool `mcp__<server>__<tool>`: every
-/// string that may name a file, and every command. `None` when it is another kind of call.
-fn mcp_events(agent: &str, event: &str, v: &Value) -> Option<Vec<Event>> {
+/// The name and the input of an MCP tool call, in an agent whose calls are known for one. Claude Code and Codex both name
+/// such a tool `mcp__<server>__<tool>`.
+fn mcp_call(agent: &str, event: &str, v: &Value) -> Option<(String, Value)> {
+    if agent == "antigravity" {
+        return antigravity::mcp(event, v);
+    }
     if !matches!(agent, "claude-code" | "codex") || event != "PreToolUse" {
         return None;
     }
     let (_, tool) = field(v, "tool_name")?
         .strip_prefix("mcp__")?
         .rsplit_once("__")?;
+    let input = v.get("tool_input").cloned().unwrap_or_default();
+    Some((tool.to_owned(), input))
+}
+
+/// The events of an MCP tool call: every string that may name a file, and every command. `None` when it is another kind
+/// of call.
+fn mcp_events(agent: &str, event: &str, v: &Value) -> Option<Vec<Event>> {
+    let (tool, input) = mcp_call(agent, event, v)?;
     // By their name these return no file content. A command in their input runs all the same.
     let shows_files = tool.contains("read")
         || !["write", "delete", "list"]
@@ -364,8 +392,7 @@ fn mcp_events(agent: &str, event: &str, v: &Value) -> Option<Vec<Event>> {
         shows_files,
     };
     let mut events = Vec::new();
-    let input = v.get("tool_input").unwrap_or(&Value::Null);
-    input_events(input, None, false, &keys, &cwd_of(v), &mut events);
+    input_events(&input, None, false, &keys, &cwd_of(v), &mut events);
     // A sentence that ends in a file's name is not a path.
     events.retain(|e| match e {
         Event::Arg { arg, cwd } => !arg.contains(char::is_whitespace) || cwd.join(arg).is_file(),

@@ -19,7 +19,9 @@ pub mod leave;
 mod repo;
 mod servers;
 
-pub use repo::{config_path, detect, installed, merge_hooks, user_level_hint, wrapper};
+pub use repo::{
+    config_path, detect, installed, merge_hooks, switched_off, user_level_hint, wrapper,
+};
 pub use servers::{
     GatewayRewrite, HUB_CLIENT_ID, HUB_SERVER, has_hub_entry, hub_mcp_url, mcp_credentials,
     mcp_path, mcp_user_hint, merge_hub_mcp, merge_mcp, rewrite_gateway_mcp,
@@ -39,9 +41,10 @@ pub enum Agent {
     Cline,
     OpenCode,
     Kiro,
+    Antigravity,
 }
 
-pub const ALL: [Agent; 9] = [
+pub const ALL: [Agent; 10] = [
     Agent::ClaudeCode,
     Agent::Cursor,
     Agent::Codex,
@@ -51,6 +54,7 @@ pub const ALL: [Agent; 9] = [
     Agent::Cline,
     Agent::OpenCode,
     Agent::Kiro,
+    Agent::Antigravity,
 ];
 
 /// What the integration really does about a secret read (never claim more than this).

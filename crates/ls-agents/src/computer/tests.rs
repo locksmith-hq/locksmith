@@ -256,7 +256,13 @@ fn a_moved_settings_folder_is_used() {
     ] {
         assert!(lab.text(path).contains("smith"), "{path}");
     }
-    for path in [".claude", ".claude.json", ".codex", ".gemini", ".copilot"] {
+    for path in [
+        ".claude",
+        ".claude.json",
+        ".codex",
+        ".gemini/settings.json",
+        ".copilot",
+    ] {
         assert!(!root.join(path).exists(), "{path}");
     }
 }
@@ -506,6 +512,11 @@ fn hooks_that_are_switched_off_are_reported() {
             Agent::Codex,
             ".codex/config.toml",
             "[features]\nhooks = false\n",
+        ),
+        (
+            Agent::Antigravity,
+            ".gemini/config/hooks.json",
+            r#"{"locksmith": {"enabled": false}}"#,
         ),
     ] {
         lab.write(path, text);

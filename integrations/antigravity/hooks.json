@@ -1,0 +1,23 @@
+{
+  "locksmith": {
+    "PreInvocation": [
+      {
+        "command": "command -v smith >/dev/null 2>&1 || { echo '{\"injectSteps\":[{\"errorMessage\":{\"userMessage\":\"Locksmith hook unavailable: run smith doctor\"}}],\"terminationBehavior\":\"terminate\"}'; exit 0; }; smith hook antigravity PreInvocation",
+        "timeout": 10,
+        "type": "command"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "command -v smith >/dev/null 2>&1 || { echo '{\"decision\":\"deny\",\"reason\":\"Locksmith hook unavailable: run smith doctor\"}'; exit 0; }; smith hook antigravity PreToolUse",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": ""
+      }
+    ]
+  }
+}

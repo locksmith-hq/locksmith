@@ -1,0 +1,16 @@
+{
+  "hookEventName": "PreToolUse",
+  "conversationId": "0c3a2f8e-7f0b-4f57-9a51-3f1f6f0a7b11",
+  "rootConversationId": "0c3a2f8e-7f0b-4f57-9a51-3f1f6f0a7b11",
+  "cwd": "__CWD__",
+  "workspacePaths": [
+    "__CWD__"
+  ],
+  "transcriptPath": "/home/u/.gemini/antigravity-cli/brain/x/transcript.jsonl",
+  "modelName": "m",
+  "stepIdx": 3,
+  "tool_name": "run_command",
+  "tool_input": {
+    "CommandLine": "ls"
+  }
+}

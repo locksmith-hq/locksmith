@@ -41,6 +41,15 @@ pub fn installed(a: Agent, repo: &Path) -> bool {
         .is_ok_and(|t| a.events().iter().all(|e| t.contains(&marker(a, e))))
 }
 
+/// The repository's file has our hooks, in a set that is switched off: the agent does not run them.
+pub fn switched_off(a: Agent, repo: &Path) -> bool {
+    a == Agent::Antigravity
+        && std::fs::read_to_string(config_path(a, repo))
+            .ok()
+            .and_then(|t| parse_json(Some(&t)).ok())
+            .is_some_and(|v| v[a.spec().hooks.under]["enabled"] == false)
+}
+
 /// A user-level config that also applies to this agent but lives outside the repo, which
 /// `smith init` never edits.
 pub fn user_level_hint(a: Agent) -> Option<&'static str> {
@@ -73,10 +82,10 @@ pub(crate) fn merge_settings(a: Agent, existing: Option<&str>) -> Result<String,
     let hooks = if spec.bare {
         obj
     } else {
-        obj.entry("hooks")
+        obj.entry(spec.under)
             .or_insert_with(|| json!({}))
             .as_object_mut()
-            .ok_or("`hooks` is not an object")?
+            .ok_or_else(|| format!("`{}` is not an object", spec.under))?
     };
     let mut changed = false;
     for e in a.events() {
@@ -84,7 +93,7 @@ pub(crate) fn merge_settings(a: Agent, existing: Option<&str>) -> Result<String,
             .entry(e.to_string())
             .or_insert_with(|| json!([]))
             .as_array_mut()
-            .ok_or_else(|| format!("`hooks.{e}` is not an array"))?;
+            .ok_or_else(|| format!("`{}.{e}` is not an array", spec.under))?;
         let want = (spec.entry)(e, &wrapper(a, e));
         if let Some(older) = spec.older
             && let Some(old) = list.iter_mut().find(|x| **x == older(&want))

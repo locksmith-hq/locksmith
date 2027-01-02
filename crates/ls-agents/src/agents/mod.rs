@@ -4,6 +4,7 @@
 //! To add an agent: a file here with its `SPEC`, a value in [`Agent`] and [`crate::ALL`], and a line in [`Agent::spec`].
 //! A field that is left out does not compile.
 
+mod antigravity;
 mod claude_code;
 mod cline;
 mod codex;
@@ -50,8 +51,10 @@ pub(crate) struct Hooks {
     pub refusal: Option<fn(&str) -> Value>,
     /// Whether the hooks file carries a top-level `version` key.
     pub versioned: bool,
-    /// Whether the hooks object is the whole file of a repository, with no `hooks` key.
+    /// Whether the hooks object is the whole file of a repository, with no key above it.
     pub bare: bool,
+    /// The key that the hooks object is under.
+    pub under: &'static str,
     /// Our entry as an older version wrote it, from the one of today. It is brought up to date; one the user changed is
     /// left alone.
     pub older: Option<fn(&Value) -> Value>,
@@ -145,6 +148,7 @@ impl Agent {
             Agent::Cline => &cline::SPEC,
             Agent::OpenCode => &opencode::SPEC,
             Agent::Kiro => &kiro::SPEC,
+            Agent::Antigravity => &antigravity::SPEC,
         }
     }
 }

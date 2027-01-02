@@ -15,6 +15,7 @@ call `smith` or a Locksmith MCP server and hold no security logic of their own.
 | Cursor | `cursor` | `.cursor/hooks.json`, `.cursor/mcp.json` |
 | Codex | `codex` | `.codex/config.toml` |
 | Gemini CLI | `gemini-cli` | `.gemini/settings.json` |
+| Antigravity | `antigravity` | `.agents/hooks.json`, `.agents/mcp_config.json` |
 | GitHub Copilot | `copilot` | `.github/hooks/locksmith.json`, `.vscode/mcp.json` |
 | Cline | `cline` | `.clinerules/hooks/PreToolUse`; add the MCP server by hand in Cline's MCP Servers panel |
 | OpenCode | `opencode` | `.opencode/plugins/locksmith.js`, `opencode.json` |

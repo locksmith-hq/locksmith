@@ -33,6 +33,7 @@ pub(super) static SPEC: Spec = Spec {
         refusal: None,
         versioned: false,
         bare: false,
+        under: "hooks",
         older: None,
         names_calls: None,
     },

@@ -25,3 +25,5 @@ Schemas checked on 2026-11-14:
   directory's `SOURCE.md` and `docs/research/agent-plugin-formats.md`. Gemini blocks with exit 2
   and stderr; Copilot answers `permissionDecision` JSON (exit 2 on malformed input); Cline answers
   `{cancel, errorMessage}` on exit 0 and cancels on malformed input.
+- Antigravity: https://antigravity.google/docs/hooks, tried with `agy` 1.6.7 on 2027-01-02; see `antigravity/SOURCE.md`.
+  Only an answer on stdout with exit code 0 refuses.

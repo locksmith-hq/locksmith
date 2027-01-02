@@ -2,6 +2,7 @@
 //! leaves this module. The values of secrets stay in memory while the agent runs, for one purpose: to say that what was
 //! sent held a secret from a file that was read. They are never written.
 use crate::clean::{Cleaner, GONE, each_text, wipe};
+use crate::hooks::ends;
 use crate::kinds::{KINDS, PRIVATE_KEY, is_printed};
 use crate::model;
 use crate::names::here;
@@ -397,9 +398,33 @@ impl Contents {
         // that a text is of, and the text itself was cleaned of all when the row was made.
         let names = !matches!(
             act,
-            Act::Args { .. } | Act::Call { .. } | Act::Answer { .. }
+            Act::Args { .. }
+                | Act::Call { .. }
+                | Act::Answer { .. }
+                | Act::Prompt { .. }
+                | Act::Reply { .. }
         );
         each_text(act, &mut |s| self.known(s, names));
+        if let Act::Prompt { text, .. } | Act::Reply { text, .. } = act {
+            self.begun(text);
+        }
+    }
+
+    /// A hook cuts a long text between two words, and a secret can have several: how one begins goes from there too.
+    fn begun(&self, s: &mut String) {
+        let Some(kept) = s.strip_suffix('…') else {
+            return;
+        };
+        let looks = self.secrets.iter().flat_map(|x| &x.looks);
+        let begins = looks.flat_map(|v| ends(v).map(|end| v[..end].trim_end()));
+        let most = begins
+            .filter(|b| !b.is_empty() && kept.ends_with(b))
+            .map(str::len)
+            .max();
+        if let Some(most) = most {
+            let without = format!("{}{GONE}…", &kept[..kept.len() - most]);
+            std::mem::replace(s, without).zeroize();
+        }
     }
 
     fn indexed(&self) -> usize {
@@ -1181,6 +1206,31 @@ mod tests {
             !long.contains("ghp") && long.chars().count() <= 121,
             "{long}"
         );
+    }
+
+    #[test]
+    fn a_secret_of_several_words_is_not_half_left_where_a_text_was_cut() {
+        let mut c = Contents::default();
+        let env =
+            "DB_PASSPHRASE=\"correct horse battery staple\"\nAPI_SECRET=\"密码很长不要说出来吧\"\n";
+        c.file("read", "/p/.env", env.as_bytes(), 9, false);
+        for (text, is) in [
+            ("It is correct horse battery staple.", "It is [REDACTED]."),
+            ("It is correct horse battery…", "It is [REDACTED]…"),
+            ("It is correct…", "It is [REDACTED]…"),
+            ("它是密码很长…", "它是[REDACTED]…"),
+            // Not cut, or cut somewhere else.
+            ("A correct horse", "A correct horse"),
+            ("A horse…", "A horse…"),
+        ] {
+            let mut act = Act::Reply {
+                agent: "codex".into(),
+                session: "s".into(),
+                text: text.into(),
+            };
+            c.row(&mut act);
+            assert_eq!(act.words(), Some(is));
+        }
     }
 
     #[test]

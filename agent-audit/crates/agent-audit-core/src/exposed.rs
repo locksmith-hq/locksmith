@@ -717,6 +717,24 @@ mod tests {
     }
 
     #[test]
+    fn what_the_person_and_the_agent_wrote_never_goes() {
+        let says = |kind: &str| json!({ "pid": 2, "do": kind, "agent": "codex", "session": "a", "chars": 9, "text": "our words" });
+        let text = base(json!([
+            says("prompt"),
+            { "pid": 1, "do": "call", "agent": "codex", "session": "a", "id": "c1", "tool": "Bash", "asks": ["cat .env"] },
+            { "pid": 1, "do": "secret_read", "path": "/p/.env", "program": "cat" },
+            says("reply"),
+            { "pid": 1, "do": "may_send", "to": "192.0.2.9:443", "host": "b.test", "holds": ["/p/.env"] },
+            { "pid": 1, "do": "summary", "rows": 9, "lost": 0, "still_running": 0 },
+        ]));
+        assert_eq!(goes(&text), [0, 1, 2, 5, 6, 8, 9]);
+        let mut p = Picker::new(0, "");
+        look(&mut p, &text, 0, 10);
+        let sent = take(&mut p, &text);
+        assert!(text.contains("our words") && !sent.contains("our words"));
+    }
+
+    #[test]
     fn a_secret_in_a_temporary_file_and_the_last_line_go() {
         let text = base(json!([
             { "pid": 1, "do": "left_secrets", "path": "/tmp/x", "program": "cp", "secrets": [{ "name": "K" }] },

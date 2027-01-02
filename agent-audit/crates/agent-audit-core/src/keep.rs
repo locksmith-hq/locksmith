@@ -67,6 +67,7 @@ pub fn of(act: &Act) -> Of {
         | Act::Call { .. }
         | Act::Answer { .. }
         | Act::Prompt { .. }
+        | Act::Reply { .. }
         | Act::Turn { .. }
         | Act::Gap { .. }
         | Act::Summary { .. } => Of::Event,
@@ -143,12 +144,12 @@ mod tests {
             "version": "1", "child": 1, "args": [], "id": "1", "code": 0, "secrets": [], "to": "a.test:443",
             "proto": "tcp", "of": "sent", "name": "a.test", "bytes": 1, "target": 1, "signal": 1, "written_by": 1,
             "program": "p", "followed": true, "session": "s", "title": "t", "tool": "t", "asks": [], "ok": true,
-            "chars": 1, "open": true, "lost": 1, "rows": 1, "still_running": 0
+            "chars": 1, "text": "t", "open": true, "lost": 1, "rows": 1, "still_running": 0
         });
         serde_json::from_value(all).unwrap_or_else(|e| panic!("{kind}: {e}"))
     }
 
-    const EVENTS: [&str; 26] = [
+    const EVENTS: [&str; 27] = [
         "recording",
         "start",
         "program",
@@ -172,6 +173,7 @@ mod tests {
         "call",
         "answer",
         "prompt",
+        "reply",
         "turn",
         "gap",
         "summary",

@@ -764,7 +764,7 @@ impl Story {
         (r.pid != 0
             && !matches!(
                 r.act,
-                Act::Call { .. } | Act::Answer { .. } | Act::Prompt { .. }
+                Act::Call { .. } | Act::Answer { .. } | Act::Prompt { .. } | Act::Reply { .. }
             ))
         .then(|| self.behind(r).1)?
     }

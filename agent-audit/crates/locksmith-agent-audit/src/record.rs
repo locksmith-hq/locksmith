@@ -1685,7 +1685,8 @@ impl Sink {
                 source: Source::Hook,
                 ..
             }
-            | Act::Prompt { agent, session, .. } => (agent, session, row.ppid),
+            | Act::Prompt { agent, session, .. }
+            | Act::Reply { agent, session, .. } => (agent, session, row.ppid),
             _ => return None,
         };
         let o = self.open.get_mut(&root)?;
@@ -2318,7 +2319,10 @@ fn broken_off(
         // Most lines are of files, and there can be a hundred thousand. What it is comes after three numbers.
         let begins = String::from_utf8_lossy(&l[..l.len().min(120)]);
         let is = |what: &&str| begins.contains(&format!(r#""do":"{what}""#));
-        if !["call", "answer", "prompt", "summary"].iter().any(is) {
+        if !["call", "answer", "prompt", "reply", "summary"]
+            .iter()
+            .any(is)
+        {
             continue;
         }
         match row(&l) {
@@ -2367,7 +2371,7 @@ fn answered(mut told: Vec<Row>) -> Vec<Row> {
 fn is_told(r: &Row) -> bool {
     matches!(
         r.act,
-        Act::Call { .. } | Act::Answer { .. } | Act::Prompt { .. }
+        Act::Call { .. } | Act::Answer { .. } | Act::Prompt { .. } | Act::Reply { .. }
     )
 }
 
@@ -2380,7 +2384,8 @@ fn missed(mut f: &std::fs::File, between: std::ops::Range<u64>, mut told: Vec<Ro
             && match (&a.act, &b.act) {
                 (Act::Call { id: a, .. }, Act::Call { id: b, .. })
                 | (Act::Answer { id: a, .. }, Act::Answer { id: b, .. }) => a == b,
-                (Act::Prompt { .. }, Act::Prompt { .. }) => true,
+                (Act::Prompt { .. }, Act::Prompt { .. })
+                | (Act::Reply { .. }, Act::Reply { .. }) => true,
                 _ => false,
             }
     };
@@ -2430,7 +2435,7 @@ fn calls(mut f: std::fs::File, pid: u32, t: u64) -> Vec<Row> {
         .filter(|r| {
             near(r)
                 && match &r.act {
-                    Act::Call { .. } | Act::Answer { .. } | Act::Prompt { .. } => true,
+                    _ if is_told(r) => true,
                     // From `smith hook`, in a file of its own. A read that worked is not a hook's to tell.
                     Act::SecretRead {
                         refused: true, by, ..
@@ -5057,6 +5062,8 @@ mod tests {
             agent: "x".into(),
             session: id.into(),
             chars: 1,
+            text: String::new(),
+            automatic: false,
         };
         // Its file, without any call.
         let file = real.join("s.jsonl");

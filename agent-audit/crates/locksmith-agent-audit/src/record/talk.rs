@@ -2,6 +2,27 @@
 
 use super::*;
 
+/// A helper that was started by a helper is of the conversation that the first one is of. Each file names only the one
+/// before it.
+fn to_the_first(all: &HashMap<String, Kept>, rows: &mut [Row]) {
+    let above: HashMap<&str, &str> = all.values().filter_map(|k| k.log.helper_of()).collect();
+    for r in rows {
+        let (Act::Call { session, .. }
+        | Act::Answer { session, .. }
+        | Act::Session { session, .. }) = &mut r.act
+        else {
+            continue;
+        };
+        // A loop in the files ends.
+        for _ in 0..10 {
+            let Some(up) = above.get(session.as_str()) else {
+                break;
+            };
+            *session = (*up).to_owned();
+        }
+    }
+}
+
 impl Sink {
     pub(super) fn keeps(&mut self, root: u32, (pid, ppid): (u32, u32), path: &str, new: bool) {
         let path = logs::kept_in(path);
@@ -23,6 +44,7 @@ impl Sink {
         let mut log = Log::new(&o.agent, &session.to_string_lossy(), o.since, Source::Log);
         let folder = Path::new(path).parent().and_then(Path::file_name);
         log.is_in(&folder.unwrap_or_default().to_string_lossy());
+        log.is_at(path);
         if !new {
             log.was_there();
         }
@@ -107,6 +129,7 @@ impl Sink {
                 act,
             }));
         }
+        to_the_first(&all, &mut rows);
         if let Some(o) = self.open.get_mut(&root) {
             o.logs = all;
             o.heard = heard;

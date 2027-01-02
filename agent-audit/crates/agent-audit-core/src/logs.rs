@@ -1,6 +1,7 @@
 //! Tool calls from what an agent keeps of its session. Agents write down every call with its id and its answer, for
 //! themselves: nobody has to set anything up. Which agent it is, or in which folder it does that, does not matter here: a
 //! call is known by the shape that the model's API gives it, which agents keep.
+use crate::antigravity;
 use crate::hooks::{AGENTS, asks};
 use crate::row::{Act, Source, Sub};
 use crate::sqlite;
@@ -117,6 +118,9 @@ pub struct Log {
     known: bool,
     /// The conversations that others were begun from, for a helper of the agent.
     parents: HashMap<String, String>,
+    /// The conversation whose steps are in this file of Antigravity, whoever started it, and whether that is the
+    /// shorter one of its two files.
+    steps: Option<(String, bool)>,
     /// The sub-agent whose work this is, or nothing for the agent itself.
     sub: Sub,
     /// The same by conversation, where one file has many of them.
@@ -177,6 +181,7 @@ impl Log {
             session: session.into(),
             known: false,
             parents: HashMap::new(),
+            steps: None,
             sub: Sub::default(),
             subs: HashMap::new(),
             folder: String::new(),
@@ -201,6 +206,44 @@ impl Log {
     /// The file is in a folder with this name. Gemini CLI calls it after the conversation that a sub-agent was started from.
     pub fn is_in(&mut self, folder: &str) {
         folder.clone_into(&mut self.folder);
+    }
+
+    /// The file is at this path, which for Antigravity is all that says what conversation it is of.
+    pub fn is_at(&mut self, path: &str) {
+        if let Some(own) = antigravity::conversation(path) {
+            self.steps = Some((own.into(), antigravity::is_short(path)));
+            self.is_of(own);
+        }
+    }
+
+    /// The helper whose own conversation is in this file, and the conversation that it was started from, which can be of a
+    /// helper too.
+    pub fn helper_of(&self) -> Option<(&str, &str)> {
+        let (own, _) = self.steps.as_ref()?;
+        (own != &self.session).then_some((own, &self.session))
+    }
+
+    /// A line of Antigravity's file of a conversation.
+    fn step(&mut self, v: &Value, now: u64) -> Vec<(u64, Act)> {
+        let Some((own, short)) = self.steps.clone() else {
+            return vec![];
+        };
+        if let Some(by) = antigravity::started_by(v) {
+            self.is_of(by);
+            self.helper = true;
+            self.sub = Sub {
+                id: own.clone(),
+                ..Sub::default()
+            };
+        }
+        let mut found = antigravity::step(&own, short, v, now);
+        for t in found.iter_mut().filter_map(|f| f.t.as_mut()) {
+            // Its times have no fractions: one of the recording's first second looks like one of before.
+            if *t < self.since && self.since - *t < 1_000_000_000 {
+                *t = self.since;
+            }
+        }
+        self.tell(found, now)
     }
 
     /// The program ran before the recorder did, from this moment on: what it was in the middle of is told too.
@@ -485,6 +528,7 @@ impl Log {
             "-title\"",
             "\"$set\"",
             "\"projectHash\"",
+            "\"step_index\"",
         ];
         let mut whole = whole;
         for l in lines.map(Some).chain([None]) {
@@ -499,6 +543,10 @@ impl Log {
                 None => whole.take(),
             };
             let Some(v) = v else { continue };
+            if self.steps.is_some() {
+                out.extend(self.step(&v, now));
+                continue;
+            }
             let of = self.whose(&v);
             if self.copy(&v) {
                 continue;
@@ -610,6 +658,30 @@ impl Log {
         new.then(|| self.now().map(|act| (t, act))).flatten()
     }
 
+    /// Antigravity has one file with the names of all its conversations, and nothing else of them that is read here.
+    fn named_by_antigravity<D: Read + Seek, W: Read + Seek>(
+        &mut self,
+        db: &mut D,
+        mut wal: Option<&mut W>,
+    ) {
+        const TABLE: &str = "conversation_summaries";
+        let columns = sqlite::columns(&mut *db, wal.as_deref_mut(), TABLE).unwrap_or_default();
+        let at = |name| columns.iter().position(|c| c == name);
+        let (Some(id), Some(title)) = (at("conversation_id"), at("title")) else {
+            return;
+        };
+        let mut left = NEWEST;
+        sqlite::newest(db, wal, TABLE, |row| {
+            if let (Some(sqlite::Value::Text(id)), Some(sqlite::Value::Text(title))) =
+                (row.get(id), row.get(title))
+            {
+                self.called(id, title, true);
+            }
+            left -= 1;
+            left > 0
+        });
+    }
+
     /// The newest rows of the table where `OpenCode` keeps the parts of a session.
     pub fn database<D: Read + Seek, W: Read + Seek>(
         &mut self,
@@ -653,6 +725,7 @@ impl Log {
             true
         });
         if read.is_none() {
+            self.named_by_antigravity(&mut db, wal.as_mut());
             return vec![];
         }
         if let Some(columns) = sqlite::columns(&mut db, wal.as_mut(), "session") {

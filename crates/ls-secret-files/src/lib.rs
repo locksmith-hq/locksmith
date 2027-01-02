@@ -116,6 +116,7 @@ pub const PLACES: &[Place] = &[
     place!(File ".claude/.credentials.json", Login, Yes, &["claude"]),
     place!(File ".codex/auth.json", Login, Yes, &["codex"]),
     place!(File ".gemini/oauth_creds.json", Login, Yes, &["gemini"]),
+    place!(File ".gemini/antigravity-cli/antigravity-oauth-token", Login, Yes, &["agy"]),
     place!(File ".local/share/opencode/auth.json", Login, Yes, &["opencode"]),
     place!(Folder ".password-store", PasswordStore, Yes, &["pass"]),
     place!(Folder ".local/share/keyrings", PasswordStore, Yes, &[]),

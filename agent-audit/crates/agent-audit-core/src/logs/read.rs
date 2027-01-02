@@ -74,7 +74,7 @@ pub(super) fn text<'a>(v: &'a Value, keys: &[&str]) -> Option<&'a str> {
 }
 
 /// A moment: a date as text, or milliseconds since 1970.
-pub(super) fn moment(v: &Value) -> Option<u64> {
+pub(crate) fn moment(v: &Value) -> Option<u64> {
     match v {
         Value::String(s) => {
             let t = time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339);

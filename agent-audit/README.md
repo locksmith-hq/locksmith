@@ -22,9 +22,9 @@ sudo locksmith-agent-audit check            # whether the file was changed or cu
 ```
 
 On Linux and macOS `install` also sets up the agents that take settings for the whole computer (Claude Code, Codex,
-Gemini CLI, Cursor, Copilot, OpenCode), and Cline for each person who uses it, so their tool calls are recorded with
-nothing to do for the person. Other agents, a person who starts with Cline later, and everybody on Windows need
-`locksmith-agent-audit hooks install AGENT`. `hooks list` names the nine agents that have hooks. None of this is a must:
+Gemini CLI, Cursor, Copilot, OpenCode), and Cline and Antigravity for each person who uses them, so their tool calls are recorded with
+nothing to do for the person. Other agents, a person who starts with one of those two later, and everybody on Windows need
+`locksmith-agent-audit hooks install AGENT`. `hooks list` names the ten agents that have hooks. None of this is a must:
 see [Where the tool calls come from](#where-the-tool-calls-come-from).
 
 The always-on recorder is a service of the system (systemd, launchd, the services of Windows). It starts with the computer and
@@ -114,8 +114,15 @@ every start of a machine: it does only what is missing, and fails when agents ar
   again. That needs an agent that runs as root and has hooks. Otherwise run the command at every start.
 - **Only while recorded**: `required AGENT` is for the hook that an agent calls before each tool. It starts a recorder that
   does not run, waits up to 8 seconds, and refuses the tool in that agent's own words when nothing records all the same. It
-  knows Claude Code, Codex, Gemini CLI, Cursor, Copilot, Cline, Kiro and Windsurf. An agent with administrator rights can
-  still get around it, so it stops a sandbox that was not set up, not an agent that works against it.
+  knows Claude Code, Codex, Gemini CLI, Cursor, Copilot, Cline, Kiro, Windsurf and Antigravity. An agent with administrator rights can
+  still get around it, so it stops a sandbox that was not set up, not an agent that works against it. Antigravity goes on
+  with the tool when its hook fails in any way, a program that is not there included. So there the hook says no by itself when
+  this program cannot, in the project's `.agents/hooks.json`:
+
+  ```json
+  {"recorded": {"PreToolUse": [{"matcher": "", "hooks": [{"type": "command", "timeout": 10,
+    "command": "locksmith-agent-audit required antigravity || echo '{\"decision\":\"deny\",\"reason\":\"Nothing records this agent.\"}'"}]}]}}
+  ```
 - **Kubernetes** gets one privileged pod per node, which sees the agents of every pod. Tool calls are not tied to what they
   did there, since the hooks would have to be in each pod's image.
 - **Images**: do not run `start` while an image for machines with systemd is made, or all of them are one computer. Run it
@@ -127,6 +134,7 @@ every start of a machine: it does only what is missing, and fails when agents ar
 | Docker, privileged, with the host's processes | Tried: the recorder in one container records an agent in another |
 | Kubernetes, GitHub Actions, Copilot | Same program and command; not run there yet |
 | Codex cloud, Cursor | Not tried. Codex gives the agent no internet by default, so the server must be allowed |
+| Antigravity's Remote Agents | Not tried, and their documentation does not say whether hooks run there. The same hook on a Linux machine was: `agy` 1.6.7 ran no tool while nothing recorded |
 | ARM | Builds; never run |
 | Sandboxes without administrator rights or a kernel of their own (gVisor, plain containers) | Not possible: `start` says so |
 
@@ -218,7 +226,7 @@ from, also where the agent keeps it in a file of its own. How much an agent tell
 
 | | Started a sub-agent | Which calls are its own |
 |---|---|---|
-| Claude Code, Codex, Cline | yes | yes, by the hook and by the session file |
+| Claude Code, Codex, Cline, Antigravity | yes | yes, by the hook and by the session file |
 | Copilot | yes | yes, by the hook, as its documentation says |
 | Gemini CLI, OpenCode | yes | yes, by the session file |
 | Cursor, Kiro, Windsurf | by the name of the tool | no: their documentation names nothing that says it |
@@ -233,6 +241,7 @@ name. Secrets are taken out of it like of everything else, and so are long rando
 | Gemini CLI | its session file, `summary` | when Gemini is started the next time, for the session before |
 | OpenCode | its database, `session.title` | soon after the first message |
 | Cline | `sessions/<id>/<id>.json` in its folder | at once: the first line of what was asked, until the user gives another |
+| Antigravity | `conversation_summaries.db` in its folder, `title` | once it has given one; the runs tried got none |
 | Copilot CLI | `session-state/<id>/workspace.yaml` in its folder | after the first message, and with `/rename` |
 
 Cursor, Kiro and Windsurf keep it in places of their own that nobody describes, so nothing is read there. A conversation
@@ -243,7 +252,7 @@ Codex and Claude Code also write down when they begin to work on what the user a
 only their tool calls say that they work.
 
 So that a recording can be read as the conversation it was, hooks also keep how each prompt begins (300 characters, `prompt`)
-and the agent's last answer to it (2,000 characters, `reply`; Claude Code, Codex, Gemini CLI and Cursor tell it). Secrets are taken
+and the agent's last answer to it (2,000 characters, `reply`; Claude Code, Codex, Gemini CLI, Cursor and Antigravity tell it). Secrets are taken
 out first. These words stay on the computer: no server gets them, and a server from before it took parts gets a recording only up to
 the first of them.
 
@@ -394,6 +403,10 @@ admins get an alert; the recorder calls once a day also when no agent works.
   beside the tool calls: names only, and the agent could write there too, so it is a note and no proof.
 - Session files were tried of the five agents in `tests/real-agents`. That of Cursor is read after samples of it, without the
   program: it says neither how a call ended nor, to the minute, when it was made. Those of Copilot, Kiro and Windsurf were not tried.
+- Antigravity was tried as its command line (`agy` 1.6.7) on Linux with a stand-in for the model: 42 of 42 calls, six agents deep,
+  by the hook and by the session file. Its app, its editor, macOS and Windows were not. It does not call the hook after a tool
+  that it refused itself, such as a path that is not whole: the session file says how that ended. A command that it did not wait for has
+  no end there, only in the hook.
 - An agent that ran before the recorder: what it did before is not there. Its session file and its calls from then on are.
 - Gemini CLI and Cline do not tell their model which conversation it is. Without hooks and without a session file their runs are
   not put together.

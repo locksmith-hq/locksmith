@@ -80,6 +80,8 @@ fn refusal(agent: &str, why: &str) -> Result<Refusal, Fail> {
         }
         "copilot" => said(json!({"permissionDecision": "deny", "permissionDecisionReason": text})),
         "cline" => said(json!({"cancel": true, "errorMessage": text})),
+        // It goes on after every other code, and when it is told nothing.
+        "antigravity" => said(json!({"decision": "deny", "reason": text})),
         _ => return Err(format!("{agent} cannot be refused a tool by this").into()),
     })
 }
@@ -101,6 +103,7 @@ mod tests {
             ("cursor", "permission", json!("deny")),
             ("copilot", "permissionDecision", json!("deny")),
             ("cline", "cancel", json!(true)),
+            ("antigravity", "decision", json!("deny")),
         ] {
             let r = refusal(agent, "it is off").unwrap();
             let v: serde_json::Value = serde_json::from_str(&r.out).unwrap();

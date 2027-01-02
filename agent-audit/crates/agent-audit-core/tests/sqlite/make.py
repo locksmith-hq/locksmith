@@ -51,3 +51,13 @@ with tempfile.TemporaryDirectory() as d:
         c.execute("insert into part values (?, 'msg_1', ?, ?, ?, ?)", (f"prt_{n}", session, at, at, part))
     c.close()
     shutil.copy(f, here / "opencode-sub.db")
+
+    # What Antigravity calls its conversations. One has no name yet.
+    f = pathlib.Path(d, "antigravity.db")
+    c = sqlite3.connect(f, isolation_level=None)
+    c.execute("pragma page_size=1024")
+    c.execute("CREATE TABLE `conversation_summaries` (`conversation_id` text,`title` text NOT NULL DEFAULT \"\",`preview` text NOT NULL DEFAULT \"\",`step_count` integer NOT NULL DEFAULT 0,PRIMARY KEY (`conversation_id`))")
+    c.execute("insert into conversation_summaries values ('c1', 'Count the files', 'Look', 3)")
+    c.execute("insert into conversation_summaries values ('c2', '', 'Another one', 1)")
+    c.close()
+    shutil.copy(f, here / "antigravity.db")

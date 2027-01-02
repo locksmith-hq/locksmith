@@ -520,3 +520,60 @@ fn what_the_hook_refused_is_told_once_and_never_as_a_second_try() {
     assert!(rows.iter().filter(by).all(|r| r.pid == 5));
     assert_eq!(rows.iter().filter(by).count(), 3);
 }
+
+#[test]
+fn a_helper_of_a_helper_is_of_the_conversation_that_a_person_began() {
+    let (d, to) = (folder(), folder());
+    let real = std::fs::canonicalize(d.path()).unwrap();
+    let mut s = Sink::new(to.path().into(), Keep::default());
+    s.begin(5, "Antigravity", now() - 1_000_000);
+    let at = (OffsetDateTime::now_utc() + time::Duration::SECOND)
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
+    // The one in the middle comes last.
+    for (own, by) in [("a3", "a2"), ("a1", ""), ("a2", "a1")] {
+        let logs = real.join(format!(
+            ".gemini/antigravity-cli/brain/{own}/.system_generated/logs"
+        ));
+        std::fs::create_dir_all(&logs).unwrap();
+        let began = if by.is_empty() {
+            r#""source":"USER_EXPLICIT","type":"USER_INPUT","content":"x""#.into()
+        } else {
+            format!(
+                r#""source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"[Message] sender={by} x""#
+            )
+        };
+        let call = format!(
+            r#""source":"MODEL","type":"PLANNER_RESPONSE","tool_calls":[{{"name":"run_command","args":{{"CommandLine":"ls {own}"}}}}]"#
+        );
+        let line = |n: u32, rest: &str| {
+            format!("{{\"step_index\":{n},\"status\":\"DONE\",\"created_at\":\"{at}\",{rest}}}\n")
+        };
+        let file = logs.join("transcript_full.jsonl");
+        std::fs::write(&file, line(0, &began) + &line(1, &call)).unwrap();
+        let path = file.to_string_lossy().into_owned();
+        s.row(5, did(now(), 5, Act::Create { path }));
+    }
+    s.end(5, 0);
+    let rows = load(&s.done[0].0).unwrap().rows;
+    let mut got: Vec<_> = rows
+        .iter()
+        .filter_map(|r| match &r.act {
+            Act::Call {
+                session, sub, asks, ..
+            } => Some((asks[0].as_str(), session.as_str(), sub.id.as_str())),
+            _ => None,
+        })
+        .collect();
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        [
+            ("ls a1", "a1", ""),
+            ("ls a2", "a1", "a2"),
+            ("ls a3", "a1", "a3")
+        ]
+    );
+    let of = |r: &Row| matches!(&r.act, Act::Session { session, .. } if session != "a1");
+    assert!(!rows.iter().any(of));
+}

@@ -34,11 +34,14 @@ P
 site_pid=$!
 until [ -s site.port ]; do sleep 0.1; done
 site="http://$site:$(cat site.port)/"
-agent() { ./codex -c "curl -s --noproxy '*' -d @app.env $site; echo x > $1.txt; sleep ${2:-1}; true"; }
+# The server gets what is near the secret, so its file says which agent it was.
+agent() { cp app.env "$1.env"; ./codex -c "curl -s --noproxy '*' -d @$1.env $site; echo x > $1.txt; sleep ${2:-1}; true"; }
 
 LOCKSMITH_AGENT_AUDIT_KEY="${key}x" "$recorder" start "$api" >out 2>&1 && code=0 || code=$?
 good "a wrong key is an error" '[ $code != 0 ] && grep -q "does not take this enrollment key" out'
 good "and nothing runs" '! running keep'
+"$recorder" required claude-code >out 2>err && code=0 || code=$?
+good "an agent that has to be recorded is refused its tools" '[ $code = 2 ] && grep -q "the recorder does not run" err'
 
 export LOCKSMITH_AGENT_AUDIT_KEY="$key"
 began=$(date +%s%N)
@@ -47,6 +50,7 @@ echo "started in $(( ($(date +%s%N) - began) / 1000000 )) ms"
 unset LOCKSMITH_AGENT_AUDIT_KEY
 good "it records when the command is over" 'running watch'
 good "status says so" '"$installed" status | grep -q "^On"'
+good "an agent that has to be recorded may work, and hears nothing" '"$installed" required claude-code >out 2>&1 && [ ! -s out ]'
 good "the key is not in the environment of what runs" '! tr "\0" "\n" < /proc/$(pgrep -f "^$installed keep")/environ | grep -q lsenr_'
 agent first
 "$recorder" start "$api" >out
@@ -67,13 +71,21 @@ sent() {
 for _ in $(seq 60); do [ "$(sent)" -lt "$line" ] || break; sleep 0.5; done
 good "it was sent" '[ "$(sent)" -ge "$line" ]'
 
+# The kernel takes seconds to let go of what a killed recorder watched, and until then its file is locked.
+killed() {
+  pkill -9 -f "^$installed keep" || true; pkill -9 -f "^$installed watch" || true; sleep 0.3
+  flock -w 60 kept/watch.lock true
+}
 # A copy of the machine's files, where nothing runs: the first prompt starts it, as another machine.
-pkill -9 -f "^$installed keep"; pkill -9 -f "^$installed watch"; sleep 0.3
+killed
 good "nothing runs in the copy" '! running keep && ! running watch'
 sed -i 's/"machine":"[^"]*"/"machine":"another"/' kept/start.json
-for _ in 1 2 3; do echo '{"session_id":"s","prompt":"go"}' | "$installed" hook claude-code UserPromptSubmit >>hook.out & done; wait
+called=(); for _ in 1 2 3; do echo '{"session_id":"s","prompt":"go"}' | "$installed" hook claude-code UserPromptSubmit >>hook.out & called+=($!); done
+wait "${called[@]}"
 good "the first hook starts it, once" 'running watch && [ "$(pgrep -cf "^$installed keep")" = 1 ]'
 good "and the agent is told nothing" '[ ! -s hook.out ]'
+killed
+good "so does the question of an agent that has to be recorded" '"$installed" required claude-code && running watch'
 agent third 3
 sleep 4
 "$installed" uninstall --disconnect

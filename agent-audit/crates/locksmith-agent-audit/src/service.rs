@@ -859,6 +859,17 @@ pub fn uninstall(place: &crate::place::Place, more: &dyn Beside) -> Result<(), F
     Ok(())
 }
 
+/// Whether every agent is recorded now.
+#[cfg(target_os = "linux")]
+pub fn records() -> bool {
+    if crate::start::has_systemd() {
+        let paused = std::fs::read_to_string(PAUSED).ok();
+        let runs = call(&plan(HERE, &[]).ask).is_ok();
+        return state(installed().is_some(), runs, paused.as_deref()) == State::On;
+    }
+    crate::start::recorder().is_some()
+}
+
 /// Whether the always-on recorder is set up and running. Needs no administrator rights.
 pub fn status(place: &crate::place::Place, as_data: bool) -> Result<(), Fail> {
     let there = installed();

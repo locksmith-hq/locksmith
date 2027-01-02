@@ -112,6 +112,10 @@ every start of a machine: it does only what is missing, and fails when agents ar
 - **Without systemd** a small program, `keep`, starts the recorder again when it ends. What a cloud agent's setup made is
   often copied to later sessions without what ran: there the first hook of an agent, which is the user's prompt, starts it
   again. That needs an agent that runs as root and has hooks. Otherwise run the command at every start.
+- **Only while recorded**: `required AGENT` is for the hook that an agent calls before each tool. It starts a recorder that
+  does not run, waits up to 5 seconds, and refuses the tool in that agent's own words when nothing records all the same. It
+  knows Claude Code, Codex, Gemini CLI, Cursor, Copilot, Cline, Kiro and Windsurf. An agent with administrator rights can
+  still get around it, so it stops a sandbox that was not set up, not an agent that works against it.
 - **Kubernetes** gets one privileged pod per node, which sees the agents of every pod. Tool calls are not tied to what they
   did there, since the hooks would have to be in each pod's image.
 - **Images**: do not run `start` while an image for machines with systemd is made, or all of them are one computer. Run it

@@ -394,7 +394,16 @@ pub fn keeper() -> Option<u32> {
     keeper_of(&service::program_here(), 0)
 }
 
+/// The recorder that the keeper started. There is none for a moment when it ended.
+pub fn recorder() -> Option<u32> {
+    running(&service::program_here(), b"watch", 0)
+}
+
 fn keeper_of(program: &Path, user: u32) -> Option<u32> {
+    running(program, b"keep", user)
+}
+
+fn running(program: &Path, command: &[u8], user: u32) -> Option<u32> {
     for e in std::fs::read_dir("/proc").ok()?.flatten() {
         let Some(pid) = e.file_name().to_str().and_then(|n| n.parse().ok()) else {
             continue;
@@ -402,7 +411,7 @@ fn keeper_of(program: &Path, user: u32) -> Option<u32> {
         let line = std::fs::read(e.path().join("cmdline")).unwrap_or_default();
         let mut words = line.split(|b| *b == 0);
         if words.next() == Some(program.as_os_str().as_encoded_bytes())
-            && words.next() == Some(b"keep")
+            && words.next() == Some(command)
             && e.metadata().is_ok_and(|m| m.uid() == user)
         {
             return Some(pid);

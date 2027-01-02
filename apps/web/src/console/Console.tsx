@@ -1725,7 +1725,8 @@ export function Console() {
                       />
                     ) : HubPage ? (
                       <HubPage sub={route[1]} say={say} agents={{ list: agents, block, unblock }} />
-                    ) : page === "upgrade" && offersUpgrade() ? (
+                    ) : // Who can see the bill upgrades on the billing module's own plans page, with its prices.
+                    page === "upgrade" && offersUpgrade() && !(Billing && seesBilling) ? (
                       <Upgrade
                         plan={planOf[at]!}
                         setPlan={(p) => {
@@ -1734,7 +1735,7 @@ export function Console() {
                         }}
                         say={say}
                       />
-                    ) : page === "billing" && Billing ? (
+                    ) : (page === "billing" || (page === "upgrade" && offersUpgrade())) && Billing ? (
                       <Billing
                         ws={at}
                         name={ws.name}

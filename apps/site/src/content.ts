@@ -444,60 +444,32 @@ export const PRODUCTS = {
 } as const;
 
 /**
- * The plans, from crates/ls-entitlements: Free is the whole open core with no caps, self-hosted, in public beta
- * (the releases on GitHub). Locksmith Cloud, the hosted service, is in development behind the waiting list; its own
- * Free plan has limits (owner, 2027-01-01: 3 projects, 3 environments in each, 3 users). The paid
- * plans add the features in its `Feature` enum, none shipped yet and no price set. Core operations are never behind
- * a plan. `state` is the pill: Beta (can be used today), In development, Planned.
+ * The words of the pricing page around its plans, which are in plans.ts. Locksmith Cloud is in development behind the
+ * waiting list, so every button of a cloud plan leads to it; the open core can be installed today. No mail address
+ * answers on this domain yet, so Enterprise leads to the form too.
  */
 export const PRICING = {
-  title: "Free to run. Plans when your organization needs more.",
-  plans: [
+  title: ["Agents are free.", "You pay for users."],
+  lead: "Agents use your credentials without ever seeing them. Every call is checked and logged.",
+  stage: "Locksmith Cloud is in development. These plans and their prices start when it opens.",
+  fine: "¹ On your own servers only. ² In Locksmith Cloud only.",
+  compare: "Compare plans",
+  questions: "Questions about plans",
+  notes: [
     {
-      name: "Free",
-      state: "Beta",
-      price: "$0",
-      note: "Open source, on your own servers.",
-      items: [
-        "Every product in the open repository",
-        "Plugins for nine coding agents",
-        "Relays, and revoke in one step",
-        "The full activity trail",
-      ],
+      name: "Your secrets stay readable",
+      text: "Unlock, read and export on every plan, even with an unpaid invoice. In Locksmith Cloud, an unpaid renewal stops changes and agents until you pay.",
+    },
+    {
+      name: "Pay-as-you-go requests",
+      text: "Go over your plan's requests only if you choose to. Off by default, with a spend cap you set.",
+    },
+    {
+      name: "Open source, self-hosted",
+      text: "Run the open source edition on your own server today, with unlimited users, projects and agents.",
       action: { label: "Install the beta", href: `${DOCS}self-hosting/quick-start/` },
     },
-    {
-      name: "Locksmith Cloud",
-      state: "In development",
-      price: "Not open yet",
-      note: "The same product, run by us.",
-      items: [
-        "Nothing to install or keep up",
-        "Free for three projects and up to three users",
-        "Values sealed in your browser, as on your servers",
-        "One email when it opens",
-      ],
-      action: { label: ACTION, href: "#join" },
-    },
-    {
-      name: "Team and Enterprise",
-      state: "Planned",
-      price: "No price yet",
-      note: "Everything in Free, and more.",
-      action: { label: "Hear when Cloud opens", href: "#join" },
-      items: [
-        "SAML single sign-on and SCIM",
-        "Secret rotation and dynamic secrets",
-        "Audit streaming",
-        "Linked workspaces",
-      ],
-    },
   ],
-  never: {
-    name: "Never behind a plan",
-    text: "No plan or failed update can stop you unlocking, exporting, reading or writing your secrets, and no bill can stop you unlocking, exporting or reading them. In Locksmith Cloud, an unpaid renewal stops writing until you pay.",
-    items: ["Unlock", "Export", "Read", "Write"],
-  },
 } as const;
 
 type PhaseState = "Done" | "In progress" | "Planned";
@@ -507,7 +479,7 @@ export const OPEN = {
   // How the repository is built: coding agents write much of it, in the open (see its pull requests).
   lead: "Coding agents help write Locksmith every day, in its open repository, so we hit the problem it solves before you do.",
   // Three steps from the free core to the paid plans. Honest about the stage: self-hosting is the public beta,
-  // Locksmith Cloud is in development behind the waiting list, Team and Enterprise are planned with no price.
+  // Locksmith Cloud is in development behind the waiting list, and the paid plans start when it opens.
   paths: [
     {
       step: "01",
@@ -537,9 +509,9 @@ export const OPEN = {
     },
     {
       step: "03",
-      name: "Team and Enterprise",
+      name: "Team, Business and Enterprise",
       state: "Planned",
-      text: "More for advanced users and organizations, on top of everything that is free. No price yet.",
+      text: "More for teams and companies, on top of everything that is free. Agents never cost extra.",
       action: { label: "See pricing", href: "/pricing/" },
     },
   ],
@@ -588,7 +560,7 @@ export const QUESTIONS = {
     },
     {
       q: "What is the price?",
-      a: "The core is free and open source. Locksmith Cloud is in development, and Team and Enterprise are planned. Neither has a price yet.",
+      a: "The open source core is free. When Locksmith Cloud opens, it is free for up to 3 users. Prices for Team, Business and Enterprise are coming soon. Agents are never billed.",
     },
   ],
 } as const;

@@ -120,18 +120,20 @@ fn billed(session: &Session) -> Result<bool> {
     Ok(settings.get("singleWorkspace").and_then(|v| v.as_str()) != Some("1"))
 }
 
-/// Opens the console's billing page in the browser, on the workspace the app shows.
+/// Opens the console's billing page in the browser, on the workspace the app shows, or with `plans` the plans to choose
+/// from.
 #[tauri::command]
-async fn open_billing(session: State<'_, Arc<Session>>) -> Result<()> {
+async fn open_billing(session: State<'_, Arc<Session>>, plans: bool) -> Result<()> {
     let session = session.inner().clone();
-    crate::blocking(move || open_bill(&session, &SystemBrowser)).await
+    crate::blocking(move || open_bill(&session, &SystemBrowser, plans)).await
 }
 
-fn open_bill(session: &Session, browser: &dyn Browser) -> Result<()> {
+fn open_bill(session: &Session, browser: &dyn Browser, plans: bool) -> Result<()> {
     let (console, workspace) = session.console()?;
     let workspace = workspace.ok_or_else(|| err(Kind::BadRequest, "Choose a workspace first."))?;
     // The link names the workspace: the browser may have another one open.
-    browser.open(&format!("{console}/#/workspace/{workspace}/billing"))
+    let page = if plans { "billing/plans" } else { "billing" };
+    browser.open(&format!("{console}/#/workspace/{workspace}/{page}"))
 }
 
 /// Turns the login item on at the first run of an installed app.
@@ -175,15 +177,17 @@ mod tests {
         let session = console.signed_in_for(&api, "");
         let browser = Opened::default();
         // Never on whatever workspace the browser had open.
-        let e = open_bill(&session, &browser).unwrap_err();
+        let e = open_bill(&session, &browser, false).unwrap_err();
         assert_eq!(e.kind, Kind::BadRequest);
         session.choose_workspace("org_1").unwrap();
-        open_bill(&session, &browser).unwrap();
-        let link = format!("{}/#/workspace/org_1/billing", console.url);
-        assert_eq!(*browser.0.borrow(), [link]);
+        open_bill(&session, &browser, false).unwrap();
+        open_bill(&session, &browser, true).unwrap();
+        let bill = format!("{}/#/workspace/org_1/billing", console.url);
+        let plans = format!("{bill}/plans");
+        assert_eq!(*browser.0.borrow(), [bill, plans]);
 
         let nobody = Session::new(Mem::default());
-        let e = open_bill(&nobody, &browser).unwrap_err();
+        let e = open_bill(&nobody, &browser, true).unwrap_err();
         assert_eq!(e.kind, Kind::SignedOut);
     }
 

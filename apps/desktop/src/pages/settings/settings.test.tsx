@@ -87,7 +87,7 @@ function planned(plan: object | null, { role = "owner", billed = true, unknown =
         return billed;
       }
       if (command === "plugin:settings|open_billing") {
-        opened();
+        opened(args);
         if (broken) throw { kind: "unavailable", message: "Could not open the browser." };
         return null;
       }
@@ -107,11 +107,12 @@ test("an owner sees the plan with what is used of its limits, and upgrades in th
   expect(await screen.findByText("Free plan")).toBeVisible();
   expect(screen.getByText("2 of 3 users, 1 of 1 project")).toBeVisible();
   await userEvent.click(await screen.findByRole("button", { name: "Upgrade" }));
-  expect(opened).toHaveBeenCalledOnce();
+  // Straight to the plans to choose from.
+  expect(opened).toHaveBeenCalledExactlyOnceWith({ plans: true });
 });
 
 test("a paid plan is managed, not upgraded, and shows the limit the server enforces and its end", async () => {
-  planned({
+  const opened = planned({
     ...FREE,
     plan: { id: "team", name: "Team", rank: 1 },
     source: "trial",
@@ -122,7 +123,8 @@ test("a paid plan is managed, not upgraded, and shows the limit the server enfor
   });
   expect(await screen.findByText("Team plan")).toBeVisible();
   expect(screen.getByText(/^Trial until .*2027.*\. 2 of 10 users$/)).toBeVisible();
-  expect(await screen.findByRole("button", { name: "Manage plan" })).toBeVisible();
+  await userEvent.click(await screen.findByRole("button", { name: "Manage plan" }));
+  expect(opened).toHaveBeenCalledExactlyOnceWith({ plans: false });
   expect(screen.queryByRole("button", { name: "Upgrade" })).toBeNull();
 });
 

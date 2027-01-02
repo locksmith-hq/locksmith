@@ -53,7 +53,10 @@ export interface Paid {
    * do after a workspace leaves the plan, such as deciding what already waits.
    */
   ownLock?: string[];
-  /** The usage and billing page. Without it the console has no billing link: a self-hosted install has no bill. */
+  /**
+   * The usage and billing page. Without it the console has no billing link: a self-hosted install has no bill. It also
+   * draws #/upgrade (every "Upgrade" link) for who can see the bill, and its own pages under #/billing, by the address.
+   */
   billing?: ComponentType<{ ws: number; name: string; plan: PlanId; setPlan: (p: PlanId) => void }>;
   /** The plan catalog with its limits. Without it nothing is limited, as when self-hosted. */
   plans?: Plan[];

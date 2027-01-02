@@ -1,8 +1,8 @@
-// The Upgrade page of the open console: what each plan adds, and the way to the next one. It shows no prices:
-// the plan catalog is in the billing module (see paid.ts). With that module the button goes to its page. Without it,
-// on sample data the console just moves the workspace to the plan. On a real workspace only the API can change a plan
-// (switching it on screen would unlock pages the API still refuses): a dev build's `paid.changePlan` asks it to, and
-// with neither there is no button.
+// The Upgrade page of the open console: what each plan adds, and the way to the next one. It shows no prices: the plan
+// catalog is in the billing module (see paid.ts), which draws this address itself for whoever can see the bill. Without
+// that module, on sample data the console just moves the workspace to the plan. On a real workspace only the API can
+// change a plan (switching it on screen would unlock pages the API still refuses): a dev build's `paid.changePlan` asks
+// it to, and with neither there is no button.
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";

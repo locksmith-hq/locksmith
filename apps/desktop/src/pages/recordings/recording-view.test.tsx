@@ -147,6 +147,16 @@ test("the panel goes from one response to the entire session and back", async ()
   expect(region("Recording findings").getAllByRole("listitem")).toHaveLength(2);
 });
 
+test("the panel says how long the response took, as the conversation does, and not that of a session", async () => {
+  const talk = await open();
+  const response = talk.getAllByRole("article")[0]!;
+  const took = /(\d+[hms] ?)+/.exec(within(response).getByText(/^(\d+[hms] ?)+$/).textContent!)![0];
+  await userEvent.click(within(response).getByRole("button", { name: "Open the activity of this response" }));
+  expect(panel().getByText(/^Response time/)).toHaveTextContent(`Response time ${took}`);
+  await userEvent.click(panel().getByRole("radio", { name: "Entire session" }));
+  expect(panel().queryByText(/^Response time/)).toBeNull();
+});
+
 test("an icon opens the panel with only what it counts", async () => {
   const talk = await open();
   const icon = (at: number, name: string) => within(talk.getAllByRole("article")[at]!).getByRole("button", { name });

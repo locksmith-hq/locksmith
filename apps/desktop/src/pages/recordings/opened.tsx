@@ -390,6 +390,7 @@ export function Detail({
         scope={opened?.scope ?? "session"}
         onScope={(scope) => setOpened({ id: opened?.id, scope })}
         exchange={exchanges.find((x) => x.id === opened?.id)}
+        answering={stateOf(recording) === "recording" && exchanges.at(-1)?.id === opened?.id}
         steps={steps}
         totals={Object.values(says).filter((x) => x !== false)}
         agent={agent}

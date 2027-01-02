@@ -17,7 +17,7 @@ import {
   world,
 } from "./recordings.fixture";
 import { expect, test } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { tell } from "../../app-mock";
 import { Page, useCount } from "./";
@@ -83,6 +83,41 @@ test("what an agent does shows by itself in what is open", async () => {
   await tell("live", ["recordings"]);
   await waitFor(() => expect(world.free.length).toBeGreaterThan(2));
   expect(world.readOn).toHaveLength(1);
+});
+
+test("a response has its place from the prompt on, shows what the agent does, and then what it answered", async () => {
+  const began = Date.now() - 65_000;
+  const at = (s: number, more: object) => jsonl([{ t: (began + s * 1000) * 1e6, pid: 1, ...more }]);
+  const word = { agent: "claude", session: "s" };
+  const live = (lines: number, working: boolean) => [
+    { ...running, id: "rec_p", lines, working, open: true, last_at: new Date().toISOString() },
+  ];
+  const wrote = async (lines: number, working: boolean, ...rows: string[]) => {
+    world.recordings = live(lines, working);
+    world.since = { rec_p: { body: rows.map((r) => `${r}\n`).join(""), next: null, end: lines * 100 } };
+    await tell("live", ["recordings"]);
+  };
+  world.features = [];
+  world.recordings = live(2, true);
+  const start = { do: "recording", agent: "Claude Code", platform: "macos", version: "0" };
+  world.bodies = { rec_p: [[at(-5, start), at(0, { do: "prompt", ...word, text: "Fix it" })].join("\n")] };
+  await show();
+  const response = () => within(screen.getByRole("list", { name: "Conversation" })).getByRole("article");
+  await waitFor(() => expect(response()).toHaveTextContent(/^No activity yet1m \d+s.*Working$/));
+  await userEvent.click(response());
+  const panel = within(screen.getByRole("dialog", { name: "Response activity" }));
+  expect(panel.getByText(/^Response time/)).toHaveTextContent(/^Response time 1m \d+s$/);
+  expect(panel.getByText(/^Since /)).toBeVisible();
+
+  await wrote(3, true, at(10, { do: "call", ...word, id: "1", tool: "Bash", asks: ["npm test"] }));
+  await waitFor(() => expect(response()).toHaveTextContent(/npm test.*Working/));
+  expect(response()).not.toHaveTextContent("No activity yet");
+
+  await wrote(4, false, at(42, { do: "reply", ...word, text: "It is fixed." }));
+  await waitFor(() => expect(response()).toHaveTextContent(/^It is fixed\.42s/));
+  expect(within(response()).queryByRole("status")).toBeNull();
+  expect(panel.getByText(/^Response time/)).toHaveTextContent("Response time 42s");
+  expect(panel.queryByText(/^Since /)).toBeNull();
 });
 
 test("news from this computer asks the server for nothing", async () => {

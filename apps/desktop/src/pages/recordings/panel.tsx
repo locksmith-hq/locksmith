@@ -20,6 +20,7 @@ import { FindingFacts, PartFacts, RunFacts } from "./picked-facts";
 import { FindingsList, useRows, type Row } from "./recording-findings";
 import { home, momentsOf, plural } from "./recordings-moments";
 import type { Step } from "./recordings-steps";
+import { ResponseTime } from "./response-time";
 import { bare, tracesOf, worstFirst, type Named, type Trace } from "./traces";
 
 export type Scope = "response" | "session";
@@ -70,6 +71,7 @@ export function Panel({
   scope,
   onScope,
   exchange,
+  answering,
   steps,
   totals,
   agent,
@@ -87,6 +89,8 @@ export function Panel({
   scope: Scope;
   onScope: (scope: Scope) => void;
   exchange?: Exchange;
+  /** Whether the agent still works on this response. */
+  answering: boolean;
   steps: Step[];
   /** What the whole recording amounts to, loaded or not. */
   totals: string[];
@@ -115,9 +119,18 @@ export function Panel({
         <SheetHeader className="flex-row flex-wrap items-center gap-x-4 gap-y-2 min-h-15 border-b border-border py-3">
           <SheetTitle className="sr-only">{session ? "Session activity" : "Response activity"}</SheetTitle>
           <div className="flex min-w-0 flex-1 flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">
-            {(session ? totals : [`${clock(exchange.t * 1000)} to ${clock(exchange.until * 1000)}`]).map((said) => (
-              <span key={said}>{said}</span>
-            ))}
+            {session ? (
+              totals.map((said) => <span key={said}>{said}</span>)
+            ) : (
+              <>
+                <ResponseTime of={exchange} answering={answering} label="Response time" />
+                <span>
+                  {answering
+                    ? `Since ${clock(exchange.t * 1000)}`
+                    : `${clock(exchange.t * 1000)} to ${clock(exchange.until * 1000)}`}
+                </span>
+              </>
+            )}
           </div>
           {exchange && (
             <ToggleGroup

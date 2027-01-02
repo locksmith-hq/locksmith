@@ -134,7 +134,7 @@ fn pin_setup(pinner: Arc<StubPinner>) -> Setup {
 async fn first_use_pins_the_https_origin_after_the_attempt_and_before_the_decrypt() {
     let pinner = StubPinner::new(PinAnswer::Echo);
     let h = harness(pin_setup(pinner.clone())).await;
-    // Pinned, decrypted and sent (the TEST-NET address may not answer; the outcome is not
+    // Pinned, decrypted and sent (the address does not answer; the outcome is not
     // what this test is about).
     let _ = h.relay_get(UNBOUND, "https://pin.test/v1/x?q=1").await;
     let calls = pinner.calls();
@@ -184,7 +184,7 @@ async fn a_pinned_host_rebound_into_an_internal_network_is_refused() {
         ..pin_setup(pinner.clone())
     })
     .await;
-    // Pinned on a public address (TEST-NET-3 never answers; the outcome does not matter).
+    // Pinned on a public address (it never answers; the outcome does not matter).
     let _ = h.relay_get(UNBOUND, "https://pin.test/x").await;
     assert_eq!(pinner.calls().len(), 1);
     let kms = h.kms_calls().await;

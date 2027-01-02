@@ -295,8 +295,9 @@ async fn harness(setup: Setup) -> Harness {
         ("upstream.test", "127.0.0.1".parse().unwrap()),
         ("internal.test", "127.0.0.1".parse().unwrap()),
         ("dead.test", "127.0.0.1".parse().unwrap()),
-        // A public address (TEST-NET-3): passes the address guard, never answers.
-        ("pin.test", "203.0.113.7".parse().unwrap()),
+        // Passes the address guard, never answers: the retired 6to4 relay address (RFC 7526), which
+        // nobody can be given. The guard refuses the documentation ranges.
+        ("pin.test", "192.88.99.1".parse().unwrap()),
     ]));
     let bindings = Bindings {
         org_id: ORG,

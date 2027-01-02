@@ -1,5 +1,5 @@
 // A few words or a number with a list behind it, which shows when the user points at it or comes to it with the keyboard.
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
 
 /** How many lines come in one after the other. The rest is below the fold, or there at once. */
@@ -9,11 +9,7 @@ const FITS = 11;
 /** How far one press of an arrow key moves a long list, in pixels. */
 const STEP = 44;
 
-export interface TipProps {
-  /** What it stands for, read aloud where `children` does not say it. */
-  label?: string;
-  className?: string;
-  children: ReactNode;
+interface Card {
   /** Above the list. */
   header?: ReactNode;
   lines: { key: string; body: ReactNode }[];
@@ -21,7 +17,31 @@ export interface TipProps {
   more?: ReactNode;
 }
 
-export function Tip({ label, className = "", children, header, lines, more }: TipProps) {
+interface TipProps extends Card {
+  /** What it stands for, read aloud where `children` does not say it. */
+  label?: string;
+  className?: string;
+  children: ReactNode;
+}
+
+export const Tip = ({ label, className = "", children, ...card }: TipProps) => (
+  <TipOn
+    {...card}
+    stays
+    control={
+      <button
+        type="button"
+        aria-label={label}
+        className={`group inline-flex cursor-default items-center rounded-md border-0 bg-transparent px-1.5 py-0.5 outline-none [font:inherit] focus-visible:ring-2 focus-visible:ring-ring ${className}`}
+      >
+        {children}
+      </button>
+    }
+  />
+);
+
+/** The same card on a control that does something of its own when it is pressed. `stays`: a press only shows the card. */
+export function TipOn({ control, stays, header, lines, more }: Card & { control: ReactElement; stays?: boolean }) {
   const [open, setOpen] = useState(false);
   const list = useRef<HTMLSpanElement>(null);
   // The focus stays on the button, so its keys move the list.
@@ -34,21 +54,19 @@ export function Tip({ label, className = "", children, header, lines, more }: Ti
   return (
     <TooltipProvider delayDuration={80}>
       <Tooltip open={open} onOpenChange={setOpen}>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            aria-label={label}
-            // A tooltip shuts on a press. Whoever presses wants to see it, and a finger cannot point.
-            onPointerDown={(e) => e.preventDefault()}
-            onClick={(e) => {
+        <TooltipTrigger
+          asChild
+          onKeyDown={scroll}
+          // A tooltip shuts on a press. Whoever presses here wants to see it, and a finger cannot point.
+          {...(stays && {
+            onPointerDown: (e) => e.preventDefault(),
+            onClick: (e) => {
               e.preventDefault();
               setOpen(true);
-            }}
-            onKeyDown={scroll}
-            className={`group inline-flex cursor-default items-center rounded-md border-0 bg-transparent px-1.5 py-0.5 outline-none [font:inherit] focus-visible:ring-2 focus-visible:ring-ring ${className}`}
-          >
-            {children}
-          </button>
+            },
+          })}
+        >
+          {control}
         </TooltipTrigger>
         <TooltipContent
           side="bottom"

@@ -1,6 +1,7 @@
 // What the agent did in some steps, as figures with the names behind them: the icons below a response. No React in here.
-import { here } from "./recordings-model";
-import { beside, commandsIn, nameOf, plural } from "./recordings-moments";
+import { here, plain } from "./recordings-model";
+import { beside, commandsIn, nameOf, names, plural } from "./recordings-moments";
+import { lineOf, type SecretLine } from "./recordings-state";
 import { BRIEF, host, type Step } from "./recordings-steps";
 import type { Trace } from "./traces";
 
@@ -11,8 +12,8 @@ export interface Figure {
   kind: FactKind;
   count: number;
   label: string;
-  /** What it counts, each once. */
-  names: string[];
+  /** What it counts, each once, as its tooltip lists it. */
+  lines: SecretLine[];
 }
 
 /** A command that a tool call asked for, or for which nobody knows. */
@@ -63,52 +64,65 @@ export function stepsWith(kind: FactKind, steps: Step[], traces: Trace[]): Step[
 const isOf = (kind: FactKind, t: Trace) =>
   kind === "sent" ? t.outcome === "sent" || t.outcome === "maybe" : kind === "read" && t.outcome === "read";
 
+const named = (all: string[]): SecretLine[] => each(all).map((n) => ({ name: plain(n), folder: "" }));
+const files = (all: string[]) => all.map((path) => lineOf(path));
+
+/** Each secret once: the file it is in, what it is called there, what read it, and every site it went to. */
+const secretsIn = (traces: Trace[]): SecretLine[] =>
+  each(traces.map((t) => t.key)).map((key) => {
+    const mine = traces.filter((t) => t.key === key);
+    const { file, name, line } = mine[0]!;
+    const to = each(mine.flatMap((t) => (t.to ? [plain(t.to)] : [])));
+    const what = [name, line && `line ${line}`].filter(Boolean).join(", ");
+    const by = `read by ${names(each(mine.map((t) => t.program)))}`;
+    return lineOf(file, { note: plain(what ? `${what}, ${by}` : by), ...(to.length && { to }) });
+  });
+
 /** What is not zero, in order. */
 export function figuresOf(steps: Step[], traces: Trace[]): Figure[] {
   const [sent, read] = [traces.filter((t) => isOf("sent", t)), traces.filter((t) => isOf("read", t))];
   const main = steps.filter(isMainOf);
-  const [files, changed, hosts] = [filesIn(steps, "read"), filesIn(steps, "file"), hostsOf(steps)];
+  const [seen, changed, hosts] = [filesIn(steps, "read"), filesIn(steps, "file"), hostsOf(steps)];
   const sure = sent.every((t) => t.outcome === "sent");
-  const secret = (t: Trace) => `${t.name ? `${t.name} in ` : ""}${nameOf(t.file)}`;
   const commands = main.reduce((n, s) => n + (s.times ?? 1), 0);
   const all: Figure[] = [
     {
       kind: "sent",
       count: each(sent.map((t) => t.key)).length,
       label: `${plural(each(sent.map((t) => t.key)).length, "secret")} ${sure ? "" : "potentially "}transmitted`,
-      names: each(sent.map((t) => `${secret(t)} to ${t.to}`)),
+      lines: secretsIn(sent),
     },
     {
       kind: "read",
       count: each(read.map((t) => t.key)).length,
       label: `${plural(each(read.map((t) => t.key)).length, "secret")} accessed`,
-      names: each(read.map(secret)),
+      lines: secretsIn(read),
     },
     {
       kind: "commands",
       count: commands,
       label: plural(commands, "command"),
-      names: each(main.flatMap((s) => commandsIn(s.what))),
+      lines: named(main.flatMap((s) => commandsIn(s.what))),
     },
     {
       kind: "tools",
       count: toolsOf(steps),
       label: plural(toolsOf(steps), "tool call"),
-      names: each(steps.filter(isTool).map((s) => `${s.verb} ${s.kind === "network" ? s.what : nameOf(s.what)}`)),
+      lines: named(steps.filter(isTool).map((s) => `${s.verb} ${s.kind === "network" ? s.what : nameOf(s.what)}`)),
     },
     {
       kind: "files_read",
-      count: files.length,
-      label: `${plural(files.length, "file")} read`,
-      names: files.map(nameOf),
+      count: seen.length,
+      label: `${plural(seen.length, "file")} read`,
+      lines: files(seen),
     },
     {
       kind: "files_changed",
       count: changed.length,
       label: `${plural(changed.length, "file")} changed`,
-      names: changed.map(nameOf),
+      lines: files(changed),
     },
-    { kind: "hosts", count: hosts.length, label: `${plural(hosts.length, "site")} reached`, names: hosts },
+    { kind: "hosts", count: hosts.length, label: `${plural(hosts.length, "site")} reached`, lines: named(hosts) },
   ];
   return all.filter((f) => f.count > 0);
 }

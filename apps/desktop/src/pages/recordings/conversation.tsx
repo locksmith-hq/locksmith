@@ -4,8 +4,7 @@ import { memo, useMemo, type MouseEvent } from "react";
 import { Button } from "@locksmith-hq/ui/button";
 import { ClampedText } from "@locksmith-hq/ui/clamped-text";
 import { Spinner } from "@locksmith-hq/ui/spinner";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
-import { FilePen, FileText, Globe, KeyRound, Send, Terminal, Wrench, type LucideIcon } from "lucide-react";
+import { FilePen, FileText, Globe, KeyRound, Send, Terminal, Wrench } from "lucide-react";
 import { clock } from "../../lib/clock";
 import type { Exchange } from "./exchanges";
 import { figuresOf, shortCount, type FactKind, type Figure } from "./facts";
@@ -13,55 +12,55 @@ import { span } from "./moment-item";
 import { momentsOf } from "./recordings-moments";
 import { readsFrom } from "./recordings-search";
 import { AgentIcon } from "./recordings-table";
+import { TipOn } from "./recordings-tip";
+import { cardOf, type Look } from "./secret-amount";
 import { tracesOf } from "./traces";
 
-const ICONS: Record<FactKind, LucideIcon> = {
-  sent: Send,
-  read: KeyRound,
-  commands: Terminal,
-  tools: Wrench,
-  files_read: FileText,
-  files_changed: FilePen,
-  hosts: Globe,
+const RED = { text: "text-(--destructive-text)", weak: "from-(--destructive-weak)" };
+const AMBER = { text: "text-(--warning-text)", weak: "from-(--warning-chip)" };
+const TEAL = { text: "text-(--brand-text)", weak: "from-(--brand-weak)" };
+const BLUE = { text: "text-(--info-text)", weak: "from-(--info-weak)" };
+const PURPLE = { text: "text-(--agent-text)", weak: "from-(--agent-weak)" };
+/** Red and amber are for secrets only. */
+const LOOK: Record<FactKind, Look> = {
+  sent: { icon: Send, ...RED },
+  read: { icon: KeyRound, ...AMBER },
+  commands: { icon: Terminal, ...PURPLE },
+  tools: { icon: Wrench, ...PURPLE },
+  files_read: { icon: FileText, ...BLUE },
+  files_changed: { icon: FilePen, ...TEAL },
+  hosts: { icon: Globe, ...BLUE },
 };
-const TONE: Partial<Record<FactKind, string>> = {
+const BOX: Partial<Record<FactKind, string>> = {
   sent: "border-(--destructive-border) bg-(--destructive-weak) text-(--destructive-text) hover:bg-(--destructive-weak) hover:text-(--destructive-text)",
   read: "border-(--warning-border) bg-(--warning-weak) text-(--warning-text) hover:bg-(--warning-weak) hover:text-(--warning-text)",
 };
-/** Names in the tooltip of an icon. */
-const NAMES = 12;
+/** Lines in the tooltip of an icon. The panel, one click away, has them all. */
+const LINES = 100;
 
 function FigureIcon({ of, on, onClick }: { of: Figure; on: boolean; onClick: () => void }) {
-  const Icon = ICONS[of.kind];
-  const left = of.names.length - NAMES;
+  const look = LOOK[of.kind];
+  const Icon = look.icon;
+  const left = of.lines.length - LINES;
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
+    <TipOn
+      {...cardOf(look, of.label, of.lines.slice(0, LINES))}
+      more={left > 0 && `and ${left.toLocaleString("en-US")} more`}
+      control={
         <Button
           type="button"
           variant="ghost"
           size="sm"
           aria-label={of.label}
           aria-pressed={on}
-          className={`h-7 gap-1.5 border px-2 text-xs ${TONE[of.kind] ?? "border-transparent text-muted-foreground"} ${on ? "outline-2 outline-(--brand)" : ""}`}
+          className={`h-7 gap-1.5 border px-2 text-xs ${BOX[of.kind] ?? "border-transparent text-muted-foreground"} ${on ? "outline-2 outline-(--brand)" : ""}`}
           onClick={onClick}
         >
-          <Icon className="size-3.5" aria-hidden="true" />
+          <Icon className={`size-3.5 ${look.text}`} aria-hidden="true" />
           {shortCount(of.count)}
         </Button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom" className="block max-w-sm" collisionPadding={12}>
-        <p className="m-0 font-semibold">{of.label}</p>
-        <ul className="m-0 mt-1 list-none p-0 text-xs">
-          {of.names.slice(0, NAMES).map((n) => (
-            <li key={n} className="truncate">
-              {n}
-            </li>
-          ))}
-          {left > 0 && <li>and {left.toLocaleString("en-US")} more</li>}
-        </ul>
-      </TooltipContent>
-    </Tooltip>
+      }
+    />
   );
 }
 
@@ -204,20 +203,18 @@ export function Conversation({
   onOpen: (id: string, filter?: FactKind) => void;
 }) {
   return (
-    <TooltipProvider delayDuration={150}>
-      <ol className="m-0 grid list-none grid-cols-1 gap-8 p-0" aria-label="Conversation">
-        {exchanges.map((x, i) => (
-          <Turn
-            key={x.id}
-            x={x}
-            agent={agent}
-            working={working && i === exchanges.length - 1}
-            on={selected === x.id}
-            filter={selected === x.id ? filter : undefined}
-            onOpen={onOpen}
-          />
-        ))}
-      </ol>
-    </TooltipProvider>
+    <ol className="m-0 grid list-none grid-cols-1 gap-8 p-0" aria-label="Conversation">
+      {exchanges.map((x, i) => (
+        <Turn
+          key={x.id}
+          x={x}
+          agent={agent}
+          working={working && i === exchanges.length - 1}
+          on={selected === x.id}
+          filter={selected === x.id ? filter : undefined}
+          onOpen={onOpen}
+        />
+      ))}
+    </ol>
   );
 }

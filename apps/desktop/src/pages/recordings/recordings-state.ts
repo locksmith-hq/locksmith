@@ -109,8 +109,8 @@ export const SECRETS: Record<Secret, string> = {
   blocked: "Blocked",
 };
 
-/** One secret in the tooltip of an amount. */
-interface SecretLine {
+/** One secret, or another thing with a name, in the tooltip of an amount. */
+export interface SecretLine {
   /** The file, or the name of a credential. Empty when only the site is known. */
   name: string;
   /** The folder of the file, which tells one `.env` from another. */
@@ -153,7 +153,7 @@ const nameOf = (path: string) => {
 };
 
 /** Its name and, apart from that, its folder. */
-function lineOf(path: string, more: Pick<SecretLine, "to" | "note"> = {}): SecretLine {
+export function lineOf(path: string, more: Pick<SecretLine, "to" | "note"> = {}): SecretLine {
   const name = nameOf(path);
   const folder = home(path.slice(0, -name.length)).replace(/[\\/]$/, "");
   // What is right in the home folder says so in its name.

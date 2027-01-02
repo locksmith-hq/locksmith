@@ -88,6 +88,13 @@ test("the icons of a response count what it did, and name it in a tooltip", asyn
   ]);
   await userEvent.hover(icons[5]!);
   expect(await screen.findByRole("tooltip")).toHaveTextContent(/2 sites reached.*github\.com.*api\.github\.com/);
+  // The key says which secret, where it is, what read it and where it went. A press still opens the activity.
+  await userEvent.hover(icons[0]!);
+  await waitFor(() =>
+    expect(screen.getByRole("tooltip")).toHaveTextContent(/1 secret potentially transmitted.*read by.*github\.com/),
+  );
+  await userEvent.click(icons[0]!);
+  expect(screen.getByRole("dialog", { name: "Response activity" })).toBeVisible();
 });
 
 test("a click anywhere on a response opens its activity, and another one takes its place", async () => {

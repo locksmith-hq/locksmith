@@ -137,8 +137,15 @@ test("the figures count each thing once and name it, and each leads to its steps
     "1 file changed",
     "2 sites reached",
   ]);
-  expect(figures.at(-1)!.names.sort()).toEqual(["docs.test", "paste.test"]);
-  expect(figures[0]!.names).toEqual(["KEY in .env to paste.test"]);
+  expect(
+    figures
+      .at(-1)!
+      .lines.map((l) => l.name)
+      .sort(),
+  ).toEqual(["docs.test", "paste.test"]);
+  expect(figures[0]!.lines).toEqual([
+    expect.objectContaining({ name: ".env", note: "KEY, line 2, read by python3 send.py", to: ["paste.test"] }),
+  ]);
   expect(stepsWith("hosts", steps, traces).map((s) => s.what)).toEqual(["python3 send.py"]);
   expect(stepsWith("sent", steps, traces).map((s) => s.what)).toEqual(["python3 send.py"]);
   expect(stepsWith("commands", steps, traces)).toHaveLength(3);

@@ -16,6 +16,7 @@ import { Counters, SentOut, useMoments } from "./Counts";
 import { Crumbs } from "./Crumbs";
 import { Details, Ended } from "./Details";
 import { kindOf } from "./kind";
+import { RecordingFindings } from "./RecordingFindings";
 import { HOW } from "./Resolved";
 import { severityOf } from "./severity";
 import { useFindings, type Finding } from "./store";
@@ -71,7 +72,9 @@ function Found({ item, go }: { item: string; go: Go }) {
           Its file is hidden or not scanned any more, or it was resolved more than 30 days ago.
         </EmptyState>
       )}
-      {f && <Details finding={f} actions={actionsOf(f)} agents={<Agents of={f} go={go} />} />}
+      {f && (
+        <Details finding={f} actions={actionsOf(f)} agents={<Agents of={{ ...f, name: f.change?.name }} go={go} />} />
+      )}
       {gone && <Ended is={gone} agents={<Agents of={gone} go={go} />} />}
       {dialogs}
     </>
@@ -79,7 +82,7 @@ function Found({ item, go }: { item: string; go: Go }) {
 }
 
 /** What agents did with the file in the last 30 days, each with its recording where there is one. */
-function Agents({ of, go }: { of: Pick<Finding, "file" | "watched">; go: Go }) {
+function Agents({ of, go }: { of: Pick<Finding, "file" | "watched" | "rule"> & { name?: string | null }; go: Go }) {
   const activity = useActivity();
   const { data, error } = activity;
   const tries = useMemo(
@@ -90,51 +93,54 @@ function Agents({ of, go }: { of: Pick<Finding, "file" | "watched">; go: Go }) {
   const moments = momentsAt(of);
   const sent = moments.filter((m) => m.outcome === "sent");
   return (
-    <section className="mt-8" aria-label="Agent activity">
-      <h2 className="mb-2 text-base font-semibold">Agent activity</h2>
-      {error && (
-        <Alert variant="destructive" className="mb-3">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
-      {!tries && !error && <Loader />}
-      {tries && <Counters file={of} times={timesOf(of)} moments={moments} unknown={unknown} />}
-      {sent.length > 0 && <SentOut moments={sent} go={go} />}
-      {sent.length > 0 && !!tries?.length && <h3 className="mt-6 mb-2 text-sm font-semibold">Reads and blocks</h3>}
-      {tries && tries.length > 0 && (
-        <ul className="divide-y rounded-lg border bg-card">
-          {tries.map((t) => (
-            <li key={t.key} className="flex min-h-11 items-center gap-3 px-3 py-1.5 text-sm">
-              <span className={`w-16 flex-none font-medium ${LOOK[t.outcome].text}`}>{LOOK[t.outcome].label}</span>
-              <span className="min-w-0 flex-1 truncate">
-                {t.agent}{" "}
-                <span className="text-muted-foreground">
-                  {t.where}
-                  {t.outcome === "read" && t.times > 1 && `, ${t.times} times that day`}
+    <>
+      <RecordingFindings of={of} activity={activity} go={go} />
+      <section className="mt-8" aria-label="Agent activity">
+        <h2 className="mb-2 text-base font-semibold">Agent activity</h2>
+        {error && (
+          <Alert variant="destructive" className="mb-3">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+        {!tries && !error && <Loader />}
+        {tries && <Counters file={of} times={timesOf(of)} moments={moments} unknown={unknown} />}
+        {sent.length > 0 && <SentOut moments={sent} go={go} />}
+        {sent.length > 0 && !!tries?.length && <h3 className="mt-6 mb-2 text-sm font-semibold">Reads and blocks</h3>}
+        {tries && tries.length > 0 && (
+          <ul className="divide-y rounded-lg border bg-card">
+            {tries.map((t) => (
+              <li key={t.key} className="flex min-h-11 items-center gap-3 px-3 py-1.5 text-sm">
+                <span className={`w-16 flex-none font-medium ${LOOK[t.outcome].text}`}>{LOOK[t.outcome].label}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  {t.agent}{" "}
+                  <span className="text-muted-foreground">
+                    {t.where}
+                    {t.outcome === "read" && t.times > 1 && `, ${t.times} times that day`}
+                  </span>
                 </span>
-              </span>
-              <span className="flex-none text-xs text-muted-foreground">
-                <TimeStamp at={t.at} />
-              </span>
-              {t.recording && (
-                <Button type="button" variant="ghost" size="sm" onClick={() => go(`recordings/${t.recording}`)}>
-                  Recording
-                  <ChevronRight />
-                </Button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {tries?.length === 0 && !sent.length && (
-        <p className="text-sm leading-6 text-muted-foreground">
-          {data!.recorded
-            ? of.watched === "yes"
-              ? "No agent tried to read this file in the last 30 days."
-              : "Nothing is recorded of agents and this file in the last 30 days."
-            : "No agent was blocked from this file in the last 30 days. What agents read is known only once this computer is recorded."}
-        </p>
-      )}
-    </section>
+                <span className="flex-none text-xs text-muted-foreground">
+                  <TimeStamp at={t.at} />
+                </span>
+                {t.recording && (
+                  <Button type="button" variant="ghost" size="sm" onClick={() => go(`recordings/${t.recording}`)}>
+                    Recording
+                    <ChevronRight />
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {tries?.length === 0 && !sent.length && (
+          <p className="text-sm leading-6 text-muted-foreground">
+            {data!.recorded
+              ? of.watched === "yes"
+                ? "No agent tried to read this file in the last 30 days."
+                : "Nothing is recorded of agents and this file in the last 30 days."
+              : "No agent was blocked from this file in the last 30 days. What agents read is known only once this computer is recorded."}
+          </p>
+        )}
+      </section>
+    </>
   );
 }

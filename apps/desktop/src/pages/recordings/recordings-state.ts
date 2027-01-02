@@ -146,7 +146,7 @@ export const isExposed = (r: Pick<Of, "secret_reads" | "secret_sent_to">) =>
   r.secret_reads.length > 0 || r.secret_sent_to.length > 0;
 
 /** A file by its name, with the folder where that is what tells it: `.env`, `.aws/credentials`. */
-export const nameOf = (path: string) => {
+const nameOf = (path: string) => {
   const [folder = "", name = path] = path.split(/[\\/]/).filter(Boolean).slice(-2);
   if (!path.replace(/^[\\/]/, "").match(/[\\/]/)) return path.replace(/^[\\/]/, "");
   return folder.startsWith(".") ? `${folder}/${name}` : name;

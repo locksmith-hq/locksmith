@@ -3,7 +3,7 @@
 // The window may not ask the API for the recordings paths, so the `recordings` Rust part asks for it with the user's
 // sign-in and hands the JSON here (`src-tauri/src/recordings`).
 // Secret values never arrive: the recorder removes them before a line is written, and this page shows only what it kept.
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { unwrap, type components } from "@locksmith/sdk";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import {
@@ -15,63 +15,32 @@ import {
   BreadcrumbSeparator,
 } from "@locksmith-hq/ui/breadcrumb";
 import { Button } from "@locksmith-hq/ui/button";
-import { ClampedText } from "@locksmith-hq/ui/clamped-text";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@locksmith-hq/ui/collapsible";
-import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { FilterBar, type FilterValue } from "@locksmith-hq/ui/filter-bar";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
-import { Timeline, TimelineItem } from "@locksmith-hq/ui/timeline";
+import { Timeline } from "@locksmith-hq/ui/timeline";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
 import {
-  Bot,
-  Box,
-  ChevronRight,
-  CircleAlert,
-  Clock,
   FilePen,
   FileText,
-  FlaskConical,
-  GitBranch,
-  Globe,
   KeyRound,
-  MessageSquare,
-  Package,
-  Plug,
   Radio,
   Search,
   ArrowDownWideNarrow,
   ArrowUp,
-  ShieldCheck,
   Terminal,
-  Workflow,
-  Wrench,
-  type LucideIcon,
+  Waypoints,
 } from "lucide-react";
 import { motion } from "motion/react";
 import { api, call, messageOf, remembered } from "../../lib/bridge";
-import { clock } from "../../lib/clock";
 import { useRead, type Topic } from "../../lib/read";
 import { Cut } from "./cut";
-import { Effects, quietOf, stopped } from "./effects";
 import { useHold } from "./hold";
 import { useFlash, useOrder } from "./live";
-import { namesOf, type Name } from "./listed";
-import { Appears, Unfolds } from "./moving";
-import {
-  beside,
-  headOf,
-  home,
-  momentsOf,
-  nameOf,
-  names,
-  plural,
-  sameMoment,
-  type Moment,
-  type MomentKind,
-} from "./recordings-moments";
+import { Appears } from "./moving";
+import { beside, home, momentsOf, plural } from "./recordings-moments";
 import {
   conversationsOf,
   isMore,
@@ -85,7 +54,7 @@ import {
   type Part,
   type Read,
 } from "./recordings-conversations";
-import { placesOf, whereIs, withOlder, type Deed, type Lines } from "./recordings-model";
+import { placesOf, withOlder, type Lines } from "./recordings-model";
 import {
   ACTIONS as DONE,
   WHEN,
@@ -98,11 +67,26 @@ import {
   type Looking,
 } from "./recordings-search";
 import { Sites } from "./recordings-sites";
-import { AgentIcon, FIRST_PAGE, OlderRecordings, RecordingsTable, calledOf, useNow, type At } from "./recordings-table";
+import {
+  AgentIcon,
+  FIRST_PAGE,
+  OlderRecordings,
+  RecordingsTable,
+  agentOf,
+  calledOf,
+  useNow,
+  type At,
+} from "./recordings-table";
 import { Overloaded } from "./late";
 import { filesChanged, filesRead, folderOf, type Step } from "./recordings-steps";
-import { SECRETS, STATUS, isAmong, isIdle, isIn, type State } from "./recordings-state";
-import { Secrets, happenedIn, type Happened } from "./secrets";
+import { SECRETS, STATUS, isAmong, isIdle, isIn, stateOf, type State } from "./recordings-state";
+import { Conversation as Talked } from "./conversation";
+import { exchangesOf } from "./exchanges";
+import type { FactKind } from "./facts";
+import { Fact, MomentItem } from "./moment-item";
+import { Panel, type Scope } from "./panel";
+import { useRows } from "./recording-findings";
+import { bare, missingIn, tracesOf, type Named, type Summary, type Trace } from "./traces";
 import { readAfterQuit, usePauses } from "./after-quit";
 import { ThisComputer, TopBanner, useHere } from "./this-computer";
 import { Times } from "./times";
@@ -210,26 +194,50 @@ async function allRuns(r: Talk): Promise<Recording[]> {
 /** One page of a recording's lines, as `GET /v1/recordings/{id}` returns it: the newest, or what came before one. */
 const recordingPage = (id: string, before?: number) => call<Lines>("plugin:recordings|recording_page", { id, before });
 /** The page that last tells of this secret. None when the recording is not on this computer. */
-const pageAbout = ({ id, conversation }: Recording, { kind, by, what }: Happened) =>
-  call<Lines | null>("plugin:recordings|recording_about", {
-    id,
-    conversation: conversation?.body,
-    secret: { kind, by, what },
-  });
-/** The same with what did it, from the newest of these runs that tells of it. */
-async function lastTime(h: Happened, runs: Recording[]): Promise<Happened | undefined> {
-  let told: Happened | undefined;
+const pageAbout = ({ id, conversation }: Recording, secret: Named) =>
+  call<Lines | null>("plugin:recordings|recording_about", { id, conversation: conversation?.body, secret });
+/** What did this the last time, from the newest of these runs that tells of it. Undefined when none is here. */
+async function lastTime(named: Named, runs: Recording[]): Promise<Trace[] | undefined> {
   for (const run of runs) {
-    const page = await pageAbout(run, h);
+    const page = await pageAbout(run, named);
     if (!page) continue;
     const { steps } = toldOf([withOlder(undefined, page)], [run]);
-    const same = happenedIn({}, steps, run.secret_others).filter((x) => x.kind === h.kind && x.what === h.what);
-    // The summary does not say of what was sent whether another program sent it, so that is told here.
-    const it = same.find((x) => x.by === h.by) ?? (h.kind === "sent" || h.kind === "maybe" ? same[0] : undefined);
-    told = { ...h, ...(it?.by && { by: it.by }), tries: it?.tries ?? [] };
-    if (told.tries.length) break;
+    const traces = tracesOf(steps, agentOf(run));
+    const same = traces.filter(
+      (t) => !missingIn({ ...NO_SECRETS, secret_others: run.secret_others && [], ...summaryOf(named) }, [t]).length,
+    );
+    if (same.length) return same;
   }
-  return told;
+  return undefined;
+}
+const NO_SECRETS = { secret_sent_to: [], secret_reads: [], secret_tries: [], secret_blocks: [] };
+/** A summary that names nothing else. */
+function summaryOf({ kind, what, by }: Named): Partial<Summary> {
+  if (by) {
+    const of = { by, reads: [], tries: [], blocks: [] };
+    const key = kind === "read" ? "reads" : kind === "denied" ? "tries" : "blocks";
+    return { secret_others: [{ ...of, [key]: [what] }] };
+  }
+  const key = {
+    sent: "secret_sent_to",
+    maybe: "secret_maybe",
+    read: "secret_reads",
+    denied: "secret_tries",
+    blocked: "secret_blocks",
+  }[kind];
+  return { [key]: [what] };
+}
+
+/** What agents did with a file in one conversation on this computer, for the page of its finding. `file` as the recorder
+ * writes it, whole. */
+export async function tracesAbout(conversation: string, named: Named[]): Promise<Trace[]> {
+  const rows = await recordingsList(undefined, { conversation }, true);
+  const runs = runsOf(
+    rows,
+    partOf(rows.find((r) => r.conversation?.body === conversation || r.id === conversation) ?? rows[0]!),
+  );
+  const all = await Promise.all(named.map((n) => lastTime(n, runs)));
+  return [...new Map(all.flatMap((t) => t ?? []).map((t) => [t.id, t])).values()];
 }
 /** What was written after a page, or the newest page. */
 const newerPage = (id: string, after?: number) => call<Lines>("plugin:recordings|recording_page", { id, after });
@@ -277,341 +285,10 @@ const Failed = ({ error }: { error: string }) => (
   </Alert>
 );
 
-/** Moments and actions drawn before a button: an agent can do thousands of things. */
+/** Moments drawn before a button: an agent can do thousands of things. */
 const MOMENTS = 100;
-const ACTIONS = 12;
 /** The server lists this many recordings at a time. */
 const LISTED = 200;
-
-const ICONS: Record<MomentKind, LucideIcon> = {
-  asked: MessageSquare,
-  agent: Bot,
-  secret: KeyRound,
-  server: Plug,
-  command: Terminal,
-  git: GitBranch,
-  test: FlaskConical,
-  package: Package,
-  container: Box,
-  edit: FilePen,
-  read: FileText,
-  web: Globe,
-  tool: Wrench,
-  program: Workflow,
-};
-
-/** "4m 20s": how long something took. */
-function span(took: number): string {
-  const s = Math.max(1, Math.round(took));
-  const [h, m] = [Math.floor(s / 3600), Math.floor(s / 60) % 60];
-  return [h && `${h}h`, m && `${m}m`, s % 60 && `${s % 60}s`].filter(Boolean).join(" ");
-}
-
-const Fact = ({
-  icon: Icon,
-  tone,
-  children,
-}: {
-  icon: LucideIcon;
-  tone?: "warning" | "danger";
-  children: ReactNode;
-}) => (
-  <span
-    className={`inline-flex items-center gap-1.5 ${tone === "danger" ? "font-medium text-(--destructive-text)" : tone === "warning" ? "text-(--warning-text)" : ""}`}
-  >
-    <Icon className="size-3.5 flex-none" aria-hidden="true" />
-    {children}
-  </span>
-);
-
-interface OfMoment {
-  m: Moment;
-  short: (path: string) => string;
-}
-/** One moment: a line, and everything behind it on a click. Only what changed is drawn again. */
-const MomentItem = memo(Line, (a, b) => a.short === b.short && (a.m === b.m || sameMoment(a.m, b.m)));
-function Line({ m, short }: OfMoment) {
-  const [open, setOpen] = useState(false);
-  const [itself, setItself] = useState(false);
-  const took = m.until === undefined || m.kind === "agent" ? 0 : m.until - m.t;
-  // What an opened line has inside is not said twice.
-  const facts = [
-    !open && m.failed > 0 && (
-      <Fact key="failed" icon={CircleAlert} tone="warning">
-        {m.steps.length === 1 ? "Failed" : `${m.failed} failed`}
-      </Fact>
-    ),
-    !open && m.files.length > 0 && (
-      <Fact key="files" icon={FilePen}>
-        <span className="wrap-anywhere">Changed {names(m.files.map(nameOf), 2)}</span>
-      </Fact>
-    ),
-    !open && m.sites.length === 1 && (
-      <Fact key="sites" icon={Globe}>
-        Reached {m.sites[0]}
-      </Fact>
-    ),
-    !open && m.sites.length > 1 && <Sites key="sites" names={m.sites} />,
-    took >= 5 && (
-      <Fact key="took" icon={Clock}>
-        {span(took)}
-      </Fact>
-    ),
-    !open && m.itself.length > 0 && (
-      <Fact key="itself" icon={Workflow}>
-        {m.itself.length} by hooks
-      </Fact>
-    ),
-  ].filter(Boolean);
-  const detail = !open || m.kind === "program" ? m.detail : undefined;
-  const Icon = ICONS[m.kind];
-  // One command that the title only sums up.
-  const { code } = m.steps.length === 1 && m.kind !== "server" ? headOf(m.steps[0]!) : {};
-  const time = new Date(m.latest * 1000);
-  if (m.kind === "asked") {
-    return (
-      <TimelineItem icon={<Icon />} title="Request" when={clock(+time)} dateTime={time.toISOString()}>
-        {/* As wide as its longest line, so that one from right to left begins near the others and not across the window. */}
-        <ClampedText lines={3} dir={readsFrom(m.title)} className="w-fit max-w-full">
-          {m.title}
-        </ClampedText>
-      </TimelineItem>
-    );
-  }
-  return (
-    <Collapsible asChild open={open} onOpenChange={setOpen}>
-      <TimelineItem
-        icon={m.kind === "secret" && stopped(m.title) ? <ShieldCheck /> : <Icon />}
-        tone={
-          m.kind === "secret" ? (stopped(m.title) ? undefined : "danger") : m.kind === "program" ? "warning" : undefined
-        }
-        title={
-          <CollapsibleTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-auto shrink justify-start gap-1 p-0! text-left font-semibold whitespace-normal hover:bg-transparent"
-            >
-              <Cut dir="auto">{m.title}</Cut>
-              <ChevronRight
-                className={`size-3.5 flex-none text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`}
-              />
-            </Button>
-          </CollapsibleTrigger>
-        }
-        when={clock(+time)}
-        dateTime={time.toISOString()}
-      >
-        {code && !open && (
-          <code className="mb-1 block font-mono text-xs">
-            <Cut className="block truncate">{short(code)}</Cut>
-          </code>
-        )}
-        {(detail || facts.length > 0) && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5">
-            {detail && <Cut dir="auto">{detail}</Cut>}
-            {facts}
-          </div>
-        )}
-        <CollapsibleContent forceMount>
-          <Unfolds open={open}>
-            <ol
-              className="m-0 mt-2.5 list-none divide-y divide-border overflow-hidden rounded-lg border border-border bg-card p-0"
-              aria-label={m.title}
-            >
-              {[...m.steps, ...(itself ? m.itself : [])]
-                .sort((a, b) => b.t - a.t)
-                .map((s) => (
-                  <StepRow key={s.id} step={s} short={short} timed={m.steps.length > 1 || itself} />
-                ))}
-              {m.itself.length > 0 && (
-                <li className="px-3 py-2">
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="sm"
-                    className="h-auto w-fit p-0 text-xs"
-                    aria-expanded={itself}
-                    onClick={() => setItself(!itself)}
-                  >
-                    {itself ? "Hide" : "Show"} {plural(m.itself.length, "command")} by hooks and the agent itself
-                  </Button>
-                </li>
-              )}
-            </ol>
-          </Unfolds>
-        </CollapsibleContent>
-      </TimelineItem>
-    </Collapsible>
-  );
-}
-
-/** One thing the agent did, with what it led to, and every single action behind that. */
-function StepRow({ step, short, timed }: { step: Step; short: (path: string) => string; timed: boolean }) {
-  const [all, setAll] = useState(false);
-  const deeds = step.commands.flatMap((c) => c.deeds).filter((d) => !d.own);
-  const command = step.kind === "run" || step.kind === "program";
-  const started = step.commands.slice(1).filter((c) => !c.agent);
-  const quiet = quietOf(step.effects, short);
-  const more = deeds.length > 0 || started.length > 0;
-  const Icon = command ? Terminal : ICONS[headOf(step).kind];
-  return (
-    <li className="min-w-0">
-      <div className="flex min-w-0 items-start gap-3 bg-muted px-3 py-2.5">
-        <Icon className="mt-0.5 size-4 flex-none text-muted-foreground" aria-hidden="true" />
-        <ClampedText lines={2} className="min-w-0 flex-1 text-foreground">
-          {command ? (
-            <code className="font-mono text-xs whitespace-pre-wrap">{home(step.what)}</code>
-          ) : (
-            `${step.verb} ${short(step.what)}`
-          )}
-        </ClampedText>
-        {timed && (
-          <time className="flex-none font-mono text-xs leading-5" dateTime={new Date(step.t * 1000).toISOString()}>
-            {clock(step.t * 1000)}
-          </time>
-        )}
-        {command && <CopyButton value={step.what} label="command" />}
-      </div>
-      {step.failed && (
-        <div className="border-t border-border px-3 py-2">
-          <Fact icon={CircleAlert} tone="warning">
-            {step.failed}
-          </Fact>
-        </div>
-      )}
-      <Effects effects={step.effects} short={short} />
-      {(more || quiet.length > 0) && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border px-3 py-2 text-xs">
-          {quiet.map((q) => (
-            <Fact key={q} icon={FileText}>
-              <span className="wrap-anywhere">{q}</span>
-            </Fact>
-          ))}
-          {more && (
-            <Button
-              type="button"
-              variant="link"
-              size="sm"
-              className="ml-auto h-auto w-fit p-0 text-xs"
-              aria-expanded={all}
-              onClick={() => setAll(!all)}
-            >
-              {all ? "Hide every action" : "Show every action"}
-            </Button>
-          )}
-        </div>
-      )}
-      {all && (
-        <div className="grid gap-1.5 px-3 pb-3">
-          <Actions deeds={deeds} programs={started.map((c) => c.text)} />
-        </div>
-      )}
-    </li>
-  );
-}
-
-/** Everything as it was recorded, with whole paths. */
-function Actions({ deeds, programs }: { deeds: Deed[]; programs: string[] }) {
-  const [most, setMost] = useState(ACTIONS);
-  const rows = [
-    ...programs.map((p) => ({ verb: "Started", what: p, more: "", text: undefined, of: undefined })),
-    ...deeds.map((d) => ({
-      verb: d.verb,
-      what: d.what,
-      more: [
-        d.bytes !== undefined && plural(d.bytes, "byte"),
-        d.times > 1 && `${d.times} times`,
-        d.held
-          ? `with ${d.held.map((h) => [h.name, whereIs(h)].filter(Boolean).join(" from ")).join(", ")}`
-          : (d.secretsOf ?? d.maybe) && `with a secret from ${(d.secretsOf ?? d.maybe)!.join(" and ")}`,
-        d.secret && d.secret !== "blocked" && "holds secrets",
-      ]
-        .filter(Boolean)
-        .join(", "),
-      text: d.text,
-      of: d.listed && d,
-    })),
-  ];
-  return (
-    <>
-      <ul className="m-0 grid list-none gap-1.5 p-0 text-xs" aria-label="Every action">
-        {rows.slice(0, most).map((r, i) => (
-          <li key={`${i} ${r.what}`} className="min-w-0 wrap-anywhere">
-            {r.verb} <span className="text-foreground">{r.what}</span>
-            {r.more && `, ${r.more}`}
-            {r.of && <Names of={r.of} />}
-            {r.text && (
-              <ClampedText lines={3} className="mt-1 rounded-md bg-muted px-2 py-1">
-                <code className="font-mono whitespace-pre-wrap">{r.text}</code>
-              </ClampedText>
-            )}
-          </li>
-        ))}
-      </ul>
-      {rows.length > most && (
-        <Button
-          type="button"
-          variant="link"
-          size="sm"
-          className="h-auto w-fit p-0 text-xs"
-          onClick={() => setMost(most + 100)}
-        >
-          Show {plural(Math.min(100, rows.length - most), "more action", "more actions")}
-        </Button>
-      )}
-    </>
-  );
-}
-
-/** The files that an action only counts, once they are asked for. */
-function Names({ of }: { of: Deed }) {
-  const [names, setNames] = useState<Name[] | "failed">();
-  const [open, setOpen] = useState(false);
-  const [most, setMost] = useState(ACTIONS);
-  const show = () => {
-    setOpen(!open);
-    if (!names || names === "failed") namesOf(of).then(setNames, () => setNames("failed"));
-  };
-  return (
-    <>
-      {" "}
-      <Button
-        type="button"
-        variant="link"
-        size="sm"
-        className="h-auto w-fit p-0 text-xs"
-        aria-expanded={open}
-        onClick={show}
-      >
-        {open ? "Hide names" : "Show names"}
-      </Button>
-      {open && names === "failed" && <p className="m-0 mt-1">The names can't be read.</p>}
-      {open && Array.isArray(names) && (
-        <div className="mt-1 grid gap-1 rounded-md bg-muted px-2 py-1.5">
-          <ul className="m-0 grid list-none gap-1 p-0" aria-label="Files">
-            {names.slice(0, most).map((n) => (
-              <li key={`${n.verb} ${n.path}`} className="min-w-0 wrap-anywhere">
-                {n.verb} <span className="text-foreground">{n.path}</span>
-              </li>
-            ))}
-          </ul>
-          {names.length > most && (
-            <Button
-              type="button"
-              variant="link"
-              size="sm"
-              className="h-auto w-fit p-0 text-xs"
-              onClick={() => setMost(most + 100)}
-            >
-              Show {plural(Math.min(100, names.length - most), "more file", "more files")}
-            </Button>
-          )}
-        </div>
-      )}
-    </>
-  );
-}
 
 interface Opened {
   runs: Recording[];
@@ -788,11 +465,16 @@ function Detail({
   useEffect(() => {
     if (only && none && older && !loading && !failed) load();
   }, [only, none, older, got, loading, failed, load]);
-  const secrets = useMemo(() => {
-    const { secret_sent_to: sent, secret_reads: read, secret_tries: denied, secret_blocks: blocked } = recording;
-    const { secret_maybe: maybe = [] } = recording;
-    return happenedIn({ sent, read, maybe, denied, blocked }, steps, recording.secret_others);
-  }, [recording, steps]);
+  const agent = agentOf(recording);
+  const traces = useMemo(() => tracesOf(steps, agent), [steps, agent]);
+  /** What only the summary tells of, which is all of the recording. */
+  const missing = useMemo(() => missingIn(recording, traces), [recording, traces]);
+  const rows = useRows(
+    useMemo(() => [...traces, ...missing.map((m) => bare(m, agent))], [traces, missing, agent]),
+    home,
+  );
+  const exchanges = useMemo(() => exchangesOf(story.talk, steps).reverse(), [story, steps]);
+  const [opened, setOpened] = useState<{ id?: string; scope: Scope; filter?: FactKind }>();
   // The list knows of all of them, and not only of those in what is loaded.
   const places = useMemo(() => {
     const names = (older && recording.site_names) || placesOf(story);
@@ -809,31 +491,32 @@ function Detail({
     () => recording.files_read ?? (older ? undefined : filesRead(steps)),
     [older, recording, steps],
   );
-  const find = useCallback(async (did: Happened[]) => {
-    const all = await Promise.all(did.map((h) => lastTime(h, latest.current!.runs)));
-    return all.some(Boolean) ? all.filter((h) => !!h) : undefined;
-  }, []);
-  // Another one with every page: one that comes before `loading` was drawn changes nothing else, and who waits for more
-  // would wait forever.
-  const further = useMemo(
-    () => (older ? { loading, failed: !!failed, load: () => void (busy.current || load()), find } : undefined),
-    [older, loading, failed, load, find, got],
-  );
+  const find = useCallback((named: Named) => lastTime(named, latest.current!.runs), []);
+  const openOne = useCallback((id: string, filter?: FactKind) => setOpened({ id, scope: "response", filter }), []);
   const short = useCallback((text: string) => home(folder ? text.replaceAll(folder, "") : text), [folder]);
-  const drawn = moments.slice(0, most);
+  const all: unknown[] = only ? moments : exchanges;
 
   if (!got) return failed ? <Failed error={failed} /> : <Loader />;
   const more = () => {
     latest.current!.asked = true;
     setMost(most + MOMENTS);
-    if (moments.length <= most + MOMENTS && older) load();
+    if (all.length <= most + MOMENTS && older) load();
   };
   const everything = (
     <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => setEvery(key)}>
       Show everything
     </Button>
   );
+  const found = new Set(rows.map((r) => r.id)).size;
+  const gone = recording.secret_sent_to.length > 0 || (recording.secret_maybe ?? []).length > 0;
   const ran = recording.commands ?? (older ? 0 : steps.filter((s) => s.kind === "run" && !beside(s)).length);
+  // Of the whole recording, or nothing: a number that grows as more is loaded says something wrong.
+  const says = {
+    ran: ran > 0 && plural(ran, "command"),
+    reads: reads !== undefined && `${plural(reads, "file")} read`,
+    files: `${plural(files, "file")} changed`,
+    sites: `${plural(places.total, "site")} reached`,
+  };
   return (
     <div ref={page}>
       <Appears>
@@ -853,28 +536,43 @@ function Detail({
           </Alert>
         )}
         {moments.length > 0 && (
-          <p
-            className="m-0 mb-4 flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted-foreground"
+          <div
+            className="mb-7 flex cursor-pointer flex-wrap items-center gap-x-5 gap-y-1 rounded-lg border border-border bg-card px-4 py-2.5 text-sm text-muted-foreground hover:outline-2 hover:outline-(--brand-border) has-[button:focus-visible]:outline-2"
             aria-label="Summary"
             role="group"
+            onClick={() => setOpened({ id: opened?.id, scope: "session" })}
           >
-            {/* Of the whole recording, or nothing: a number that grows as more is loaded says something wrong. */}
-            {ran > 0 && <Fact icon={Terminal}>{plural(ran, "command")}</Fact>}
-            {reads !== undefined && <Fact icon={FileText}>{plural(reads, "file")} read</Fact>}
-            <Fact icon={FilePen}>{plural(files, "file")} changed</Fact>
-            <Sites {...places} />
-          </p>
+            <Button
+              type="button"
+              variant="ghost"
+              aria-haspopup="dialog"
+              className={`h-auto gap-1.5 p-0! font-semibold hover:bg-transparent ${found ? (gone ? "text-(--destructive-text) hover:text-(--destructive-text)" : "text-(--warning-text) hover:text-(--warning-text)") : ""}`}
+            >
+              {found ? (
+                <KeyRound className="size-3.5" aria-hidden="true" />
+              ) : (
+                <Waypoints className="size-3.5" aria-hidden="true" />
+              )}
+              {found ? plural(found, "recording finding") : "Session activity"}
+            </Button>
+            {ran > 0 && <Fact icon={Terminal}>{says.ran}</Fact>}
+            {reads !== undefined && <Fact icon={FileText}>{says.reads}</Fact>}
+            <Fact icon={FilePen}>{says.files}</Fact>
+            {/* Its tooltip stays when it is pressed. */}
+            <span onClick={(e) => e.stopPropagation()}>
+              <Sites {...places} />
+            </span>
+          </div>
         )}
-        <Secrets all={secrets} began={Date.parse(recording.began_at)} home={home} go={go} older={further} />
-        {moments.length || only ? (
+        {only ? (
           <>
             <div className="mb-3 flex items-center gap-1.5 text-sm text-muted-foreground">
-              <h2 className="m-0 mr-1.5 text-sm font-semibold text-foreground">All activity</h2>
-              {only && <>Only what matches {everything}</>}
+              <h2 className="m-0 mr-1.5 text-sm font-semibold text-foreground">Search results</h2>
+              Only what matches {everything}
             </div>
             {!none ? (
-              <Timeline key={only ? key : ""} newestFirst aria-label="What the agent did">
-                {drawn.map((m) => (
+              <Timeline key={key} newestFirst aria-label="What the agent did">
+                {moments.slice(0, most).map((m) => (
                   <MomentItem key={m.id} m={m} short={short} />
                 ))}
               </Timeline>
@@ -884,6 +582,15 @@ function Detail({
               </p>
             )}
           </>
+        ) : exchanges.length ? (
+          <Talked
+            exchanges={exchanges.slice(0, most)}
+            agent={agent}
+            working={stateOf(recording) === "recording"}
+            selected={opened?.scope === "response" ? opened.id : undefined}
+            filter={opened?.filter}
+            onOpen={openOne}
+          />
         ) : (
           <EmptyState size="compact" title="Nothing to show">
             {older
@@ -892,8 +599,25 @@ function Detail({
           </EmptyState>
         )}
         {failed && <Failed error={failed} />}
-        {(moments.length > most || older) && <OlderActions loading={loading} left={older} onClick={more} />}
+        {(all.length > most || older) && <OlderActions loading={loading} left={older} onClick={more} />}
       </Appears>
+      <Panel
+        open={!!opened}
+        onClose={() => setOpened(undefined)}
+        scope={opened?.scope ?? "session"}
+        onScope={(scope) => setOpened({ id: opened?.id, scope })}
+        exchange={exchanges.find((x) => x.id === opened?.id)}
+        steps={steps}
+        totals={Object.values(says).filter((x) => x !== false)}
+        agent={agent}
+        filter={opened?.filter}
+        onFilter={(filter) => opened && setOpened({ ...opened, filter })}
+        missing={missing}
+        find={find}
+        short={short}
+        go={go}
+        older={older ? <OlderActions loading={loading} left onClick={more} /> : undefined}
+      />
     </div>
   );
 }

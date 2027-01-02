@@ -123,14 +123,30 @@ What an app read that the agent installed is told apart and never in the number.
 Its Activity column counts the commands the agent called a tool for (`Called` in `recordings/local.rs`), not the programs
 that those started: one build starts thousands.
 
-**The timeline** has the newest on top, so a recording is read from its end back. "Load more" goes on to older actions, and
-"Load older recordings" under the table to older recordings. A conversation that was taken up again is one entry. `recordings-moments.ts` puts
-steps of one kind that follow each other together ("Edited 3 files"); a click opens them. A secret that was sent always
-stands alone. An opened recording starts with its secrets (`secrets.tsx`): first what was sent out and every secret that
-is still in its file, by its name and with a button to its finding, then one line for each kind of the rest: read, denied
-by the system, blocked by Locksmith. Opening one reads the recording back by itself until its commands are found, each shown with its parts on lines of their own (`shell.ts`). A copy of a secret that was read from a temporary file has its own line. The scan
-of the computer never sees such a file, so it is no finding. No secret value is shown: the recorder removes it before a
-line is written.
+**An opened recording is a conversation**, the newest exchange on top (`conversation.tsx`, `exchanges.ts`): how each prompt
+begins at the right, the agent's final response at the left, and under it icons that count what it did and name it in a
+tooltip (`facts.ts`). The recorder saves these words on this computer only, without the secrets it recognizes. A recording
+of an older recorder has none, and shows what was done alone. A search shows the matching actions instead
+(`moment-item.tsx`). "Load more" goes on to older ones, and a conversation that was taken up again is one entry.
+
+**A click on a response, or on one of its icons, opens the side panel** (`panel.tsx`), for that response or the entire
+session. It has, from the top:
+
+- Recording findings (`recording-findings.tsx`): secrets that were transmitted, accessed or refused, one line each, with a
+  button to the finding. `traces.ts` works out which program read a secret and where it went. What the recording's summary
+  names and no loaded line tells of is looked up by itself.
+- Secret path (`secret-path.tsx`, laid out by `path-layout.ts`, drawn by React Flow): from the agent over its command and
+  the program to the secret and where that ended.
+- Execution timeline (`execution-timeline.tsx`, `execution.ts`, zoomed by d3): each command on one clock with the programs
+  it started. A long pause is shortened.
+- What is known of the selected item (`picked-facts.tsx`). Selecting one in the list or a graph selects it in all of them.
+- Commands and tool calls, newest first. `recordings-moments.ts` puts steps of one kind that follow each other together
+  ("Edited 3 files"), and commands stand with their parts on lines of their own (`shell.ts`).
+
+The page of a finding has the same recording findings of its file, from the 10 newest recordings that involve it
+(`findings/RecordingFindings.tsx`). No secret value is shown: the recorder removes it before a line is written. d3 assigns
+to what objects have from `Object.prototype`, which the app freezes; the plugin in `vite.config.ts` makes that work.
+
 The `recordings-*.ts` files know nothing of the app, so another page that shows recordings can use them.
 
 **Agent Audit is turned on here.** `this-computer.tsx` says what recording still needs, with the one step that is left, and

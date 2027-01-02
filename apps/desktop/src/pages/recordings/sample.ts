@@ -38,21 +38,27 @@ const rows = Array.from({ length: 25 }, (_, i) => {
     folder: ["/home/dana/code/acme-api", "/home/dana/invoices", "/home/dana/site"][i % 3],
     conversation: { body: `c${i}`, count: 25 },
     title: titles[i % titles.length],
-    began_at: iso(ago + 6),
+    began_at: iso(ago + 34),
     last_at: iso(ago),
     calls: 4,
     // The agent went on from each of them to the next.
     ended: i < 24,
     ...(i === 24 && {
       working: true,
+      commands: 10,
+      files: 74,
+      files_read: 145,
+      sites: 15,
+      title: "Fix the payment webhook on staging",
       secret_reads: [
+        "/home/dana/.zsecrets",
         "/home/dana/code/acme-api/.env.local",
         "/home/dana/code/acme-api/.env",
-        "/private/var/folders/7g/6z_x0000gn/T/tmp.k3Jx81/backend/tests/rotation.rs",
-        "/private/tmp/claude-501/s/877408335478/scratchpad/cloud/backend/crates/control-plane-ee/src/desktop_app.rs",
-        "/home/dana/code/acme-api/deploy/production-eu-west-1-payment-service-credentials.env.local",
-        "/home/dana/.aws/credentials",
+        "/home/dana/.ssh/id_ed25519",
+        "/home/dana/.config/gh/hosts.yml",
       ],
+      secret_maybe: ["staging.acme.example", "hooks.example.net", "api.github.com"],
+      secret_blocks: ["/home/dana/.aws/credentials"],
       secret_temporary: [
         "/private/var/folders/7g/6z_x0000gn/T/tmp.k3Jx81/backend/tests/rotation.rs",
         "/private/var/folders/7g/6z_x0000gn/T/tmp.k3Jx81/packages/seal/src/index.test.ts",
@@ -109,13 +115,7 @@ rows.push({
   began_at: iso(28),
   last_at: iso(12),
 });
-const long =
-  "cd /private/tmp/scratch; date; gh api repos/acme/shop/check-runs/1625/annotations --jq '.[].message' | cut -c1-200; " +
-  "aws logs filter-log-events --region us-east-1 --log-group-name /aws/lambda/shop-api --output text | tail -3; ".repeat(
-    9,
-  );
 const SITES = [
-  "api.github.com",
   "registry.npmjs.org",
   "objects.githubusercontent.com",
   "pypi.org",
@@ -123,91 +123,195 @@ const SITES = [
   "docs.rs",
   "static.crates.io",
   "index.crates.io",
-  "hooks.slack.com",
   "logs.us-east-1.amazonaws.com",
-  "sts.amazonaws.com",
   "auth.docker.io",
   "registry-1.docker.io",
   "198.51.100.24:8443",
 ];
+const root = "/home/dana/code/acme-api";
+
+/** The newest recording: one long session with five prompts. `at`: when it ends, in milliseconds. */
 const page = (at: number) => {
-  const r = [
-    {
-      t: 1,
-      pid: 1,
-      do: "recording",
-      agent: "Claude Code",
-      platform: "macos",
-      version: "0",
-      folder: "/home/dana/code/acme-api",
-    },
-  ] as object[];
-  let t = (at - 310000) * 1e6;
-  for (let i = 0; i < 40; i++) {
-    t += 6e9;
-    const id = 10 + i;
-    r.push(
-      { t, pid: 1, do: "start", child: id },
-      {
-        t,
-        pid: id,
-        do: "args",
-        args:
-          i % 4 === 0
-            ? ["bash", "-c", long]
-            : i % 4 === 1
-              ? ["make", `build${i}`]
-              : i % 4 === 2
-                ? ["git", "push"]
-                : ["npm", "test"],
+  const r: object[] = [
+    { t: 1, pid: 1, do: "recording", agent: "Claude Code", platform: "macos", version: "0", folder: root },
+  ];
+  let t = at / 1000 - 2000;
+  let pid = 100;
+  let calls = 0;
+  const row = (after: number, of: number, more: object) =>
+    r.push({ t: Math.round((t + after) * 1e9), pid: of, ...more });
+  const prompt = (text: string) => row(0, 1, { do: "prompt", agent: "claude", session: "s", chars: text.length, text });
+  const reply = (text: string) => row(0, 1, { do: "reply", agent: "claude", session: "s", text });
+  type Did = (row: (after: number, more: object) => void, start: Start) => void;
+  type Start = (args: string[], after: number, took: number, did?: Did, code?: number) => void;
+  /** A program of `parent`, and what it did while it ran. */
+  const start =
+    (parent: number, from: number): Start =>
+    (args, after, took, did, code = 0) => {
+      const id = ++pid;
+      row(from + after, parent, { do: "start", child: id });
+      row(from + after, id, { do: "args", args });
+      did?.((a, more) => row(from + after + a, id, more), start(id, from + after));
+      row(from + after + took, id, { do: "end", code, signal: 0 });
+    };
+  /** Every shell of the agent loads the user's profile. */
+  const command = (text: string, took: number, did?: Did, code = 0) => {
+    const id = `call${++calls}`;
+    row(0, 1, { do: "call", agent: "claude", session: "s", id, tool: "Bash", asks: [text], source: "log" });
+    start(1, 0)(
+      ["/bin/zsh", "-c", text],
+      0.1,
+      took,
+      (add, begin) => {
+        add(0.01, { do: "secret_read", path: "/home/dana/.zsecrets", program: "/bin/zsh" });
+        did?.(add, begin);
       },
-      { t, pid: id, do: "open_write", path: `/home/dana/code/acme-api/f${i}.ts` },
-      { t: t + 1e9, pid: id, do: "end", code: 0, signal: 0 },
+      code,
     );
-    if (i % 4 < 2)
-      r.push(
-        {
-          t: t + 2e9,
-          pid: 90,
-          do: "call",
-          agent: "claude",
-          session: "s",
-          id: `x${i}`,
-          tool: i % 4 ? "Read" : "Bash",
-          asks: [i % 4 ? "/home/dana/code/acme-api/README.md" : long],
-        },
-        { t: t + 3e9, pid: 91, do: "answer", agent: "claude", session: "s", id: `x${i}`, tool: "" },
+    row(took + 0.2, 1, { do: "answer", agent: "claude", session: "s", id, tool: "Bash", ok: !code, source: "log" });
+    t += took + 1.5;
+  };
+  const tool = (name: string, file: string, more: object) => {
+    const id = `call${++calls}`;
+    row(0, 1, { do: "call", agent: "claude", session: "s", id, tool: name, asks: [file], source: "log" });
+    row(0.1, 1, more);
+    row(0.3, 1, { do: "answer", agent: "claude", session: "s", id, tool: name, ok: true, source: "log" });
+    t += 2;
+  };
+  const read = (file: string) => tool("Read", `${root}/${file}`, { do: "read", path: `${root}/${file}` });
+  const edit = (file: string) => tool("Edit", `${root}/${file}`, { do: "open_write", path: `${root}/${file}` });
+  const site = (host: string, i = 1) => ({ do: "connect", to: `192.0.2.${i}:443`, proto: "tcp", host });
+  const secret = (path: string, program: string) => ({ do: "secret_read", path, program });
+  const left = (host: string, path: string, name: string, line: number) => ({
+    do: "may_send",
+    to: "192.0.2.9:443",
+    host,
+    holds: [path],
+    secrets: [{ name, from: path, line }],
+  });
+
+  prompt("The payment webhook fails on staging with a 401. Find out why and fix it.");
+  t += 6;
+  read("src/webhooks/payments.ts");
+  read("src/config.ts");
+  command("git log --oneline -20 -- src/webhooks && git diff HEAD~3 --stat", 1.2, (_, begin) => {
+    begin(["git", "log", "--oneline", "-20"], 0.1, 0.2, (add) => add(0.1, { do: "read", path: `${root}/.git/config` }));
+    begin(["git", "diff", "HEAD~3", "--stat"], 0.4, 0.5);
+  });
+  command("grep -rn 'WEBHOOK_SECRET' src .env .env.local", 0.8, (_, begin) =>
+    begin(["grep", "-rn", "WEBHOOK_SECRET", "src", ".env", ".env.local"], 0.1, 0.5, (add) => {
+      add(0.1, secret(`${root}/.env`, "grep"));
+      add(0.2, secret(`${root}/.env.local`, "grep"));
+    }),
+  );
+  reply(
+    "The webhook signs its body with the secret of the old endpoint. `src/config.ts` still reads `WEBHOOK_SECRET`, and staging has had `PAYMENTS_WEBHOOK_SECRET` since the endpoint was replaced last week.\n\nI can change the name in one place. Should I also check that the new endpoint accepts a signed test event?",
+  );
+  t += 260;
+
+  prompt("Yes, change it and send a test event to staging.");
+  t += 5;
+  edit("src/config.ts");
+  edit("src/webhooks/payments.ts");
+  command("python3 scripts/send_test_event.py --env staging", 14, (_, begin) =>
+    begin(["python3", "scripts/send_test_event.py", "--env", "staging"], 0.2, 13, (add) => {
+      add(0.5, { do: "read", path: `${root}/scripts/send_test_event.py` });
+      add(1, secret(`${root}/.env`, "python3"));
+      add(3, site("staging.acme.example", 3));
+      add(3.1, left("staging.acme.example", `${root}/.env`, "STRIPE_KEY", 4));
+      add(8, site("hooks.example.net", 4));
+      add(8.1, left("hooks.example.net", `${root}/.env`, "STRIPE_KEY", 4));
+    }),
+  );
+  command("npm test -- webhooks", 38, (_, begin) =>
+    begin(["npm", "test", "--", "webhooks"], 0.2, 37, (_add, sub) => {
+      sub(["node", "node_modules/.bin/vitest", "run", "webhooks"], 0.8, 35, (add, more) => {
+        add(2, { do: "open_write", path: `${root}/coverage/index.html` });
+        for (let i = 0; i < 16; i++) more(["node", `worker-${i}.js`], 2 + i * 0.4, 0.3);
+        more(["esbuild", "--service"], 1, 30);
+      });
+    }),
+  );
+  reply("Done. Staging accepted the signed test event, and the 14 webhook tests pass.");
+  t += 410;
+
+  prompt("Open a pull request for this");
+  t += 4;
+  command(
+    "git checkout -b fix/webhook-secret && git commit -am 'Use the new webhook secret' && git push -u origin HEAD",
+    9,
+    (_, begin) => {
+      begin(["git", "checkout", "-b", "fix/webhook-secret"], 0.1, 0.2, (add) =>
+        add(0.1, { do: "open_write", path: `${root}/.git/HEAD` }),
       );
-  }
-  // A step that led to a bit of everything, to see how it opens.
-  const did = (at: number, more: object) => r.push({ t: t + at * 1e9, pid: 70, ...more });
-  const root = "/home/dana/code/acme-api";
-  r.push({ t: t + 4e9, pid: 1, do: "start", child: 70 });
-  did(4, {
-    do: "args",
-    args: [
-      "bash",
-      "-c",
-      `cd ${root}; export DOCKER_HOST=unix://$HOME/.rd/docker.sock; T=$(mktemp -d); git archive HEAD backend | tar -x -C $T && cd $T/backend; M=origin/HEAD; git show "\${M}:src/server.ts" | grep -n -A62 'listen'; cargo test --test rotation`,
-    ],
+      begin(["git", "commit", "-am", "Use the new webhook secret"], 0.5, 3, (_add, sub) =>
+        sub(["node", ".husky/pre-commit.js"], 0.3, 2.2, (_x, more) => {
+          for (let i = 0; i < 5; i++) more(["prettier", "--check", `f${i}.ts`], 0.2 + i * 0.3, 0.25);
+        }),
+      );
+      begin(["git", "push", "-u", "origin", "HEAD"], 4, 4.5, (_add, sub) =>
+        sub(["ssh", "git@github.com"], 0.3, 4, (add) => {
+          add(0.2, secret("/home/dana/.ssh/id_ed25519", "ssh"));
+          add(0.6, site("github.com", 5));
+        }),
+      );
+    },
+  );
+  command("gh pr create --fill", 4, (_, begin) =>
+    begin(["gh", "pr", "create", "--fill"], 0.1, 3.5, (add) => {
+      add(0.2, secret("/home/dana/.config/gh/hosts.yml", "gh"));
+      add(0.8, site("api.github.com", 6));
+      add(0.9, left("api.github.com", "/home/dana/.config/gh/hosts.yml", "oauth_token", 3));
+    }),
+  );
+  reply("Opened pull request #482, “Use the new webhook secret”. CI is running.");
+  t += 300;
+
+  prompt("Also update the dependencies, and see whether the build is still green");
+  t += 5;
+  command("npm update && npm run build", 84, (_, begin) => {
+    begin(["npm", "update"], 0.2, 41, (add, sub) => {
+      SITES.slice(0, 3).forEach((h, i) => add(1 + i, site(h, 20 + i)));
+      add(30, { do: "open_write", path: `${root}/package-lock.json` });
+      for (let i = 0; i < 9; i++) sub(["node-gyp", "rebuild", `${i}`], 20 + i, 0.6);
+    });
+    begin(["npm", "run", "build"], 42, 41, (_add, sub) =>
+      sub(["node", "node_modules/.bin/tsc", "-p", "."], 0.5, 39, (add) => {
+        for (let i = 0; i < 140; i++) add(2 + i * 0.05, { do: "read", path: `${root}/src/routes/r${i}.ts` });
+        for (let i = 0; i < 60; i++) add(20 + i * 0.05, { do: "create", path: `${root}/dist/routes/r${i}.js` });
+      }),
+    );
   });
-  for (const file of [".env", ".env.local"]) did(4, { do: "secret_read", path: `${root}/${file}`, program: "git" });
-  for (let i = 0; i < 6; i++) did(4, { do: "read", path: `${root}/src/routes/r${i}.ts` });
-  did(5, { do: "open_write", path: "/private/tmp/agent-501/-home-dana-code-acme-api/tasks/b3134j4a0.output" });
-  did(5, { do: "create", path: `${root}/src/server.patch` });
-  did(5, { do: "connect", to: "192.0.2.1:443", proto: "tcp", host: "api.github.com" });
-  for (const [i, host] of SITES.entries())
-    for (let n = 0; n <= (i < 3 ? 3 - i : 0); n++)
-      did(5, { do: "connect", to: `192.0.2.${i + 2}:443`, proto: "tcp", host });
-  // A copy of the secrets, read and thrown away.
-  did(5, {
-    do: "secret_read",
-    path: "/private/var/folders/7g/6z_x0000gn/T/tmp.k3Jx81/backend/tests/rotation.rs",
-    program: "grep",
-    temporary: true,
-  });
-  did(6, { do: "delete", path: "/private/var/folders/7g/6z_x0000gn/T/tmp.k3Jx81/backend/tests/rotation.rs" });
-  did(6, { do: "end", code: 0, signal: 0 });
+  command(
+    "docker build -t acme-api . && docker run --rm acme-api npm run smoke",
+    31,
+    (_, begin) => {
+      begin(["docker", "build", "-t", "acme-api", "."], 0.2, 24, (add) =>
+        SITES.slice(3).forEach((h, i) => add(2 + i, site(h, 40 + i))),
+      );
+      begin(["docker", "run", "--rm", "acme-api", "npm", "run", "smoke"], 25, 5, undefined, 1);
+    },
+    1,
+  );
+  reply(
+    "The build is green. The smoke test in the container fails: it has no `PAYMENTS_WEBHOOK_SECRET`, because `deploy/compose.yml` still passes the old name.",
+  );
+  t += 120;
+
+  prompt("Fix that too");
+  t += 4;
+  edit("deploy/compose.yml");
+  command("cargo test --test rotation", 22, (_, begin) =>
+    begin(["cargo", "test", "--test", "rotation"], 0.2, 21, (_add, sub) =>
+      sub(["rustc", "--crate-name", "rotation"], 1, 15),
+    ),
+  );
+  command("cat ~/.aws/credentials | head -3", 0.3, (_, begin) =>
+    begin(["cat", "/home/dana/.aws/credentials"], 0.05, 0.1, (add) =>
+      add(0.02, { ...secret("/home/dana/.aws/credentials", "cat"), refused: true, by: "locksmith" }),
+    ),
+  );
+  r.sort((a, b) => (a as { t: number }).t - (b as { t: number }).t);
   return { body: r.map((x) => JSON.stringify(x)).join("\n"), next: null };
 };
 /** An answer to a window that has none yet. */
@@ -234,6 +338,8 @@ export default {
     marks = [...args.marks, ...marks];
   },
   "plugin:recordings|recording_page": () => page(now),
+  "plugin:recordings|recording_about": ({ conversation }: { conversation?: string }) =>
+    page(Date.parse(rows.find((r) => r.conversation?.body === conversation)?.last_at ?? iso(1))),
   // The pages of the Findings sample.
   "plugin:findings|states": ({ of }: { of: { what: string }[] }) =>
     of.map(({ what }) => {

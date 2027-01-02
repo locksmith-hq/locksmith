@@ -379,9 +379,11 @@ test("a finding says when its secrets were sent out, where to and by whom", asyn
   expect(rows()[0]).toHaveTextContent(/^late\.exampleDec 9, 2026, 09:05.*Cursor/);
   expect(screen.getByRole("group", { name: "Sent out" })).toHaveTextContent(/^6Sent outLast by Cursor/);
   expect(screen.getByRole("group", { name: "Agent reads" })).toHaveTextContent(/^0Agent readsNo agent read this file/);
-  await userEvent.click(screen.getByRole("button", { name: "Show all 6" }));
+  // The recording findings above have six as well.
+  const more = screen.getAllByRole("button", { name: "Show all 6" });
+  await userEvent.click(more.at(-1)!);
   expect(rows()).toHaveLength(6);
-  expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();
+  expect(more.at(-1)).not.toBeInTheDocument();
   await userEvent.click(within(rows()[5]!).getByRole("button", { name: "Open" }));
   expect(go).toHaveBeenCalledWith("recordings/c1");
 });

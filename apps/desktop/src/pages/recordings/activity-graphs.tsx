@@ -25,7 +25,7 @@ export function ActivityGraphs({
   onRun,
   facts,
 }: {
-  /** What the activity is of, for the large one. */
+  /** What the activity is of: the name of the large one for screen readers. */
   title: string;
   /** The findings whose way is known. */
   routes: Row[];
@@ -92,7 +92,7 @@ export function ActivityGraphs({
       <Dialog open={large} onOpenChange={setLarge}>
         <DialogContent className="flex h-[92vh] w-[95vw] max-w-[1800px] flex-col gap-3" aria-describedby={undefined}>
           <div className="flex flex-wrap items-center gap-3 pr-10">
-            <DialogTitle className="pr-0">{title}</DialogTitle>
+            <DialogTitle className="sr-only">{title}</DialogTitle>
             {which}
           </div>
           {drawn(true)}

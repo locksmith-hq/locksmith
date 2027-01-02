@@ -29,7 +29,7 @@ import { Loader } from "@locksmith-hq/ui/loader";
 import { Button } from "@locksmith-hq/ui/button";
 import { Appears } from "./moving";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
-import { ArrowDown, FilePen, FileText, KeyRound, Radio, Terminal, Waypoints } from "lucide-react";
+import { ArrowDown, FilePen, FileText, KeyRound, Radio, Terminal } from "lucide-react";
 import { Fact, MomentItem } from "./moment-item";
 import { Sites } from "./recordings-sites";
 import { Timeline } from "@locksmith-hq/ui/timeline";
@@ -303,7 +303,7 @@ export function Detail({
         )}
         {moments.length > 0 && (
           <div
-            className="mb-3 flex cursor-pointer flex-wrap items-center gap-x-5 gap-y-1 rounded-lg border border-border bg-card px-4 py-2.5 text-sm text-muted-foreground hover:outline-2 hover:outline-(--brand-border) has-[button:focus-visible]:outline-2"
+            className="relative mb-3 flex cursor-pointer flex-wrap items-center gap-x-5 gap-y-1 rounded-lg border border-border bg-card px-4 py-2.5 text-sm text-muted-foreground hover:outline-2 hover:outline-(--brand-border) has-[button:focus-visible]:outline-2"
             aria-label="Summary"
             role="group"
             onClick={() => setOpened({ id: opened?.id, scope: "session" })}
@@ -312,13 +312,14 @@ export function Detail({
               type="button"
               variant="ghost"
               aria-haspopup="dialog"
-              className={`h-auto gap-1.5 p-0! font-semibold hover:bg-transparent ${found ? (gone ? "text-(--destructive-text) hover:text-(--destructive-text)" : "text-(--warning-text) hover:text-(--warning-text)") : ""}`}
+              // Without a finding the bar needs no words of its own, but the keyboard still opens it.
+              className={
+                found
+                  ? `h-auto gap-1.5 p-0! font-semibold hover:bg-transparent ${gone ? "text-(--destructive-text) hover:text-(--destructive-text)" : "text-(--warning-text) hover:text-(--warning-text)"}`
+                  : "sr-only"
+              }
             >
-              {found ? (
-                <KeyRound className="size-3.5" aria-hidden="true" />
-              ) : (
-                <Waypoints className="size-3.5" aria-hidden="true" />
-              )}
+              {found > 0 && <KeyRound className="size-3.5" aria-hidden="true" />}
               {found ? plural(found, "recording finding") : "Session activity"}
             </Button>
             {ran > 0 && <Fact icon={Terminal}>{says.ran}</Fact>}

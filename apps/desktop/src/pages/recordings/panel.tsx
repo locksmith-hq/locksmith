@@ -112,8 +112,13 @@ export function Panel({
         // Another response is picked while this stays open.
         onInteractOutside={(e) => e.preventDefault()}
       >
-        <SheetHeader className="flex-row flex-wrap items-center gap-x-4 gap-y-2 border-b border-border py-3">
-          <SheetTitle className="flex-1">{session ? "Session activity" : "Response activity"}</SheetTitle>
+        <SheetHeader className="flex-row flex-wrap items-center gap-x-4 gap-y-2 min-h-15 border-b border-border py-3">
+          <SheetTitle className="sr-only">{session ? "Session activity" : "Response activity"}</SheetTitle>
+          <div className="flex min-w-0 flex-1 flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">
+            {(session ? totals : [`${clock(exchange.t * 1000)} to ${clock(exchange.until * 1000)}`]).map((said) => (
+              <span key={said}>{said}</span>
+            ))}
+          </div>
           {exchange && (
             <ToggleGroup
               type="single"
@@ -134,9 +139,7 @@ export function Panel({
             key={session ? "session" : exchange.id}
             session={session}
             steps={session ? steps : exchange.steps}
-            title={exchange && !session ? `${clock(exchange.t * 1000)} to ${clock(exchange.until * 1000)}` : undefined}
             {...{ agent, working, filter, onFilter, missing, find, short, go }}
-            totals={session ? totals : undefined}
             older={session ? older : undefined}
           />
         )}
@@ -150,8 +153,6 @@ const NONE: Named[] = [];
 function Body({
   session,
   steps,
-  title,
-  totals,
   agent,
   working,
   filter,
@@ -164,8 +165,6 @@ function Body({
 }: {
   session: boolean;
   steps: Step[];
-  title?: string;
-  totals?: string[];
   agent: string;
   working: boolean;
   filter?: FactKind;
@@ -225,14 +224,15 @@ function Body({
   const only = !secrets && filter ? filter : undefined;
   return (
     <SheetBody className="grid grid-cols-1 content-start gap-6 pt-4 pb-8">
-      <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 text-sm">
-        {title && <span className="text-muted-foreground">{title}</span>}
-        {(totals ?? figures.filter((f) => f.kind !== "sent" && f.kind !== "read").map((f) => f.label)).map((label) => (
-          <span key={label} className="text-muted-foreground">
-            {label}
-          </span>
-        ))}
-      </div>
+      {!session && (
+        <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">
+          {figures
+            .filter((f) => f.kind !== "sent" && f.kind !== "read")
+            .map((f) => (
+              <span key={f.kind}>{f.label}</span>
+            ))}
+        </div>
+      )}
       <section className="grid gap-2" aria-label="Recording findings">
         <div className="flex items-baseline gap-3">
           <h3 className="m-0 text-base font-semibold">Recording findings</h3>

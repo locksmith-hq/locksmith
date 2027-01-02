@@ -7,26 +7,29 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 /// uses for every IPv4 host) carries, and `ip` itself otherwise.
 pub fn destination(ip: IpAddr) -> IpAddr {
     match ip.to_canonical() {
-        IpAddr::V6(v) if v.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0] => last_v4(v).into(),
+        IpAddr::V6(v) if v.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0] => {
+            let [.., a, b, c, d] = v.octets();
+            Ipv4Addr::new(a, b, c, d).into()
+        }
         other => other,
     }
 }
 
-fn last_v4(v: Ipv6Addr) -> Ipv4Addr {
-    let [.., a, b, c, d] = v.octets();
-    Ipv4Addr::new(a, b, c, d)
-}
-
-/// An IPv6 form that hands the connection to IPv4 through a tunnel: IPv4-compatible (`::a.b.c.d`),
-/// 6to4 (`2002::/16`) and Teredo (`2001::/32`). All are retired and no service lives there, so
-/// they are refused whatever is allowed.
+/// An IPv6 form that hands the connection to an IPv4 address the rules cannot judge: the retired
+/// tunnels (IPv4-compatible `::a.b.c.d`, 6to4 `2002::/16`, Teredo `2001::/32`), IPv4-translated
+/// (`::ffff:0:a.b.c.d`), and a network's own NAT64 prefix (`64:ff9b:1::/48`, RFC 8215), where the
+/// IPv4 address can sit at several places. Refused whatever is allowed.
 pub fn is_tunnel(ip: IpAddr) -> bool {
     let IpAddr::V6(v) = ip.to_canonical() else {
         return false;
     };
     let s = v.segments();
     let compatible = s[..6] == [0; 6] && !v.is_loopback() && !v.is_unspecified();
-    compatible || s[0] == 0x2002 || s[..2] == [0x2001, 0]
+    compatible
+        || s[0] == 0x2002
+        || s[..2] == [0x2001, 0]
+        || s[..6] == [0, 0, 0, 0, 0xffff, 0]
+        || s[..3] == [0x64, 0xff9b, 1]
 }
 
 /// Cloud instance metadata (AWS/GCP/Azure IPv4, AWS IPv6): never reachable, even if allowlisted.
@@ -34,12 +37,7 @@ pub fn is_metadata(ip: IpAddr) -> bool {
     const V4: Ipv4Addr = Ipv4Addr::new(169, 254, 169, 254);
     match destination(ip) {
         IpAddr::V4(v) => v == V4,
-        IpAddr::V6(v) => {
-            let s = v.segments();
-            v == Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254)
-                // A network's own NAT64 prefix (RFC 8215).
-                || (s[..3] == [0x64, 0xff9b, 1] && last_v4(v) == V4)
-        }
+        IpAddr::V6(v) => v == Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254),
     }
 }
 

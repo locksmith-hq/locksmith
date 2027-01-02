@@ -10,7 +10,8 @@
 //!   whatever private address it resolves to.
 //!
 //! The rules that stay whatever the list says:
-//! - cloud metadata addresses (`169.254.169.254`, `fd00:ec2::254`), IPv6 tunnel forms, multicast,
+//! - cloud metadata addresses (`169.254.169.254`, `fd00:ec2::254`), IPv6 forms that hide an IPv4
+//!   address, multicast,
 //!   broadcast and the unspecified address are never reachable;
 //! - loopback and link-local addresses are reachable only through an entry that is itself a
 //!   loopback or link-local address or network (`127.0.0.1`), never through a host name;
@@ -318,6 +319,9 @@ mod tests {
             "64:ff9b::127.0.0.1",
             "2002:a00:5::1",
             "::10.0.0.5",
+            "::ffff:0:10.0.0.5",
+            "64:ff9b:1::10.0.0.5",
+            "2001:0:a00:5::1",
         ] {
             assert!(!named.permits(Some("git.corp"), ip(never)), "{never}");
         }

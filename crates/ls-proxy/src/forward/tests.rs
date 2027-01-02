@@ -187,14 +187,19 @@ fn guard_ranges() {
         "169.254.169.254",
         "::ffff:169.254.169.254",
         "64:ff9b::169.254.169.254",
-        "64:ff9b:1::169.254.169.254",
         "fd00:ec2::254",
     ] {
         assert!(is_metadata(ip(m)), "{m}");
         assert!(!address_allowed(ip(m), true), "{m}");
     }
     assert!(!is_metadata(ip("169.254.169.253")));
-    for t in ["::10.0.0.1", "2002:a00:1::1", "2001:0:a00:1::1"] {
+    for t in [
+        "::10.0.0.1",
+        "2002:a00:1::1",
+        "2001:0:a00:1::1",
+        "::ffff:0:10.0.0.1",
+        "64:ff9b:1::10.0.0.1",
+    ] {
         assert!(is_tunnel(ip(t)), "{t}");
         assert!(!address_allowed(ip(t), true), "{t}");
     }

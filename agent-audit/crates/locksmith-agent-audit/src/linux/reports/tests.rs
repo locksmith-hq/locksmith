@@ -21,6 +21,8 @@ fn reports(agents: &[(u32, u32)]) -> Reports {
         marked: HashSet::new(),
         folders: HashMap::from([(folder(&HANDLE), "/w".into())]),
         ended: vec![],
+        refusals: Refusals::new(Path::new("/none")),
+        late: HashMap::new(),
     }
 }
 
@@ -238,7 +240,7 @@ fn messages_of_the_connector_are_read_and_threads_left_out() {
 #[test]
 fn an_administrator_is_told_of_a_file_and_of_who_wrote_it() {
     let table = Table::default();
-    let Ok(mut r) = Reports::open(None, table.clone()) else {
+    let Ok(mut r) = Reports::open(None, table.clone(), Refusals::new(Path::new("/none"))) else {
         return;
     };
     let me = std::process::id();
@@ -264,4 +266,32 @@ fn an_administrator_is_told_of_a_file_and_of_who_wrote_it() {
     });
     let over = |a: &Act| matches!(a, Act::End { code: 0, signal: 0 });
     assert!(got.iter().any(|(_, pid, a)| Some(*pid) == child && over(a)));
+}
+
+#[test]
+fn what_the_guard_refused_is_told_also_when_the_process_is_over() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir(d.path().join("guard")).unwrap();
+    let mut r = reports(&[(11, 10)]);
+    r.refusals = Refusals::new(d.path());
+    r.late.insert(12, (10, 11, Instant::now()));
+    let line = |pid: u32| {
+        let path = "/h/.aws/credentials";
+        let t = now();
+        serde_json::json!({"t": t, "pid": pid, "ppid": 1, "do": "secret_read", "path": path, "program": "cat", "refused": true})
+    };
+    let all = [line(11), line(12), line(99)].map(|l| format!("{l}\n"));
+    std::fs::write(d.path().join("guard/refused.jsonl"), all.concat()).unwrap();
+    let mut events = vec![];
+    for _ in 0..2 {
+        r.write_refusals(&mut |e| {
+            events.push(e);
+            true
+        });
+    }
+    let told = rows(events);
+    let who: Vec<_> = told.iter().map(|(root, pid, _)| (*root, *pid)).collect();
+    assert_eq!(who, [(10, 11), (10, 12)]);
+    let refused = |a: &Act| matches!(a, Act::SecretRead { path, refused: true, .. } if path == "/h/.aws/credentials");
+    assert!(told.iter().all(|(_, _, a)| refused(a)));
 }

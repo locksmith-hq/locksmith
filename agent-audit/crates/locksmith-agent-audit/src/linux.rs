@@ -1,7 +1,7 @@
 //! Linux: loads the kernel part, tells it which agents to look for, and writes down what it sends.
 use crate::Fail;
 use crate::hook::now;
-use crate::record::{Found, Sink, What};
+use crate::record::{Found, Refusals, Sink, What};
 #[path = "linux/reports.rs"]
 mod reports;
 #[path = "linux/sealing.rs"]
@@ -560,9 +560,9 @@ fn watch(
 }
 
 /// The same without a kernel part.
-fn report(every: bool, agents: &Agents) -> Result<(Tracked, Lost, From), Fail> {
+fn report(every: bool, agents: &Agents, refusals: Refusals) -> Result<(Tracked, Lost, From), Fail> {
     let table = reports::Table::default();
-    let r = reports::Reports::open(every.then(|| agents.clone()), table.clone())?;
+    let r = reports::Reports::open(every.then(|| agents.clone()), table.clone(), refusals)?;
     eprintln!(
         "This kernel cannot be watched, so Agent Audit records what it reports: programs, files and connections, but not what is sent."
     );
@@ -583,7 +583,7 @@ pub fn record(
     let (mut k, by) = load();
     let (tracked, mut lost, from) = match &mut k {
         Some(k) => watch(k, by, matches!(what, What::Every), agents)?,
-        None => report(matches!(what, What::Every), agents)?,
+        None => report(matches!(what, What::Every), agents, sink.refusals())?,
     };
     let mut trees = Trees {
         tracked,

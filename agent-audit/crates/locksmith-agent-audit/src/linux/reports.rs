@@ -2,11 +2,13 @@
 //! without what our kernel part needs. There the process connector tells of each program, and fanotify of each file. What
 //! they tell is written as the events of the kernel part, so everything after this is the same.
 //!
-//! It sees less: nothing of what is sent or received, nobody who listens, no signals, no change of permissions, and no file that a program only tried to open. A
-//! program that is over within a fraction of a millisecond can be gone before its arguments are read; that is told as a
-//! gap.
+//! It sees less: nothing of what is sent or received, nobody who listens, no signals, no change of permissions, and no
+//! file that a program only tried to open, except when the guard refused it and says so. A program that is over within a
+//! fraction of a millisecond can be gone before its arguments are read; that is told as a gap.
 use super::kernel_clock;
 use crate::Fail;
+use crate::hook::now;
+use crate::record::Refusals;
 use agent_audit_core::agents::Agents;
 use agent_audit_core::linux::{HEADER, Kind};
 use aya::Ebpf;
@@ -22,6 +24,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Process -> the agent it belongs to. The recorder adds to it and takes away from it too.
 pub type Table = Arc<Mutex<HashMap<u32, u32>>>;
@@ -154,7 +157,14 @@ pub struct Reports {
     folders: HashMap<Vec<u8>, PathBuf>,
     /// Ends that were told before everything these processes did to files.
     ended: Vec<(u32, u32)>,
+    /// What the guard refuses: a file that was not opened is never closed, so the kernel does not tell of it.
+    refusals: Refusals,
+    /// The agent and the parent of processes that ended lately. The guard tells of a refusal a moment after it.
+    late: HashMap<u32, (u32, u32, Instant)>,
 }
+
+/// So long after its end a process is still known.
+const LATE: Duration = Duration::from_secs(10);
 
 fn answer(n: libc::c_int) -> std::io::Result<libc::c_int> {
     if n < 0 {
@@ -266,7 +276,7 @@ type Send<'a> = &'a mut dyn FnMut(Box<[u8]>) -> bool;
 
 impl Reports {
     /// `agents`: also take up agents that start from now on.
-    pub fn open(agents: Option<Agents>, tracked: Table) -> Result<Self, Fail> {
+    pub fn open(agents: Option<Agents>, tracked: Table, refusals: Refusals) -> Result<Self, Fail> {
         let why = |what: &str, e: Error| Fail::from(format!("{what}: {e}"));
         let processes = listen().map_err(|e| why("the kernel does not tell of programs", e))?;
         let flags = libc::FAN_CLASS_NOTIF
@@ -292,6 +302,8 @@ impl Reports {
             marked: HashSet::new(),
             folders: HashMap::new(),
             ended: vec![],
+            refusals,
+            late: HashMap::new(),
         };
         r.mark();
         if r.disks.is_empty() {
@@ -546,8 +558,24 @@ impl Reports {
         path: &Path,
         send: Send,
     ) {
+        self.write_name_at(None, kind, (says, size), (pid, ppid, root), path, send);
+    }
+
+    /// The same for something that happened before, by the clock of the kernel.
+    fn write_name_at(
+        &self,
+        at: Option<u64>,
+        kind: Kind,
+        (says, size): (u32, u64),
+        (pid, ppid, root): (u32, u32, u32),
+        path: &Path,
+        send: Send,
+    ) {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut e = event(Kind::Name, pid, ppid, root);
+        if let Some(at) = at {
+            e[..8].copy_from_slice(&at.to_ne_bytes());
+        }
         // The number of a file that is over cannot be asked. Its name stands for it.
         let mut h = DefaultHasher::new();
         path.hash(&mut h);
@@ -649,8 +677,25 @@ impl Reports {
                 set(&mut e, 48, code);
                 send(with(e, &[]));
                 self.track(pid, None);
+                let late = (root, self.parent(pid), Instant::now());
+                self.late.insert(pid, late);
             }
             self.parents.remove(&pid);
+        }
+        self.write_refusals(send);
+    }
+
+    fn write_refusals(&mut self, send: Send) {
+        self.late.retain(|_, l| l.2.elapsed() < LATE);
+        for (t, pid, path) in self.refusals.new_ones() {
+            let of = self.root(pid).map(|r| (r, self.parent(pid)));
+            let Some((root, ppid)) = of.or_else(|| self.late.get(&pid).map(|l| (l.0, l.1))) else {
+                continue;
+            };
+            let ago = now().saturating_sub(t);
+            let at = Some(kernel_clock().saturating_sub(ago));
+            let who = (pid, ppid, root);
+            self.write_name_at(at, Kind::Refused, (0, 0), who, Path::new(&path), send);
         }
     }
 
@@ -659,7 +704,7 @@ impl Reports {
         // Programs are looked at while they run, so this comes before them.
         // SAFETY: sets a number of this thread.
         unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, -20) };
-        let mut marked = std::time::Instant::now();
+        let mut marked = Instant::now();
         let mut go_on = true;
         while go_on {
             let wait = if self.ended.is_empty() { 1000 } else { 0 };
@@ -683,7 +728,7 @@ impl Reports {
             });
             if marked.elapsed().as_secs() >= 5 {
                 self.mark();
-                marked = std::time::Instant::now();
+                marked = Instant::now();
             }
         }
     }

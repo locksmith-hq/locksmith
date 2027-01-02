@@ -1,8 +1,8 @@
 // A recording at a glance: the steps of recordings-steps.ts, put together into a few plain moments ("Read 4 files", "Ran
 // git commit and npm test"). What a reader must not miss (a secret that left, a program nobody asked for) always stands
 // alone. No React in here.
-import { EARLIER, GIT, here } from "./recordings-model";
-import { BRIEF, type Effect, type Step } from "./recordings-steps";
+import { EARLIER, GIT, here, type SubAgent } from "./recordings-model";
+import { BRIEF, startsOf, type Effect, type Step } from "./recordings-steps";
 
 export type MomentKind =
   | "asked"
@@ -18,6 +18,7 @@ export type MomentKind =
   | "read"
   | "web"
   | "tool"
+  | "subagent"
   | "program";
 
 export interface Moment {
@@ -37,6 +38,8 @@ export interface Moment {
   files: string[];
   sites: string[];
   steps: Step[];
+  /** The sub-agent that did it. */
+  sub?: SubAgent;
   /** What ran meanwhile, the agent's hooks mostly: no tool call is known to have asked for it. */
   itself: Step[];
 }
@@ -78,6 +81,7 @@ export function sameMoment(a: Moment, b: Moment): boolean {
     a.id === b.id &&
     a.kind === b.kind &&
     a.title === b.title &&
+    a.sub?.name === b.sub?.name &&
     a.detail === b.detail &&
     a.t === b.t &&
     a.latest === b.latest &&
@@ -212,7 +216,8 @@ const ITSELF = "itself";
 function groupOf(s: Step): string | undefined {
   if (sends(s) || ["asked", "agent", "program"].includes(s.kind)) return undefined;
   if (serverIn(s)) return "server";
-  return beside(s) ? ITSELF : s.kind;
+  if (beside(s)) return ITSELF;
+  return `${startsOf(s) === undefined ? s.kind : "starts"} ${s.sub?.id ?? ""}`;
 }
 
 const distinct = (steps: Step[], kind: Effect["kind"]) => [
@@ -295,6 +300,16 @@ function words(steps: Step[]): Pick<Moment, "kind" | "title" | "detail"> {
       ? { kind: "web", title: `Opened ${sites[0]}` }
       : { kind: "web", title: `Opened ${sites.length} sites`, detail: names(sites) };
   }
+  const starts = steps.map(startsOf);
+  if (starts[0] !== undefined) {
+    if (steps.length === 1) return { kind: "subagent", title: `${first.verb} ${first.what}` };
+    const said = (starts as string[]).filter(Boolean);
+    return {
+      kind: "subagent",
+      title: `Started ${steps.length} sub-agents`,
+      ...(said.length > 0 && { detail: names(said) }),
+    };
+  }
   if (first.kind === "tool") {
     const tools = [...new Set(steps.map((s) => s.what))];
     return tools.length === 1
@@ -330,18 +345,24 @@ const changed = (steps: Step[]) =>
 /** The moments of a recording, from its start. */
 export function momentsOf(steps: Step[]): Moment[] {
   const groups: { key?: string; window: number; steps: Step[]; itself: Step[] }[] = [];
+  const latest = new Map<string | undefined, (typeof groups)[number]>();
   for (const s of steps) {
     const key = groupOf(s);
     // By the clock and not from the first step: that one is another when older steps come.
     const window = Math.floor(s.t / WINDOW);
-    const last = groups.at(-1);
     const own = key === ITSELF;
+    // Sub-agents work side by side: each goes on with its own line, however their steps follow each other.
+    const last = own ? groups.at(-1) : (latest.get(s.sub?.id) ?? groups.at(-1));
     if (key && last?.key && last.window === window && (own || last.key === key || last.key === ITSELF)) {
       if (!own) last.key = key;
       last[own ? "itself" : "steps"].push(s);
-    } else groups.push({ ...(key && { key }), window, steps: own ? [] : [s], itself: own ? [s] : [] });
+    } else {
+      const group = { ...(key && { key }), window, steps: own ? [] : [s], itself: own ? [s] : [] };
+      groups.push(group);
+      latest.set(s.sub?.id, group);
+    }
   }
-  return groups.map((g) => {
+  const moments = groups.map((g) => {
     // Nothing but what no tool call asked for: that is what the line is about then.
     const alone = g.steps.length === 0;
     const all = alone ? g.itself : g.steps;
@@ -353,6 +374,7 @@ export function momentsOf(steps: Step[]): Moment[] {
     return {
       id: all[0]!.id,
       ...said,
+      ...(all[0]!.sub && { sub: all[0]!.sub }),
       ...(alone && all.every((s) => s.unasked) && { title: `The agent itself ${said.title.replace(/^Ran/, "ran")}` }),
       t: all[0]!.t,
       latest: Math.max(...all.map((s) => s.latest ?? s.t)),
@@ -365,4 +387,6 @@ export function momentsOf(steps: Step[]): Moment[] {
       itself: aside,
     };
   });
+  // As their times say: what two sub-agents did side by side ends in another order than it began.
+  return latest.size > 1 ? moments.sort((a, b) => a.latest - b.latest) : moments;
 }

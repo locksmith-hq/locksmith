@@ -1,7 +1,16 @@
 // A recording finding: how an agent came to a secret and what became of it. Which command it ran, which program of that
 // command read the secret, and where the program connected to then. A finding says that a secret stands in a file; this
 // says what an agent did with it. Names and places only, never a value: the recording has none. No React in here.
-import { EARLIER, because, calledBy, otherOf, type Command, type Deed, type Held } from "./recordings-model";
+import {
+  EARLIER,
+  because,
+  calledBy,
+  otherOf,
+  type Command,
+  type Deed,
+  type Held,
+  type SubAgent,
+} from "./recordings-model";
 import { commandsIn, headOf, nameOf } from "./recordings-moments";
 import type { Secret } from "./recordings-state";
 import { host, type Step } from "./recordings-steps";
@@ -38,6 +47,8 @@ export interface Trace {
   startup?: boolean;
   /** The agent installed this program and did not start it. */
   by?: string;
+  /** The sub-agent that ran the command. */
+  sub?: SubAgent;
   to?: string;
   /** A temporary file into which the secret was copied. */
   temporary?: "there" | "deleted";
@@ -81,7 +92,16 @@ function startedBy(s: Step, c: Command): string | undefined {
 }
 
 const idOf = (t: Omit<Trace, "id" | "uses" | "key" | "agent">) =>
-  JSON.stringify([t.outcome, t.file, t.name, t.startup ? "" : t.program, t.startup ? "" : t.started, t.to, t.by]);
+  JSON.stringify([
+    t.outcome,
+    t.file,
+    t.name,
+    t.startup ? "" : t.program,
+    t.startup ? "" : t.started,
+    t.to,
+    t.by,
+    t.startup ? "" : t.sub?.id,
+  ]);
 
 /** Every recording finding in these steps, the worst and newest first. `agent`: what the agent is called. */
 export function tracesOf(steps: Step[], agent: string): Trace[] {
@@ -103,7 +123,7 @@ export function tracesOf(steps: Step[], agent: string): Trace[] {
       const t = {
         ...more,
         started: by ? undefined : startedBy(s, c),
-        ...(by && { by }),
+        ...(by ? { by } : s.sub && !more.startup && { sub: s.sub }),
       };
       const id = idOf(t);
       const had = all.get(id) ?? { ...t, id, key: JSON.stringify([t.file, t.name]), agent, uses: [] };

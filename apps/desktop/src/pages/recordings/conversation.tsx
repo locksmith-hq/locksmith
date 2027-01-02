@@ -4,7 +4,7 @@ import { memo, useMemo, type MouseEvent } from "react";
 import { Button } from "@locksmith-hq/ui/button";
 import { ClampedText } from "@locksmith-hq/ui/clamped-text";
 import { Spinner } from "@locksmith-hq/ui/spinner";
-import { FilePen, FileText, Globe, KeyRound, Send, Terminal, Wrench } from "lucide-react";
+import { Bot, FilePen, FileText, Globe, KeyRound, Send, Terminal, Wrench } from "lucide-react";
 import { clock } from "../../lib/clock";
 import type { Exchange } from "./exchanges";
 import { figuresOf, shortCount, type FactKind, type Figure } from "./facts";
@@ -25,6 +25,7 @@ const PURPLE = { text: "text-(--agent-text)", weak: "from-(--agent-weak)" };
 const LOOK: Record<FactKind, Look> = {
   sent: { icon: Send, ...RED },
   read: { icon: KeyRound, ...AMBER },
+  subagents: { icon: Bot, ...PURPLE },
   commands: { icon: Terminal, ...PURPLE },
   tools: { icon: Wrench, ...PURPLE },
   files_read: { icon: FileText, ...BLUE },

@@ -80,6 +80,7 @@ export function FindingFacts({ row }: { row: Row }) {
           </Fact>
         )}
         {row.now && <Fact label="Current state">{row.now}</Fact>}
+        {t.sub && <Fact label="Sub-agent">{t.sub.name}</Fact>}
         {t.program && (
           <Fact label="Accessed by">{t.startup ? "Shell profile, at the start of every command" : t.program}</Fact>
         )}
@@ -115,6 +116,7 @@ export function RunFacts({
       <dl className="m-0">
         <Fact label="Started">{clock(run.t * 1000)}</Fact>
         <Fact label="Duration">{run.ended ? tookOf(run.until - run.t) : working ? "Still running" : "Unknown"}</Fact>
+        {run.step.sub && <Fact label="Sub-agent">{run.step.sub.name}</Fact>}
         {run.failed && <Fact label="Result">{run.failed}</Fact>}
         {programs > 0 && <Fact label="Programs">{plural(programs, "program")} started</Fact>}
         {read.length > 0 && <Fact label="Files read">{names(read, 5)}</Fact>}

@@ -37,6 +37,7 @@ impl Heard {
                 asks,
                 source,
                 // An agent with two hooks (the computer's and the person's own) says everything twice.
+                ..
             } if id.is_empty()
                 || !self
                     .calls

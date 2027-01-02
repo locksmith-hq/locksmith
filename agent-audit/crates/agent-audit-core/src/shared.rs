@@ -239,6 +239,7 @@ mod tests {
             tool: "bash".into(),
             asks: vec![ask.into()],
             source: Source::Log,
+            sub: Default::default(),
         };
         (t, act)
     }

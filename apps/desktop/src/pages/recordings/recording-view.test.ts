@@ -162,8 +162,8 @@ test("the Secret path joins what several findings have in common, and no two par
   expect(others).toEqual([{ started: "python3 send.py", program: "python3 send.py", to: "docs.test" }]);
   const { nodes, edges } = pathOf(routes, others);
   expect(nodes.filter((n) => n.column === 0).map((n) => [n.title, n.routes.length])).toEqual([["Codex", 3]]);
-  expect(nodes.filter((n) => n.column === 1).map((n) => n.title)).toEqual(["python3 send.py", "cat"]);
-  expect(nodes.filter((n) => n.column === 4).map((n) => [n.title, n.tone])).toEqual([
+  expect(nodes.filter((n) => n.column === 2).map((n) => n.title)).toEqual(["python3 send.py", "cat"]);
+  expect(nodes.filter((n) => n.column === 5).map((n) => [n.title, n.tone])).toEqual([
     ["paste.test", "maybe"],
     ["Stayed on this computer", "local"],
     ["Blocked", "stopped"],
@@ -189,7 +189,7 @@ test("what an installed program and every shell read is not told as a command of
     };
     return { id: trace.id, trace: trace as never, name: ".env", place: "" };
   };
-  const first = (r: Route) => pathOf([r], []).nodes.filter((n) => n.column === 1)[0]!.title;
+  const first = (r: Route) => pathOf([r], []).nodes.filter((n) => n.column === 2)[0]!.title;
   expect([{ by: "Shop" }, { startup: true }, {}].map((m) => first(route(m)))).toEqual([
     "Not started by the agent",
     "Every command",
@@ -223,7 +223,7 @@ test("a connection of an installed program is not drawn as a command of the agen
     { started: "curl", program: "curl", to: "docs.test" },
   ]);
   const { nodes } = pathOf([], others);
-  expect(nodes.filter((n) => n.column === 1).map((n) => n.title)).toEqual(["Not started by the agent", "curl"]);
+  expect(nodes.filter((n) => n.column === 2).map((n) => n.title)).toEqual(["Not started by the agent", "curl"]);
 });
 
 test("the timeline nests programs under their command, and joins the many short ones", () => {

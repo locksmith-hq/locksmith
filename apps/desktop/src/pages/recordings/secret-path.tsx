@@ -32,6 +32,7 @@ import { plural } from "./recordings-moments";
 import {
   COLUMNS,
   HEIGHT,
+  SECRET,
   WIDTH,
   pathOf,
   type Connection,
@@ -49,6 +50,7 @@ const SOME = 12;
 
 const ICONS: Record<PartKind, LucideIcon> = {
   agent: Bot,
+  subagent: Bot,
   command: Terminal,
   shell: SquareTerminal,
   app: AppWindow,
@@ -138,8 +140,6 @@ export const SecretPath = (p: PathProps) => (
 const LEAST_HIGH = 380;
 /** How much larger than life the large one begins. */
 const CLOSER = 1.4;
-/** All columns beside each other. */
-const ACROSS = COLUMNS.length * (WIDTH + 36) - 36;
 
 function Path({ routes, others, picked, onPick, large }: PathProps) {
   const [every, setEvery] = useState(false);
@@ -154,7 +154,7 @@ function Path({ routes, others, picked, onPick, large }: PathProps) {
     () => (every ? routes : routes.filter((r, i) => i < SOME || picked?.rows.includes(r.id))),
     [every, routes, picked],
   );
-  const { nodes: parts, edges: lines } = useMemo(() => pathOf(drawn, web ? others : []), [drawn, others, web]);
+  const { nodes: parts, edges: lines, columns } = useMemo(() => pathOf(drawn, web ? others : []), [drawn, others, web]);
   const lit = useMemo(() => {
     const at = over ?? picked?.part;
     const part = at === undefined ? undefined : parts.find((p) => p.id === at);
@@ -219,17 +219,20 @@ function Path({ routes, others, picked, onPick, large }: PathProps) {
   const smooth = (duration: number) => (box.current?.offsetWidth ? { duration } : {});
   /** As wide as there is room, from the top: a long graph stays readable. */
   const begin = () => {
-    const width = box.current?.clientWidth || ACROSS;
-    const zoom = Math.min(large ? CLOSER : 1, (width - 24) / ACROSS);
-    void flow.setViewport({ x: Math.max(12, (width - ACROSS * zoom) / 2), y: 8, zoom });
+    const across = columns.length * (WIDTH + 36) - 36;
+    const width = box.current?.clientWidth || across;
+    const zoom = Math.min(large ? CLOSER : 1, (width - 24) / across);
+    void flow.setViewport({ x: Math.max(12, (width - across * zoom) / 2), y: 8, zoom });
   };
-  const size = `${parts.length}`;
+  const size = `${parts.length} ${columns.length}`;
   const latest = useRef(begin);
   latest.current = begin;
   useEffect(() => latest.current(), [size]);
   // What was picked in the list comes into view.
   const secret =
-    !over && !picked?.part ? parts.find((p) => p.column === 3 && p.routes.includes(picked?.rows[0] ?? "")) : undefined;
+    !over && !picked?.part
+      ? parts.find((p) => p.column === SECRET && p.routes.includes(picked?.rows[0] ?? ""))
+      : undefined;
   const [y, id] = [secret?.y, secret?.id];
   useEffect(() => {
     if (y === undefined) return;
@@ -283,13 +286,13 @@ function Path({ routes, others, picked, onPick, large }: PathProps) {
           style={{ "--xy-background-color": "var(--background)" } as React.CSSProperties}
         >
           <ViewportPortal>
-            {COLUMNS.map((name, i) => (
+            {columns.map((column, i) => (
               <div
-                key={name}
+                key={column}
                 className="absolute text-xs font-semibold text-muted-foreground"
                 style={{ transform: `translate(${i * (WIDTH + 36) + 2}px, 4px)` }}
               >
-                {name}
+                {COLUMNS[column]}
               </div>
             ))}
           </ViewportPortal>

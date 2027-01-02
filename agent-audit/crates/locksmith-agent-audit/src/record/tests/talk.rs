@@ -298,6 +298,7 @@ fn a_tool_call_goes_in_the_recording_of_the_agent_whose_hook_wrote_it() {
                 tool: "shell".into(),
                 asks: vec![what.into()],
                 source: agent_audit_core::Source::Hook,
+                sub: Default::default(),
             },
         )
     };
@@ -345,6 +346,7 @@ fn a_recorder_that_was_killed_has_the_calls_that_it_lost_when_it_runs_again() {
             tool: "shell".into(),
             asks: vec!["ls".into()],
             source,
+            sub: Default::default(),
         };
         did(t, pid, act)
     };
@@ -482,6 +484,7 @@ fn what_the_hook_refused_is_told_once_and_never_as_a_second_try() {
         tool: "Read".into(),
         asks: vec![env.clone()],
         source: agent_audit_core::Source::Hook,
+        sub: Default::default(),
     };
     s.asks(5, &did(t, 8, call));
     let mut read = block(t + 3, 7, "/etc/shadow");

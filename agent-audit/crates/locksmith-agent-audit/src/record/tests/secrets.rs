@@ -486,6 +486,7 @@ fn a_call_to_read_a_secret_that_comes_to_nothing_is_a_try() {
             tool: "Read".into(),
             asks: vec![path.into()],
             source: agent_audit_core::Source::Hook,
+            sub: Default::default(),
         };
         did(now(), 7, act)
     };

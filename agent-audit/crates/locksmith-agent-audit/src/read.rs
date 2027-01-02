@@ -645,6 +645,7 @@ mod tests {
             tool: "Bash".into(),
             asks: vec!["make".into()],
             source: agent_audit_core::Source::Hook,
+            sub: Default::default(),
         };
         append(
             &d.path().join("calls/c.jsonl"),
@@ -909,6 +910,7 @@ mod tests {
             tool: "shell".into(),
             asks: vec!["ls".into()],
             source: agent_audit_core::Source::Hook,
+            sub: Default::default(),
         };
         let forged = Act::Delete {
             path: "/etc/x".into(),

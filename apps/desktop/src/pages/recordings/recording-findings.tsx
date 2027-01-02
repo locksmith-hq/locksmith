@@ -20,6 +20,7 @@ import { kindOf, lookOf } from "../findings/kind";
 import { severityOf } from "../findings/severity";
 import { useFindings, type Finding } from "../findings/store";
 import { Cut } from "./cut";
+import { SubAgentName } from "./sub-agent-name";
 import { Unfolds } from "./moving";
 import type { Route } from "./path-layout";
 import { plural } from "./recordings-moments";
@@ -243,6 +244,7 @@ export function FindingsList({
                       </span>
                     </span>
                     <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                      {t.sub && <SubAgentName of={t.sub} className="max-w-32 flex-none" />}
                       <Cut className="truncate">
                         {t.startup ? "Every command" : t.program || (looking ? "Loading…" : "Unknown program")}
                       </Cut>

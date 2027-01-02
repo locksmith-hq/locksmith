@@ -21,6 +21,8 @@ impl Sink {
         o.contents.session(path);
         let session = Path::new(path).file_stem().unwrap_or_default();
         let mut log = Log::new(&o.agent, &session.to_string_lossy(), o.since, Source::Log);
+        let folder = Path::new(path).parent().and_then(Path::file_name);
+        log.is_in(&folder.unwrap_or_default().to_string_lossy());
         if !new {
             log.was_there();
         }

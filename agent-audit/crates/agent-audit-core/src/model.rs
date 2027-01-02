@@ -528,12 +528,14 @@ impl Calls {
             }
         }
         for (_, id, tool, given) in open {
-            let asks = logs::input(Some(&Value::String(given)));
+            let given = Value::String(given);
+            let asks = logs::input(Some(&given));
+            let starts = crate::sub::starts(&tool, Some(&given));
             if !id.is_empty() {
                 found.push(Found {
                     t: None,
                     id,
-                    what: What::Call { tool, asks },
+                    what: What::Call { tool, asks, starts },
                 });
             }
         }
@@ -556,6 +558,10 @@ impl Calls {
                     what: What::Call {
                         tool: f["name"].as_str().unwrap_or("unknown").into(),
                         asks: asks(&f["args"]),
+                        starts: crate::sub::starts(
+                            f["name"].as_str().unwrap_or(""),
+                            Some(&f["args"]),
+                        ),
                     },
                 });
             } else if let Some(f) = p.get("functionResponse") {

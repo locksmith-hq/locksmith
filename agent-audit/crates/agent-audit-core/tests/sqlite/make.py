@@ -36,3 +36,18 @@ with tempfile.TemporaryDirectory() as d:
     c.execute("insert into session values ('ses_2', null, 'New session - 2026-12-28T09:22:21.080Z', 0)")
     c.close()
     shutil.copy(f, here / "opencode.db")
+
+    # The same with a sub-agent, which works in a session of its own.
+    f = pathlib.Path(d, "opencode-sub.db")
+    c = sqlite3.connect(f, isolation_level=None)
+    c.execute("pragma page_size=1024")
+    c.execute("create table part (id text primary key, message_id text, session_id text, time_created integer, time_updated integer, data text)")
+    c.execute("CREATE TABLE `session` (`id` text PRIMARY KEY, `parent_id` text, `title` text NOT NULL, `agent` text)")
+    c.execute("insert into session values ('ses_1', null, 'Shop login', 'build')")
+    c.execute("insert into session values ('ses_2', 'ses_1', 'Count products (@general subagent)', 'general')")
+    for n, (session, tool, given) in enumerate([("ses_1", "task", {"description": "Count products", "subagent_type": "general"}), ("ses_2", "bash", {"command": "ls"})]):
+        at = 1798449741100 + n * 100
+        part = json.dumps({"type": "tool", "callID": str(n + 1), "tool": tool, "state": {"status": "running", "input": given, "time": {"start": at}}})
+        c.execute("insert into part values (?, 'msg_1', ?, ?, ?, ?)", (f"prt_{n}", session, at, at, part))
+    c.close()
+    shutil.copy(f, here / "opencode-sub.db")

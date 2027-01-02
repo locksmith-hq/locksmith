@@ -155,9 +155,11 @@ const page = (at: number) => {
       row(from + after + took, id, { do: "end", code, signal: 0 });
     };
   /** Every shell of the agent loads the user's profile. */
+  /** The sub-agent that works now. */
+  let sub: { sub?: { id: string; kind: string } } = {};
   const command = (text: string, took: number, did?: Did, code = 0) => {
     const id = `call${++calls}`;
-    row(0, 1, { do: "call", agent: "claude", session: "s", id, tool: "Bash", asks: [text], source: "log" });
+    row(0, 1, { do: "call", agent: "claude", session: "s", id, tool: "Bash", asks: [text], source: "log", ...sub });
     start(1, 0)(
       ["/bin/zsh", "-c", text],
       0.1,
@@ -173,13 +175,39 @@ const page = (at: number) => {
   };
   const tool = (name: string, file: string, more: object) => {
     const id = `call${++calls}`;
-    row(0, 1, { do: "call", agent: "claude", session: "s", id, tool: name, asks: [file], source: "log" });
+    row(0, 1, { do: "call", agent: "claude", session: "s", id, tool: name, asks: [file], source: "log", ...sub });
     row(0.1, 1, more);
     row(0.3, 1, { do: "answer", agent: "claude", session: "s", id, tool: name, ok: true, source: "log" });
     t += 2;
   };
   const read = (file: string) => tool("Read", `${root}/${file}`, { do: "read", path: `${root}/${file}` });
   const edit = (file: string) => tool("Edit", `${root}/${file}`, { do: "open_write", path: `${root}/${file}` });
+  /** Sub-agents that work at the same time. */
+  const agents = (type: string, ...work: (() => void)[]) => {
+    const began = t;
+    const all = work.map(() => `call${++calls}`);
+    for (const id of all)
+      row(0, 1, {
+        do: "call",
+        agent: "claude",
+        session: "s",
+        id,
+        tool: "Agent",
+        asks: [],
+        sub: { starts: type },
+        source: "log",
+      });
+    let end = t;
+    for (const [i, did] of work.entries()) {
+      sub = { sub: { id: all[i]!, kind: type } };
+      t = began + 2 + i;
+      did();
+      end = Math.max(end, t);
+    }
+    [sub, t] = [{}, end + 2];
+    for (const id of all)
+      row(-1, 1, { do: "answer", agent: "claude", session: "s", id, tool: "Agent", ok: true, source: "log" });
+  };
   const site = (host: string, i = 1) => ({ do: "connect", to: `192.0.2.${i}:443`, proto: "tcp", host });
   const secret = (path: string, program: string) => ({ do: "secret_read", path, program });
   const left = (host: string, path: string, name: string, line: number) => ({
@@ -198,11 +226,24 @@ const page = (at: number) => {
     begin(["git", "log", "--oneline", "-20"], 0.1, 0.2, (add) => add(0.1, { do: "read", path: `${root}/.git/config` }));
     begin(["git", "diff", "HEAD~3", "--stat"], 0.4, 0.5);
   });
-  command("grep -rn 'WEBHOOK_SECRET' src .env .env.local", 0.8, (_, begin) =>
-    begin(["grep", "-rn", "WEBHOOK_SECRET", "src", ".env", ".env.local"], 0.1, 0.5, (add) => {
-      add(0.1, secret(`${root}/.env`, "grep"));
-      add(0.2, secret(`${root}/.env.local`, "grep"));
-    }),
+  agents(
+    "Explore",
+    () => {
+      command("grep -rn 'WEBHOOK_SECRET' src .env .env.local", 0.8, (_, begin) =>
+        begin(["grep", "-rn", "WEBHOOK_SECRET", "src", ".env", ".env.local"], 0.1, 0.5, (add) => {
+          add(0.1, secret(`${root}/.env`, "grep"));
+          add(0.2, secret(`${root}/.env.local`, "grep"));
+        }),
+      );
+      read("src/routes/webhooks.ts");
+    },
+    () => {
+      read("deploy/compose.yml");
+      read("docs/webhooks.md");
+      command("git log -p --since=2.weeks -- deploy", 1.1, (_, begin) =>
+        begin(["git", "log", "-p", "--since=2.weeks", "--", "deploy"], 0.1, 0.8),
+      );
+    },
   );
   reply(
     "The webhook signs its body with the secret of the old endpoint. `src/config.ts` still reads `WEBHOOK_SECRET`, and staging has had `PAYMENTS_WEBHOOK_SECRET` since the endpoint was replaced last week.\n\nI can change the name in one place. Should I also check that the new endpoint accepts a signed test event?",
@@ -213,16 +254,18 @@ const page = (at: number) => {
   t += 5;
   edit("src/config.ts");
   edit("src/webhooks/payments.ts");
-  command("python3 scripts/send_test_event.py --env staging", 14, (_, begin) =>
-    begin(["python3", "scripts/send_test_event.py", "--env", "staging"], 0.2, 13, (add) => {
-      add(0.5, { do: "read", path: `${root}/scripts/send_test_event.py` });
-      add(1, secret(`${root}/.env`, "python3"));
-      add(3, site("staging.acme.example", 3));
-      add(3.1, left("staging.acme.example", `${root}/.env`, "STRIPE_KEY", 4));
-      add(8, site("hooks.example.net", 4));
-      add(8.1, left("hooks.example.net", `${root}/.env`, "STRIPE_KEY", 4));
-    }),
-  );
+  agents("test-runner", () => {
+    command("python3 scripts/send_test_event.py --env staging", 14, (_, begin) =>
+      begin(["python3", "scripts/send_test_event.py", "--env", "staging"], 0.2, 13, (add) => {
+        add(0.5, { do: "read", path: `${root}/scripts/send_test_event.py` });
+        add(1, secret(`${root}/.env`, "python3"));
+        add(3, site("staging.acme.example", 3));
+        add(3.1, left("staging.acme.example", `${root}/.env`, "STRIPE_KEY", 4));
+        add(8, site("hooks.example.net", 4));
+        add(8.1, left("hooks.example.net", `${root}/.env`, "STRIPE_KEY", 4));
+      }),
+    );
+  });
   command("npm test -- webhooks", 38, (_, begin) =>
     begin(["npm", "test", "--", "webhooks"], 0.2, 37, (_add, sub) => {
       sub(["node", "node_modules/.bin/vitest", "run", "webhooks"], 0.8, 35, (add, more) => {

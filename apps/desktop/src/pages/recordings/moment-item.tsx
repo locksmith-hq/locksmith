@@ -37,6 +37,7 @@ import { whereIs, type Deed } from "./recordings-model";
 import { readsFrom } from "./recordings-search";
 import { Sites } from "./recordings-sites";
 import type { Step } from "./recordings-steps";
+import { SubAgentName } from "./sub-agent-name";
 
 /** Actions drawn before a button. */
 const ACTIONS = 12;
@@ -55,6 +56,7 @@ export const ICONS: Record<MomentKind, LucideIcon> = {
   read: FileText,
   web: Globe,
   tool: Wrench,
+  subagent: Bot,
   program: Workflow,
 };
 
@@ -94,6 +96,7 @@ function Line({ m, short }: OfMoment) {
   const took = m.until === undefined || m.kind === "agent" ? 0 : m.until - m.t;
   // What an opened line has inside is not said twice.
   const facts = [
+    m.sub && <SubAgentName key="sub" of={m.sub} />,
     !open && m.failed > 0 && (
       <Fact key="failed" icon={CircleAlert} tone="warning">
         {m.steps.length === 1 ? "Failed" : `${m.failed} failed`}

@@ -300,3 +300,22 @@ test("a command whose end is not known runs only while the recording goes on", (
   expect(screen.getByRole("listitem")).toHaveTextContent(/–$/);
   expect(screen.getByRole("region", { name: "Selected item" })).toHaveTextContent("DurationUnknown");
 });
+
+test("a response counts its sub-agents, and each thing that one did has its name", async () => {
+  const talk = await open();
+  const icon = talk.getByRole("button", { name: "2 sub-agents" });
+  await userEvent.hover(icon);
+  const card = await screen.findByRole("tooltip");
+  expect(card).toHaveTextContent(/Explore 1.*2 secrets accessed.*Explore 2/);
+  await userEvent.click(icon);
+  const lines = within(await panel().findByRole("list", { name: "What the agent did" }));
+  expect(lines.getByText("Started 2 sub-agents")).toBeInTheDocument();
+  expect(lines.getAllByText("Explore 1").length).toBeGreaterThan(0);
+  expect(lines.queryByText("Read payments.ts")).toBeNull();
+  // The findings, and the box of one that is picked.
+  const row = region("Accessed locally").getAllByText("Explore 1")[0]!.closest("li")!;
+  await userEvent.click(row);
+  expect(facts()).toHaveTextContent("Sub-agentExplore 1");
+  await userEvent.click(panel().getByRole("radio", { name: "Execution timeline" }));
+  expect(within(panel().getByRole("list", { name: "Commands by time" })).getAllByText("Explore 2")).toHaveLength(3);
+});

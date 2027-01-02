@@ -14,6 +14,7 @@ import {
   type Loaded,
   type Outcome,
   type Story,
+  type SubAgent,
 } from "./recordings-model";
 
 type StepKind = "asked" | "agent" | "run" | "file" | "read" | "network" | "tool" | "program" | "secret";
@@ -39,6 +40,8 @@ export interface Step {
   what: string;
   /** How it failed. */
   failed?: string;
+  /** The sub-agent that did it. None when the agent itself did, or when nobody says. */
+  sub?: SubAgent;
   /** Its hooks say what the agent asked for, and it did not ask for this. */
   unasked?: boolean;
   /** It ran while a tool call did, which does not say that it asked for this. */
@@ -133,6 +136,8 @@ export function effectsOf(deeds: Deed[], except = ""): Effect[] {
 /** What a tool that ran no command did, from its name: agents name them alike. */
 function used(c: Command): Pick<Step, "kind" | "verb" | "what"> {
   const tool = c.tool ?? "";
+  if (c.starts !== undefined)
+    return { kind: "tool", verb: "Started", what: c.starts ? `sub-agent ${c.starts}` : "a sub-agent" };
   const [, server, name] = /^mcp__(.+?)__(.+)$/.exec(tool) ?? [];
   // A server that came with a plugin is called "plugin_<plugin>_<server>".
   if (server) return { kind: "tool", verb: "Used", what: `${name} of ${server.replace(/^plugin_.*_(?=[^_]+$)/, "")}` };
@@ -152,6 +157,9 @@ function used(c: Command): Pick<Step, "kind" | "verb" | "what"> {
     return { kind: "read", verb: c.failed ? "Tried to read" : "Read", what: c.text };
   return { kind: "tool", verb: "Used", what: c.text ? `${tool}: ${c.text}` : tool };
 }
+
+/** The name of the sub-agent that this step started. None when it started none, and empty when that one has no name. */
+export const startsOf = (s: Step) => (s.kind === "tool" ? s.commands[0]?.starts : undefined);
 
 const timelines = new WeakMap<Story, Step[]>();
 
@@ -177,6 +185,7 @@ function newStepsOf(s: Story): Step[] {
       t: c.t,
       ...(c.until !== undefined && { until: c.until }),
       ...(c.failed && { failed: c.failed }),
+      ...(c.sub && { sub: c.sub }),
       effects: [],
       commands: [c],
       ...more,
@@ -247,7 +256,8 @@ function newStepsOf(s: Story): Step[] {
     const alike = (["kind", "verb", "what", "failed", "unasked", "meanwhile"] as const).every(
       (k) => was?.[k] === step[k],
     );
-    if (!was || !alike) kept.push(step);
+    // Each start is a sub-agent of its own.
+    if (!was || !alike || was.sub?.id !== step.sub?.id || startsOf(step) !== undefined) kept.push(step);
     else {
       was.times = (was.times ?? 1) + 1;
       was.latest = step.t;

@@ -202,9 +202,13 @@ pub fn find(v: &Value, t: Option<u64>, depth: usize, out: &mut Vec<Found>) {
             what,
         });
     };
-    let call = |tool: Option<&str>, asks| What::Call {
-        tool: tool.unwrap_or("unknown").into(),
-        asks,
+    let call = |tool: Option<&str>, body: Option<&Value>| {
+        let tool = tool.unwrap_or("unknown");
+        What::Call {
+            tool: tool.into(),
+            asks: input(body),
+            starts: sub::starts(tool, body),
+        }
     };
     let kind = o.get("type").and_then(Value::as_str).unwrap_or("");
     match kind {
@@ -212,7 +216,7 @@ pub fn find(v: &Value, t: Option<u64>, depth: usize, out: &mut Vec<Found>) {
             if let Some(tool) = text(v, &["name"]) {
                 // Cursor writes none.
                 let id = text(v, &["id"]).unwrap_or("");
-                add(now, id, call(Some(tool), input(o.get("input"))));
+                add(now, id, call(Some(tool), o.get("input")));
                 return;
             }
         }
@@ -234,11 +238,7 @@ pub fn find(v: &Value, t: Option<u64>, depth: usize, out: &mut Vec<Found>) {
                 let body = ["arguments", "input", "action"]
                     .iter()
                     .find_map(|k| o.get(*k));
-                add(
-                    now,
-                    id,
-                    call(text(v, &["name"]).or(Some("shell")), input(body)),
-                );
+                add(now, id, call(text(v, &["name"]).or(Some("shell")), body));
                 return;
             }
         }
@@ -256,7 +256,7 @@ pub fn find(v: &Value, t: Option<u64>, depth: usize, out: &mut Vec<Found>) {
                 let at = |k| state.get("time").and_then(|t| moment(t.get(k)?));
                 let status = text(state, &["status"]).unwrap_or("");
                 if status != "pending" {
-                    let c = call(text(v, &["tool"]), input(state.get("input")));
+                    let c = call(text(v, &["tool"]), state.get("input"));
                     add(at("start").or(now), id, c);
                 }
                 if matches!(status, "completed" | "error") {
@@ -286,7 +286,7 @@ pub fn find(v: &Value, t: Option<u64>, depth: usize, out: &mut Vec<Found>) {
         .flatten()
     {
         if let (Some(id), Some(f)) = (text(c, &["id"]), c.get("function")) {
-            add(now, id, call(text(f, &["name"]), input(f.get("arguments"))));
+            add(now, id, call(text(f, &["name"]), f.get("arguments")));
         }
     }
     // Gemini CLI: the calls of an answer, written again when they are over.
@@ -297,7 +297,7 @@ pub fn find(v: &Value, t: Option<u64>, depth: usize, out: &mut Vec<Found>) {
         .flatten()
     {
         let Some(id) = text(c, &["id"]) else { continue };
-        add(now, id, call(text(c, &["name"]), input(c.get("args"))));
+        add(now, id, call(text(c, &["name"]), c.get("args")));
         let ended = c.get("timestamp").and_then(moment).or(now);
         let result = c.get("result");
         let mut ok = match text(c, &["status"]) {

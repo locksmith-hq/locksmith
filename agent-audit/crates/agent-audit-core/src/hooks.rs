@@ -196,12 +196,15 @@ pub fn read(agent: &str, event: &str, input: &str) -> Vec<Act> {
         ),
     );
     if let When::Prompt = when {
-        let asked = text(&v, &["prompt", "userPrompt", "user_prompt", "message"]);
+        let whole = text(&v, &["prompt", "userPrompt", "user_prompt", "message"]);
+        let asked = of_person(&whole);
+        let automatic = asked.is_none();
+        let asked = asked.unwrap_or(whole);
         return vec![Act::Prompt {
             agent,
             session,
             chars: asked.chars().count() as u64,
-            automatic: automatic(&asked),
+            automatic,
             text: words(&asked, BEGINS),
         }];
     }
@@ -428,11 +431,39 @@ pub(crate) fn ends(s: &str) -> impl DoubleEndedIterator<Item = usize> {
     })
 }
 
-/// Claude Code sends the agent a prompt in tags of its own when something in the background is done.
-fn automatic(prompt: &str) -> bool {
-    ["<task-notification>", "<system-reminder>"]
-        .iter()
-        .any(|t| prompt.trim_start().starts_with(t))
+/// What the person wrote of a prompt. None when the agent's own program wrote it: Claude Code sends one in tags when
+/// something in the background is done. A message from a Claude project comes in tags too, with the person's words inside.
+fn of_person(prompt: &str) -> Option<String> {
+    let is = |tags: &[&str]| tags.iter().any(|t| prompt.trim_start().starts_with(t));
+    let said = if is(&["<wake "]) {
+        inside(prompt, "message", &["trigger=\"true\"", "from=\"human\""])
+    } else if is(&["<relay ", "<coordinator-relay>", "<project_claude_message "]) {
+        inside(prompt, "cited", &["author=\"user\""])
+    } else if is(&["<task-notification>", "<system-reminder>"]) {
+        vec![]
+    } else {
+        return Some(prompt.to_owned());
+    };
+    (!said.is_empty()).then(|| said.join("\n\n"))
+}
+
+/// The texts in the tags of this name that have all of these attributes, each line without the indent of the tags.
+fn inside(s: &str, tag: &str, has: &[&str]) -> Vec<String> {
+    let (open, close) = (format!("<{tag} "), format!("</{tag}>"));
+    s.split(&open)
+        .skip(1)
+        .filter_map(|rest| {
+            let (attributes, rest) = rest.split_once('>')?;
+            let (text, _) = rest.split_once(&close)?;
+            let lines: Vec<_> = text
+                .trim()
+                .lines()
+                .map(|l| l.strip_prefix("      ").unwrap_or(l))
+                .collect();
+            (has.iter().all(|a| attributes.contains(a)) && !lines.is_empty())
+                .then(|| lines.join("\n"))
+        })
+        .collect()
 }
 
 fn cut(s: &str) -> String {
@@ -712,6 +743,78 @@ mod tests {
             let input = format!(r#"{{"session_id":"s","prompt":"{prompt}"}}"#);
             let rows = read("claude-code", "UserPromptSubmit", &input);
             assert!(matches!(&rows[..], [Act::Prompt { automatic, .. }] if *automatic == own));
+        }
+    }
+
+    #[test]
+    fn of_a_message_from_a_project_only_the_persons_words_are_kept() {
+        let wake = |from: &str| {
+            format!(
+                r#"<wake reason="mention" current-time="T">
+  <project id="c" type="project">
+    <thread ts="m">
+      <message from="human" trust="peer" id="a">Before</message>
+      <message trigger="true" {from} trust="principal" id="b">Fix ci</message>
+    </thread>
+  </project>
+  <system-note>Answer.</system-note>
+</wake>"#
+            )
+        };
+        let relay = |more: &str| {
+            format!(
+                r#"<relay from="coordinator" session="s" current-time="T">
+  User messages are copied verbatim by the server.
+  <cited id="a" author="coordinator" at="T">
+      I sent it.
+  </cited>{more}
+  <note>
+      Fix it.
+  </note>
+</relay>"#
+            )
+        };
+        let cited = |text: &str| {
+            format!("\n  <cited id=\"b\" author=\"user\" name=\"Dana\">\n      {text}\n  </cited>")
+        };
+        for (prompt, kept) in [
+            (wake(r#"from="human""#), Some("Fix ci")),
+            (wake(r#"from="bot""#), None),
+            (
+                relay(&cited("add an icon\n      and a test")),
+                Some("add an icon\nand a test"),
+            ),
+            (relay(&(cited("one") + &cited("two"))), Some("one\n\ntwo")),
+            (relay(""), None),
+            (
+                format!(
+                    "<project_claude_message session=\"s\">\n{}\n</project_claude_message>",
+                    relay("")
+                ),
+                None,
+            ),
+            (
+                "What is <relay from=\"a\"> for?".into(),
+                Some("What is <relay from=\"a\"> for?"),
+            ),
+        ] {
+            let input = serde_json::json!({ "session_id": "s", "prompt": prompt }).to_string();
+            let rows = read("claude-code", "UserPromptSubmit", &input);
+            let [
+                Act::Prompt {
+                    automatic,
+                    text,
+                    chars,
+                    ..
+                },
+            ] = &rows[..]
+            else {
+                panic!("{rows:?}");
+            };
+            assert_eq!(*automatic, kept.is_none(), "{prompt}");
+            if let Some(kept) = kept {
+                assert_eq!((text.as_str(), *chars), (kept, kept.chars().count() as u64));
+            }
         }
     }
 

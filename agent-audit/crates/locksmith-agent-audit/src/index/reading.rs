@@ -312,7 +312,9 @@ impl Reading<'_> {
                 )?;
                 // What it still waited for was given up.
                 self.forget()?;
+                self.turned(t, true)?;
             }
+            "reply" => self.turned(t, false)?,
             "turn" => {
                 let newer = self.run(
                     "UPDATE part SET told = ?1, turn = ?2 WHERE id = ?3 AND (told IS NULL OR told <= ?1)",
@@ -342,6 +344,16 @@ impl Reading<'_> {
         Ok(())
     }
 
+    /// An agent of `BUSY` does not say when it begins and is done, but its first and last words of a turn do.
+    fn turned(&self, t: u64, open: bool) -> rusqlite::Result<()> {
+        self.run(
+            "UPDATE part SET told = ?1, turn = ?2 WHERE id = ?3 AND (told IS NULL OR told <= ?1)
+                AND EXISTS (SELECT 1 FROM recording WHERE id = ?4 AND agent = ?5)",
+            params![t, open, self.part, self.id, BUSY],
+        )?;
+        Ok(())
+    }
+
     fn forget(&self) -> rusqlite::Result<usize> {
         self.run(
             "UPDATE call SET waits = 0 WHERE part = ? AND waits",
@@ -356,6 +368,8 @@ impl Reading<'_> {
             "UPDATE part SET asked = asked + 1 WHERE id = ?",
             [self.part],
         )?;
+        // A helper or a command that is done can wake the agent after its answer, without a new prompt.
+        self.turned(t, true)?;
         // Without an id, its moment tells it from the others, and nobody can say when it is answered.
         let (id, waits) = match text("id") {
             "" => (t.to_string(), false),

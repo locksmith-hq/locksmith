@@ -4,7 +4,7 @@
 //!
 //! An answer is `ok LEFT`, how many recordings are not in the index to their end yet, and then a line of JSON for each thing.
 //! `no` is said when there is no index, as in a recorder from before it.
-use crate::index::{self, handled_to, left, reader};
+use crate::index::{self, BUSY, handled_to, left, reader};
 use agent_audit_core::listed;
 use agent_audit_core::names::{FAILED, FILE, KINDS, SENT, SITE};
 use agent_audit_core::store::in_use;
@@ -174,10 +174,14 @@ const CHANGED: &str = "p.id IN (SELECT id FROM part WHERE changed > ?2 UNION ALL
 
 impl Part {
     fn of(r: &Row<'_>) -> rusqlite::Result<Self> {
+        let agent: String = r.get(2)?;
+        let asked = r.get(10)?;
+        // Nobody asked it anything yet, so it waits for that, whatever its app does.
+        let waits = agent == BUSY && asked == 0;
         Ok(Self {
             id: r.get(0)?,
             name: r.get(1)?,
-            agent: r.get(2)?,
+            agent,
             folder: r.get(3)?,
             lines: r.get(4)?,
             ended: r.get(5)?,
@@ -185,11 +189,11 @@ impl Part {
             conversation: r.get(7)?,
             began: r.get(8)?,
             last: r.get(9)?,
-            asked: r.get(10)?,
+            asked,
             lost: r.get(11)?,
             title: r.get(12)?,
             parts: r.get(13)?,
-            working: r.get(14)?,
+            working: r.get::<_, Option<bool>>(14)?.or(waits.then_some(false)),
             talk: r.get(15)?,
             counts: Counts {
                 files: r.get(16)?,

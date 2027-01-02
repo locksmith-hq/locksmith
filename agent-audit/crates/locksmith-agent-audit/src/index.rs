@@ -25,7 +25,7 @@ use reading::*;
 
 const NAME: &str = "index.sqlite";
 /// Another number makes the database anew. Raise it with every change of [`TABLES`] or of what is put in them.
-const VERSION: i64 = 5;
+const VERSION: i64 = 6;
 /// How much of a recording is put in at once: what a recorder that is killed does again.
 const AT_ONCE: u64 = 32 << 20;
 /// What is written within this time is put in together, while an app follows and while none does.
@@ -37,6 +37,10 @@ const MOST_COMMAND: usize = 1_000;
 /// One secret within this many nanoseconds is one entry: an agent opens a file again and again, and sends what it read with
 /// every question. Every time zone's day begins at a multiple of it.
 const QUARTER: u64 = 15 * 60 * 1_000_000_000;
+
+/// Its app reads, saves and connects all the time, also while nobody asks it anything, so that it does something does not
+/// say that it works. It tells what it is asked and what it answers.
+pub const BUSY: &str = "Antigravity";
 
 /// `recording.now`: the part that the next lines are of. A part is what a recording has of one conversation.
 /// `part.changed`: the `state.revision` with which something last changed that the part's row says. `state.made` tells this

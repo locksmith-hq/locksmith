@@ -18,7 +18,7 @@ export function isAgentLogo(id: unknown): id is AgentLogoId {
 export interface AgentLogoProps extends Omit<ComponentProps<"span">, "children"> {
   /**
    * Which product's mark to draw: `claude`, `cursor`, `openai`, `gemini`, `copilot`, `windsurf`, `cline`,
-   * `opencode` or `kiro`. Anything else, or nothing, draws a plain icon for the agent's `type`.
+   * `opencode`, `kiro` or `antigravity`. Anything else, or nothing, draws a plain icon for the agent's `type`.
    */
   logo?: string | null | undefined;
   /**

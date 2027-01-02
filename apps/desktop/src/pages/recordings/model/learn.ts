@@ -150,6 +150,8 @@ export function again(k: Known): Known {
 
 /** Two hooks tell of one prompt within this time, in seconds. */
 const TWICE = 2;
+/** A message from a Claude project, as recorders once kept it: the tags around it, and hardly ever the user's words. */
+const WRAPPED = /^\s*<(wake|relay|coordinator-relay|project_claude_message)[ >]/;
 
 /** Adds what the next lines say. They are in order, and none is from before those that `k` knows. */
 export function learn(k: Known, rows: Row[]) {
@@ -320,7 +322,7 @@ export function learn(k: Known, rows: Row[]) {
         const word: Word = {
           t: r.t / 1e9,
           by: r.do === "prompt" ? "user" : "agent",
-          text: str(r.text),
+          text: r.do === "prompt" && WRAPPED.test(str(r.text)) ? "" : str(r.text),
           ...(num(r.chars) > 0 && { chars: num(r.chars) }),
           ...(r.automatic === true && { automatic: true }),
           session: str(r.session),

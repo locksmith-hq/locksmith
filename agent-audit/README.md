@@ -248,8 +248,9 @@ Cursor, Kiro and Windsurf keep it in places of their own that nobody describes, 
 without a name goes by the folder that the agent was started in.
 
 Codex and Claude Code also write down when they begin to work on what the user asked and when they are done. That is a row too
-(`turn`), so an agent that thinks or waits for a long command is told apart from one that waits for its user. Of the others
-only their tool calls say that they work.
+(`turn`), so an agent that thinks or waits for a long command is told apart from one that waits for its user. Antigravity's
+app is busy all the time by itself, so it works from a question (`prompt`) to its answer (`reply`), and before the first
+question it waits. Of the others only their tool calls say that they work.
 
 So that a recording can be read as the conversation it was, hooks also keep how each prompt begins (300 characters, `prompt`)
 and the agent's last answer to it (2,000 characters, `reply`; Claude Code, Codex, Gemini CLI, Cursor and Antigravity tell it). Secrets are taken

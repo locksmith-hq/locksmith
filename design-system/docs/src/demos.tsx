@@ -2344,6 +2344,7 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
       <AgentLogo logo="openai" />
       <AgentLogo logo="gemini" />
       <AgentLogo logo="copilot" />
+      <AgentLogo logo="antigravity" />
       <AgentLogo />
       <AgentLogo type="agent_identity" />
     </Row>,

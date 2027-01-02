@@ -14,6 +14,7 @@ const FAMILIES: [RegExp, string][] = [
   [/\bcline\b/i, "cline"],
   [/opencode/i, "opencode"],
   [/\bkiro\b/i, "kiro"],
+  [/antigravity/i, "antigravity"],
 ];
 
 /**

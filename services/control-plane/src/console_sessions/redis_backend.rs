@@ -121,7 +121,7 @@ impl RedisSessions {
         m.update(kind.as_bytes());
         m.update(&[0]);
         m.update(id);
-        hex::encode(&m.finalize().into_bytes())
+        hex::encode(m.finalize().into_bytes())
     }
 
     pub(super) fn session_member(&self, id: &SessionId) -> String {

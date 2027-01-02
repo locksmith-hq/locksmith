@@ -1,11 +1,10 @@
 // A recording as a conversation: the user's prompts at the right, the agent's responses at the left, each with what the
-// agent did for it as icons. A click anywhere on one opens its activity in the side panel.
+// agent did for it as icons. A click anywhere on a response opens its activity in the side panel.
 import { memo, useMemo, type MouseEvent } from "react";
 import { Button } from "@locksmith-hq/ui/button";
 import { ClampedText } from "@locksmith-hq/ui/clamped-text";
 import { Spinner } from "@locksmith-hq/ui/spinner";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
-import { FilePen, FileText, Globe, KeyRound, Send, Terminal, Wrench, type LucideIcon } from "lucide-react";
+import { FilePen, FileText, Globe, KeyRound, Send, Terminal, Wrench } from "lucide-react";
 import { clock } from "../../lib/clock";
 import type { Exchange } from "./exchanges";
 import { figuresOf, shortCount, type FactKind, type Figure } from "./facts";
@@ -13,55 +12,55 @@ import { span } from "./moment-item";
 import { momentsOf } from "./recordings-moments";
 import { readsFrom } from "./recordings-search";
 import { AgentIcon } from "./recordings-table";
+import { TipOn } from "./recordings-tip";
+import { cardOf, type Look } from "./secret-amount";
 import { tracesOf } from "./traces";
 
-const ICONS: Record<FactKind, LucideIcon> = {
-  sent: Send,
-  read: KeyRound,
-  commands: Terminal,
-  tools: Wrench,
-  files_read: FileText,
-  files_changed: FilePen,
-  hosts: Globe,
+const RED = { text: "text-(--destructive-text)", weak: "from-(--destructive-weak)" };
+const AMBER = { text: "text-(--warning-text)", weak: "from-(--warning-chip)" };
+const TEAL = { text: "text-(--brand-text)", weak: "from-(--brand-weak)" };
+const BLUE = { text: "text-(--info-text)", weak: "from-(--info-weak)" };
+const PURPLE = { text: "text-(--agent-text)", weak: "from-(--agent-weak)" };
+/** Red and amber are for secrets only. */
+const LOOK: Record<FactKind, Look> = {
+  sent: { icon: Send, ...RED },
+  read: { icon: KeyRound, ...AMBER },
+  commands: { icon: Terminal, ...PURPLE },
+  tools: { icon: Wrench, ...PURPLE },
+  files_read: { icon: FileText, ...BLUE },
+  files_changed: { icon: FilePen, ...TEAL },
+  hosts: { icon: Globe, ...BLUE },
 };
-const TONE: Partial<Record<FactKind, string>> = {
+const BOX: Partial<Record<FactKind, string>> = {
   sent: "border-(--destructive-border) bg-(--destructive-weak) text-(--destructive-text) hover:bg-(--destructive-weak) hover:text-(--destructive-text)",
   read: "border-(--warning-border) bg-(--warning-weak) text-(--warning-text) hover:bg-(--warning-weak) hover:text-(--warning-text)",
 };
-/** Names in the tooltip of an icon. */
-const NAMES = 12;
+/** Lines in the tooltip of an icon. The panel, one click away, has them all. */
+const LINES = 100;
 
 function FigureIcon({ of, on, onClick }: { of: Figure; on: boolean; onClick: () => void }) {
-  const Icon = ICONS[of.kind];
-  const left = of.names.length - NAMES;
+  const look = LOOK[of.kind];
+  const Icon = look.icon;
+  const left = of.lines.length - LINES;
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
+    <TipOn
+      {...cardOf(look, of.label, of.lines.slice(0, LINES))}
+      more={left > 0 && `and ${left.toLocaleString("en-US")} more`}
+      control={
         <Button
           type="button"
           variant="ghost"
           size="sm"
           aria-label={of.label}
           aria-pressed={on}
-          className={`h-7 gap-1.5 border px-2 text-xs ${TONE[of.kind] ?? "border-transparent text-muted-foreground"} ${on ? "outline-2 outline-(--brand)" : ""}`}
+          className={`h-7 gap-1.5 border px-2 text-xs ${BOX[of.kind] ?? "border-transparent text-muted-foreground"} ${on ? "outline-2 outline-(--brand)" : ""}`}
           onClick={onClick}
         >
-          <Icon className="size-3.5" aria-hidden="true" />
+          <Icon className={`size-3.5 ${look.text}`} aria-hidden="true" />
           {shortCount(of.count)}
         </Button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom" className="block max-w-sm" collisionPadding={12}>
-        <p className="m-0 font-semibold">{of.label}</p>
-        <ul className="m-0 mt-1 list-none p-0 text-xs">
-          {of.names.slice(0, NAMES).map((n) => (
-            <li key={n} className="truncate">
-              {n}
-            </li>
-          ))}
-          {left > 0 && <li>and {left.toLocaleString("en-US")} more</li>}
-        </ul>
-      </TooltipContent>
-    </Tooltip>
+      }
+    />
   );
 }
 
@@ -103,10 +102,7 @@ const Turn = memo(function Turn({ x, agent, working, on, filter, onOpen }: OfExc
   return (
     <li className="grid grid-cols-1 gap-3">
       {x.prompt && (
-        <div
-          className={`ml-auto max-w-[80%] min-w-0 rounded-2xl rounded-br-sm bg-(--brand-weak) px-4 py-2.5 ${PICKABLE}`}
-          onClick={openFrom}
-        >
+        <div className="ml-auto max-w-[80%] min-w-0 rounded-2xl rounded-br-sm bg-(--brand-weak) px-4 py-2.5">
           <div className="text-sm">
             {x.prompt.text ? (
               <ClampedText lines={6} dir={readsFrom(x.prompt.text)} className="whitespace-pre-wrap text-foreground">
@@ -118,17 +114,12 @@ const Turn = memo(function Turn({ x, agent, working, on, filter, onOpen }: OfExc
               </span>
             )}
           </div>
-          <div className="mt-1 flex justify-end">
-            <Button
-              type="button"
-              variant="ghost"
-              className={`${plain} font-mono text-[11px] font-normal text-muted-foreground`}
-              aria-label="Open the activity of this prompt"
-              onClick={open}
-            >
-              <time dateTime={new Date(x.prompt.t * 1000).toISOString()}>{clock(x.prompt.t * 1000)}</time>
-            </Button>
-          </div>
+          <time
+            className="mt-1 block text-right font-mono text-[11px] text-muted-foreground"
+            dateTime={new Date(x.prompt.t * 1000).toISOString()}
+          >
+            {clock(x.prompt.t * 1000)}
+          </time>
         </div>
       )}
       <div className="flex min-w-0 items-start gap-3">
@@ -140,39 +131,36 @@ const Turn = memo(function Turn({ x, agent, working, on, filter, onOpen }: OfExc
           onClick={openFrom}
         >
           <div className="px-4 pt-2.5 pb-3">
-            <div className="mb-1 flex items-baseline gap-3 text-xs text-muted-foreground">
-              <span className="flex-1">
+            <div className="flex items-baseline gap-4">
+              <div className="min-w-0 flex-1 text-sm">
+                {x.reply ? (
+                  <ClampedText lines={10} dir={readsFrom(x.reply.text)} className="whitespace-pre-wrap text-foreground">
+                    {x.reply.text}
+                  </ClampedText>
+                ) : did.length > 0 ? (
+                  <span className="grid min-w-0 gap-0.5 text-muted-foreground">
+                    {did.map((m) => (
+                      <span key={m.id} className="truncate">
+                        {m.title}
+                      </span>
+                    ))}
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">{working ? "No activity yet" : "No recorded activity"}</span>
+                )}
+              </div>
+              <div className="flex shrink-0 items-baseline gap-3 text-xs text-muted-foreground">
+                {took >= 1 && <span>{span(took)}</span>}
                 <Button
                   type="button"
                   variant="ghost"
-                  className={`${plain} text-sm font-semibold text-foreground`}
+                  className={`${plain} font-mono text-xs font-normal text-muted-foreground`}
                   aria-label="Open the activity of this response"
                   onClick={open}
                 >
-                  {agent}
+                  <time dateTime={new Date(x.until * 1000).toISOString()}>{clock(x.until * 1000)}</time>
                 </Button>
-              </span>
-              {took >= 1 && <span>{span(took)}</span>}
-              <time className="font-mono" dateTime={new Date(x.until * 1000).toISOString()}>
-                {clock(x.until * 1000)}
-              </time>
-            </div>
-            <div className="text-sm">
-              {x.reply ? (
-                <ClampedText lines={10} dir={readsFrom(x.reply.text)} className="whitespace-pre-wrap text-foreground">
-                  {x.reply.text}
-                </ClampedText>
-              ) : did.length > 0 ? (
-                <span className="grid min-w-0 gap-0.5 text-muted-foreground">
-                  {did.map((m) => (
-                    <span key={m.id} className="truncate">
-                      {m.title}
-                    </span>
-                  ))}
-                </span>
-              ) : (
-                <span className="text-muted-foreground">{working ? "No activity yet" : "No recorded activity"}</span>
-              )}
+              </div>
             </div>
             {working && (
               <p className="m-0 mt-2 flex items-center gap-2 text-xs text-muted-foreground" role="status">
@@ -198,7 +186,7 @@ const Turn = memo(function Turn({ x, agent, working, on, filter, onOpen }: OfExc
   );
 });
 
-/** `exchanges`: the newest first. */
+/** `exchanges`: the newest last. */
 export function Conversation({
   exchanges,
   agent,
@@ -215,20 +203,18 @@ export function Conversation({
   onOpen: (id: string, filter?: FactKind) => void;
 }) {
   return (
-    <TooltipProvider delayDuration={150}>
-      <ol className="m-0 grid list-none grid-cols-1 gap-8 p-0" aria-label="Conversation">
-        {exchanges.map((x, i) => (
-          <Turn
-            key={x.id}
-            x={x}
-            agent={agent}
-            working={working && i === 0}
-            on={selected === x.id}
-            filter={selected === x.id ? filter : undefined}
-            onOpen={onOpen}
-          />
-        ))}
-      </ol>
-    </TooltipProvider>
+    <ol className="m-0 grid list-none grid-cols-1 gap-8 p-0" aria-label="Conversation">
+      {exchanges.map((x, i) => (
+        <Turn
+          key={x.id}
+          x={x}
+          agent={agent}
+          working={working && i === exchanges.length - 1}
+          on={selected === x.id}
+          filter={selected === x.id ? filter : undefined}
+          onOpen={onOpen}
+        />
+      ))}
+    </ol>
   );
 }

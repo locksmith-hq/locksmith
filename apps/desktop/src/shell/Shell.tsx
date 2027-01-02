@@ -110,8 +110,12 @@ export function Shell({ session, onSession }: { session: Session; onSession: (s:
             <WorkspaceSwitcher session={session} onDone={onSession} />
           </header>
           {/* `relative`: what is placed absolutely in a page, such as a label for screen readers, scrolls with it. Without it
-              that makes the window itself longer, and the whole app scrolls away. */}
-          <main ref={main} className="relative min-h-0 flex-1 overflow-auto px-8 py-7">
+              that makes the window itself longer, and the whole app scrolls away.
+              A page with `data-fill` is as high as this, and scrolls a part of itself. */}
+          <main
+            ref={main}
+            className="relative min-h-0 flex-1 overflow-auto px-8 py-7 has-data-fill:flex has-data-fill:flex-col"
+          >
             {offline && (
               <Alert className="mb-5">
                 <CloudOff />

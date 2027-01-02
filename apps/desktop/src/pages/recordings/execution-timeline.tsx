@@ -31,7 +31,7 @@ import {
   type MarkKind,
   type Run,
 } from "./execution";
-import { GraphTools } from "./graph-tools";
+import { GraphTools, mostHigh } from "./graph-tools";
 import { ICONS } from "./moment-item";
 import { headOf, names } from "./recordings-moments";
 import type { Picked } from "./picked";
@@ -42,7 +42,7 @@ const LEFT = 232;
 const RIGHT = 64;
 const TALL = 30;
 const STRIP = 34;
-const MOST_HIGH = 420;
+const LEAST_HIGH = 240;
 /** The closest look, as a part of the whole. */
 const CLOSEST = 1 / 20_000;
 type View = [number, number];
@@ -95,6 +95,7 @@ export function ExecutionTimeline({
   working,
   picked,
   onPick,
+  large,
 }: {
   runs: Run[];
   rows: Row[];
@@ -102,6 +103,8 @@ export function ExecutionTimeline({
   working: boolean;
   picked?: Picked;
   onPick: (picked: Picked) => void;
+  /** As high as there is room, and not as high as it needs. */
+  large?: boolean;
 }) {
   const [box, width] = useWidth();
   const plot = Math.max(80, width - LEFT - RIGHT);
@@ -243,9 +246,9 @@ export function ExecutionTimeline({
     at,
     time: clock.back(from + at * (to - from)),
   }));
-  const height = Math.min(MOST_HIGH, Math.max(1, lines.length) * TALL + 1);
+  const height = large ? undefined : Math.min(mostHigh(), Math.max(LEAST_HIGH, lines.length * TALL + 1));
   return (
-    <div className="grid gap-2">
+    <div className={large ? "flex min-h-0 flex-1 flex-col gap-2" : "grid gap-2"}>
       <GraphTools zoomIn={() => look(0.5)} zoomOut={() => look(2)} fit={() => setView([...WHOLE])}>
         <InputGroup className="h-8 w-56 max-w-full">
           <InputGroupAddon>
@@ -275,9 +278,9 @@ export function ExecutionTimeline({
         ref={box}
         role="group"
         aria-label="Execution timeline"
-        className="relative overflow-hidden rounded-lg border border-border bg-card text-xs"
+        className={`relative overflow-hidden rounded-lg border border-border bg-card text-xs ${large ? "flex min-h-0 flex-1 flex-col" : ""}`}
       >
-        <div className="border-b border-border bg-muted" style={{ paddingLeft: LEFT }}>
+        <div className="flex-none border-b border-border bg-muted" style={{ paddingLeft: LEFT }}>
           <svg width={plot} height={STRIP} className="block" aria-hidden="true">
             {runs.map((r) => (
               <rect
@@ -296,7 +299,7 @@ export function ExecutionTimeline({
             />
           </svg>
         </div>
-        <div className="flex h-7 items-center border-b border-border text-muted-foreground">
+        <div className="flex h-7 flex-none items-center border-b border-border text-muted-foreground">
           <span className="flex-none px-3" style={{ width: LEFT }}>
             {words ? `${lines.length} shown` : "Command"}
           </span>
@@ -315,7 +318,11 @@ export function ExecutionTimeline({
             Duration
           </span>
         </div>
-        <div ref={scroll} className="relative overflow-x-hidden overflow-y-auto" style={{ height }}>
+        <div
+          ref={scroll}
+          className={`relative overflow-x-hidden overflow-y-auto ${large ? "min-h-0 flex-1" : ""}`}
+          style={{ height }}
+        >
           {lines.length === 0 && <p className="m-0 px-3 py-1.5 text-muted-foreground">No program matches.</p>}
           <div className="relative" style={{ height: virtual.getTotalSize() }}>
             <div

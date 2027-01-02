@@ -15,9 +15,15 @@ import type { ReactNode } from "react";
 import { endOf, shortName, type SecretAmount } from "./recordings-state";
 import { Tip } from "./recordings-tip";
 
+export interface Look {
+  icon: LucideIcon;
+  text: string;
+  /** Where the colour of the card's header starts. */
+  weak: string;
+}
 const GREY = { text: "text-muted-foreground", weak: "from-muted" };
 /** Only what left the computer is red. What was blocked is good news, in the green of a running recording. */
-const LOOK: Record<SecretAmount["kind"], { icon: LucideIcon; text: string; weak: string }> = {
+const LOOK: Record<SecretAmount["kind"], Look> = {
   read: { icon: KeyRound, text: "text-(--warning-text)", weak: "from-(--warning-chip)" },
   temporary: { icon: FileClock, ...GREY },
   sent: { icon: Send, text: "text-destructive", weak: "from-(--destructive-weak)" },
@@ -56,20 +62,25 @@ export const Amounts = ({ children }: { children: ReactNode }) => (
   <span className="-mx-1.5 flex items-center gap-1 whitespace-nowrap">{children}</span>
 );
 
+/** What the card of an icon says: a header in its colour, and a line for each thing behind the number. */
+export const cardOf = ({ icon: Icon, text, weak }: Look, title: string, lines: AmountLine[]) => ({
+  header: (
+    <span
+      className={`flex items-center gap-2.5 bg-linear-to-r to-transparent px-3 py-2.5 text-[13px] leading-5 font-semibold ${weak} ${lines.length ? "border-b" : ""}`}
+    >
+      <Icon className={`size-4.5 flex-none ${text}`} aria-hidden="true" />
+      {title}
+    </span>
+  ),
+  lines: lines.map((line, i) => ({ key: `${i}`, body: <Line line={line} tone={text} /> })),
+});
+
 export function Amount({ kind, count, title, lines }: AmountProps) {
-  const { icon: Icon, text, weak } = LOOK[kind];
+  const { icon: Icon, text } = LOOK[kind];
   return (
     <Tip
       label={title}
-      header={
-        <span
-          className={`flex items-center gap-2.5 bg-linear-to-r to-transparent px-3 py-2.5 text-[13px] leading-5 font-semibold ${weak} ${lines.length ? "border-b" : ""}`}
-        >
-          <Icon className={`size-4.5 flex-none ${text}`} aria-hidden="true" />
-          {title}
-        </span>
-      }
-      lines={lines.map((line, i) => ({ key: `${i}`, body: <Line line={line} tone={text} /> }))}
+      {...cardOf(LOOK[kind], title, lines)}
       className={`gap-1.5 font-medium tabular-nums transition-colors hover:bg-muted ${text}`}
     >
       <Icon className="size-4 flex-none" aria-hidden="true" />

@@ -6,10 +6,10 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@locksmith-
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@locksmith-hq/ui/sheet";
 import { Timeline } from "@locksmith-hq/ui/timeline";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
-import { ChartNoAxesGantt, ChevronRight, Waypoints } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { clock } from "../../lib/clock";
+import { ActivityGraphs } from "./activity-graphs";
 import { runsOf, allRuns } from "./execution";
-import { ExecutionTimeline } from "./execution-timeline";
 import type { Exchange } from "./exchanges";
 import { figuresOf, stepsWith, type FactKind } from "./facts";
 import { MomentItem } from "./moment-item";
@@ -20,7 +20,6 @@ import { FindingFacts, PartFacts, RunFacts } from "./picked-facts";
 import { FindingsList, useRows, type Row } from "./recording-findings";
 import { home, momentsOf, plural } from "./recordings-moments";
 import type { Step } from "./recordings-steps";
-import { SecretPath } from "./secret-path";
 import { bare, tracesOf, worstFirst, type Named, type Trace } from "./traces";
 
 export type Scope = "response" | "session";
@@ -108,13 +107,18 @@ export function Panel({
   return (
     <Sheet modal={false} open={open} onOpenChange={(to) => !to && onClose()}>
       <SheetContent
-        className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-none data-[side=right]:min-[1000px]:w-[min(920px,64vw)]"
+        className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-none data-[side=right]:min-[1000px]:w-[min(1120px,72vw)]"
         aria-describedby={undefined}
         // Another response is picked while this stays open.
         onInteractOutside={(e) => e.preventDefault()}
       >
-        <SheetHeader className="flex-row flex-wrap items-center gap-x-4 gap-y-2 border-b border-border py-3">
-          <SheetTitle className="flex-1">{session ? "Session activity" : "Response activity"}</SheetTitle>
+        <SheetHeader className="flex-row flex-wrap items-center gap-x-4 gap-y-2 min-h-15 border-b border-border py-3">
+          <SheetTitle className="sr-only">{session ? "Session activity" : "Response activity"}</SheetTitle>
+          <div className="flex min-w-0 flex-1 flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">
+            {(session ? totals : [`${clock(exchange.t * 1000)} to ${clock(exchange.until * 1000)}`]).map((said) => (
+              <span key={said}>{said}</span>
+            ))}
+          </div>
           {exchange && (
             <ToggleGroup
               type="single"
@@ -135,9 +139,7 @@ export function Panel({
             key={session ? "session" : exchange.id}
             session={session}
             steps={session ? steps : exchange.steps}
-            title={exchange && !session ? `${clock(exchange.t * 1000)} to ${clock(exchange.until * 1000)}` : undefined}
             {...{ agent, working, filter, onFilter, missing, find, short, go }}
-            totals={session ? totals : undefined}
             older={session ? older : undefined}
           />
         )}
@@ -151,8 +153,6 @@ const NONE: Named[] = [];
 function Body({
   session,
   steps,
-  title,
-  totals,
   agent,
   working,
   filter,
@@ -165,8 +165,6 @@ function Body({
 }: {
   session: boolean;
   steps: Step[];
-  title?: string;
-  totals?: string[];
   agent: string;
   working: boolean;
   filter?: FactKind;
@@ -188,9 +186,6 @@ function Body({
   const others = useMemo(() => connectionsOf(steps, traces, agent), [steps, traces, agent]);
   // What is known only by name has no way to draw.
   const routes = useMemo(() => rows.filter((r) => r.trace.uses.length > 0), [rows]);
-  const [graph, setGraph] = useState<"path" | "time">();
-  const path = routes.length > 0 || others.length > 0;
-  const shown = graph ?? (routes.length > 0 || !runs.length ? "path" : "time");
   const [picked, setPicked] = useState<Picked>();
 
   const pickRow = (row: Row) => {
@@ -229,14 +224,15 @@ function Body({
   const only = !secrets && filter ? filter : undefined;
   return (
     <SheetBody className="grid grid-cols-1 content-start gap-6 pt-4 pb-8">
-      <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 text-sm">
-        {title && <span className="text-muted-foreground">{title}</span>}
-        {(totals ?? figures.filter((f) => f.kind !== "sent" && f.kind !== "read").map((f) => f.label)).map((label) => (
-          <span key={label} className="text-muted-foreground">
-            {label}
-          </span>
-        ))}
-      </div>
+      {!session && (
+        <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">
+          {figures
+            .filter((f) => f.kind !== "sent" && f.kind !== "read")
+            .map((f) => (
+              <span key={f.kind}>{f.label}</span>
+            ))}
+        </div>
+      )}
       <section className="grid gap-2" aria-label="Recording findings">
         <div className="flex items-baseline gap-3">
           <h3 className="m-0 text-base font-semibold">Recording findings</h3>
@@ -255,37 +251,14 @@ function Body({
         )}
         {far && older}
       </section>
-      {(path || runs.length > 0) && (
-        <section className="grid grid-cols-1 gap-2" aria-label="Activity">
-          <div className="flex flex-wrap items-center gap-3">
-            <h3 className="m-0 text-base font-semibold">Activity</h3>
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              spacing={0}
-              aria-label="Graph"
-              value={shown}
-              onValueChange={(to) => to && setGraph(to as "path" | "time")}
-            >
-              <ToggleGroupItem value="path" disabled={!path}>
-                <Waypoints aria-hidden="true" />
-                Secret path
-              </ToggleGroupItem>
-              <ToggleGroupItem value="time" disabled={!runs.length}>
-                <ChartNoAxesGantt aria-hidden="true" />
-                Execution timeline
-              </ToggleGroupItem>
-            </ToggleGroup>
-          </div>
-          {shown === "path" ? (
-            <SecretPath routes={routes} others={others} picked={picked} onPick={pickPart} />
-          ) : (
-            <ExecutionTimeline runs={runs} rows={rows} working={working} picked={picked} onPick={setPicked} />
-          )}
-        </section>
+      {(routes.length > 0 || others.length > 0 || runs.length > 0) && (
+        <ActivityGraphs
+          title={session ? "Session activity" : "Response activity"}
+          {...{ routes, others, runs, rows, working, picked, facts }}
+          onPart={pickPart}
+          onRun={setPicked}
+        />
       )}
-      {facts}
       <Commands
         key={only ?? ""}
         steps={only ? stepsWith(only, steps, traces) : steps}

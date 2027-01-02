@@ -17,7 +17,7 @@ import { Cut } from "./cut";
 import { home } from "./recordings-moments";
 import { Times } from "./times";
 import { Overloaded } from "./late";
-import { Detail } from "./opened";
+import { Detail, WIDE } from "./opened";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Button } from "@locksmith-hq/ui/button";
 import { Loader } from "@locksmith-hq/ui/loader";
@@ -52,47 +52,50 @@ export function Item({ item, go }: { item: string; go: (page: string) => void })
   }, [mark]);
   const name = open ? calledOf(open) : "Recording";
   return (
-    // A line that crosses a very wide window is hard to follow.
-    <div className="mx-auto max-w-6xl">
-      <Breadcrumb className="mb-3 text-sm">
-        <BreadcrumbList>
-          <BreadcrumbItem>
-            <BreadcrumbLink asChild>
-              <button type="button" onClick={() => go("recordings")}>
-                Recordings
-              </button>
-            </BreadcrumbLink>
-          </BreadcrumbItem>
-          <BreadcrumbSeparator />
-          <BreadcrumbItem className="min-w-0">
-            <BreadcrumbPage dir={readsFrom(name)} className="line-clamp-1 text-left font-sans wrap-anywhere">
-              {name}
-            </BreadcrumbPage>
-          </BreadcrumbItem>
-        </BreadcrumbList>
-      </Breadcrumb>
-      {open ? (
-        <>
-          <header className="mb-5 flex flex-wrap items-start gap-x-8 gap-y-4">
-            <div className="flex min-w-80 flex-1 items-start gap-3.5">
-              <AgentIcon agent={open.agent} size={38} />
-              <div className="min-w-0 flex-1">
-                <h1 className="m-0 text-2xl leading-8 font-bold tracking-tight">
-                  <Cut dir={readsFrom(name)}>{name}</Cut>
-                </h1>
-                <p className="m-0 truncate text-sm text-muted-foreground">
-                  {projectOf(open) && `${home(open.folder)} on `}
-                  {open.computer}
-                </p>
+    // The conversation scrolls, and what is above it stays.
+    <div data-fill className="flex min-h-0 flex-1 flex-col">
+      <div className={WIDE}>
+        <Breadcrumb className="mb-3 text-sm">
+          <BreadcrumbList>
+            <BreadcrumbItem>
+              <BreadcrumbLink asChild>
+                <button type="button" onClick={() => go("recordings")}>
+                  Recordings
+                </button>
+              </BreadcrumbLink>
+            </BreadcrumbItem>
+            <BreadcrumbSeparator />
+            <BreadcrumbItem className="min-w-0">
+              <BreadcrumbPage dir={readsFrom(name)} className="line-clamp-1 text-left font-sans wrap-anywhere">
+                {name}
+              </BreadcrumbPage>
+            </BreadcrumbItem>
+          </BreadcrumbList>
+        </Breadcrumb>
+        {open && (
+          <>
+            <header className="mb-5 flex flex-wrap items-start gap-x-8 gap-y-4">
+              <div className="flex min-w-80 flex-1 items-start gap-3.5">
+                <AgentIcon agent={open.agent} size={38} />
+                <div className="min-w-0 flex-1">
+                  <h1 className="m-0 text-2xl leading-8 font-bold tracking-tight">
+                    <Cut dir={readsFrom(name)}>{name}</Cut>
+                  </h1>
+                  <p className="m-0 truncate text-sm text-muted-foreground">
+                    {projectOf(open) && `${home(open.folder)} on `}
+                    {open.computer}
+                  </p>
+                </div>
               </div>
-            </div>
-            <Times r={open} />
-          </header>
-          {/* Only this computer's own recorder says that one is open. */}
-          {open.open && !open.ended && <Overloaded />}
-          {/* Another recording begins at its top. */}
-          <Detail key={open.key} behind={behind} recording={open} looking={handed?.looking} go={go} />
-        </>
+              <Times r={open} />
+            </header>
+            {/* Only this computer's own recorder says that one is open. */}
+            {open.open && !open.ended && <Overloaded />}
+          </>
+        )}
+      </div>
+      {open ? (
+        <Detail key={open.key} behind={behind} recording={open} looking={handed?.looking} go={go} />
       ) : failed ? (
         <EmptyState
           kind="error"

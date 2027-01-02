@@ -211,3 +211,20 @@ test("tells between which recordings nothing was recorded, and not in what a sea
   await userEvent.type(screen.getByRole("searchbox"), "a");
   await waitFor(() => expect(screen.queryByText(/Not recorded/)).not.toBeInTheDocument());
 });
+
+test("the summary of a recording without a finding shows only numbers, and still opens with the keyboard", async () => {
+  const args = (t: number, child: number, ...args: string[]) => [
+    { t: t * 1e6, pid: 1, do: "start", child },
+    { t: t * 1e6 + 1, pid: child, do: "args", args },
+  ];
+  world.bodies.rec_1 = [`${begin}\n${jsonl(args(1, 5, "make", "build"))}`];
+  await show();
+  const summary = within(await screen.findByRole("group", { name: "Summary" }));
+  const opens = summary.getByRole("button", { name: "Session activity" });
+  expect(opens).toHaveClass("sr-only");
+  act(() => opens.focus());
+  await userEvent.keyboard("{Enter}");
+  const panel = within(await screen.findByRole("dialog", { name: "Session activity" }));
+  // The name of the panel is for screen readers too.
+  expect(panel.getByText("Session activity")).toHaveClass("sr-only");
+});

@@ -1,15 +1,26 @@
 // The recording findings: one line for each secret that an agent reached, with the program that read it and where that
 // connected to. How bad it is is a colour, and "Open" leads to the finding of the file, where it is fixed.
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@locksmith-hq/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@locksmith-hq/ui/collapsible";
 import { Spinner } from "@locksmith-hq/ui/spinner";
-import { ArrowRight, KeyRound, MonitorCheck, Send, ShieldCheck, ShieldX, type LucideIcon } from "lucide-react";
+import {
+  ArrowRight,
+  ChevronRight,
+  KeyRound,
+  MonitorCheck,
+  Send,
+  ShieldCheck,
+  ShieldX,
+  type LucideIcon,
+} from "lucide-react";
 import { call, on } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
 import { kindOf, lookOf } from "../findings/kind";
 import { severityOf } from "../findings/severity";
 import { useFindings, type Finding } from "../findings/store";
 import { Cut } from "./cut";
+import { Unfolds } from "./moving";
 import type { Route } from "./path-layout";
 import { plural } from "./recordings-moments";
 import type { Secret } from "./recordings-state";
@@ -136,14 +147,35 @@ const GROUPS: Record<Secret, { label: string; icon: LucideIcon; tone: string; we
 };
 export const OUTCOMES = Object.keys(GROUPS) as Secret[];
 
-export function GroupHead({ of, count }: { of: Secret; count: number }) {
+/** What ended the same way, under a line that folds it. */
+export function Group({ of, count, children }: { of: Secret; count: number; children: ReactNode }) {
   const { label, icon: Icon, tone, weak } = GROUPS[of];
+  const [open, setOpen] = useState(true);
   return (
-    <h4 className={`m-0 flex h-8 items-center gap-2 px-3 text-xs font-semibold ${tone} ${weak}`}>
-      <Icon className="size-3.5 flex-none" aria-hidden="true" />
-      <span className="flex-1">{label}</span>
-      <span>{count.toLocaleString("en-US")}</span>
-    </h4>
+    <Collapsible open={open} onOpenChange={setOpen} asChild>
+      <section aria-label={label}>
+        <h4 className={`m-0 ${weak}`}>
+          <CollapsibleTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              className={`h-8 w-full justify-start gap-2 rounded-none px-3 text-xs font-semibold hover:bg-(--state-hover) focus-visible:-outline-offset-2 ${tone}`}
+            >
+              <ChevronRight
+                className={`size-3.5 flex-none transition-transform ${open ? "rotate-90" : ""}`}
+                aria-hidden="true"
+              />
+              <Icon className="size-3.5 flex-none" aria-hidden="true" />
+              <span className="flex-1 text-left">{label}</span>
+              <span>{count.toLocaleString("en-US")}</span>
+            </Button>
+          </CollapsibleTrigger>
+        </h4>
+        <CollapsibleContent forceMount>
+          <Unfolds open={open}>{children}</Unfolds>
+        </CollapsibleContent>
+      </section>
+    </Collapsible>
   );
 }
 
@@ -179,10 +211,9 @@ export function FindingsList({
       {OUTCOMES.map((outcome) => {
         const of = rows.filter((r) => r.trace.outcome === outcome);
         if (!of.length) return null;
-        const { tone, label } = GROUPS[outcome];
+        const { tone } = GROUPS[outcome];
         return (
-          <section key={outcome} aria-label={label}>
-            <GroupHead of={outcome} count={of.length} />
+          <Group key={outcome} of={outcome} count={of.length}>
             <ul className="m-0 list-none divide-y divide-border p-0">
               {of.map((r) => {
                 const { trace: t } = r;
@@ -239,7 +270,7 @@ export function FindingsList({
                 );
               })}
             </ul>
-          </section>
+          </Group>
         );
       })}
       {looking && (

@@ -43,17 +43,35 @@ const region = (name: string) => within(panel().getByRole("region", { name }));
 /** The box with what is known of what is picked. */
 const facts = () => panel().getByRole("region", { name: "Selected item" });
 
-test("it is a conversation, the newest exchange first", async () => {
+test("it is a conversation, the newest exchange last", async () => {
   const talk = await open();
   const all = talk.getAllByRole("listitem").filter((l) => within(l).queryByRole("article"));
   expect(all).toHaveLength(5);
-  expect(all[0]).toHaveTextContent(/^Fix that too/);
+  expect(all[4]).toHaveTextContent(/^Fix that too/);
   // No response yet, so what the agent did last stands in its place.
-  expect(all[0]).toHaveTextContent("Edited compose.yml");
-  expect(within(all[0]!).getByRole("status")).toHaveTextContent("Working");
-  expect(all[1]).toHaveTextContent("The build is green.");
-  expect(within(all[1]!).queryByRole("status")).toBeNull();
-  expect(all[4]).toHaveTextContent(/^The payment webhook fails on staging/);
+  expect(all[4]).toHaveTextContent("Edited compose.yml");
+  expect(within(all[4]!).getByRole("status")).toHaveTextContent("Working");
+  expect(all[3]).toHaveTextContent("The build is green.");
+  expect(within(all[3]!).queryByRole("status")).toBeNull();
+  expect(all[0]).toHaveTextContent(/^The payment webhook fails on staging/);
+});
+
+test("the conversation scrolls under what the recording is, and opens at its end", async () => {
+  const tall = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(5000);
+  await open();
+  const scrolls = screen.getByRole("list", { name: "Conversation" }).closest<HTMLElement>("[data-scrolls]")!;
+  expect(scrolls).not.toContainElement(screen.getByRole("heading", { level: 1 }));
+  expect(scrolls).not.toContainElement(screen.getByRole("group", { name: "Summary" }));
+  expect(scrolls.scrollTop).toBe(5000);
+  const latest = () => screen.queryByRole("button", { name: "Latest" });
+  expect(latest()).toBeNull();
+  // Back to what came before, it stays there, and a button leads to the end again.
+  scrolls.scrollTop = 1000;
+  fireEvent.scroll(scrolls);
+  tall.mockReturnValue(6000);
+  await userEvent.click(latest()!);
+  expect(scrolls.scrollTop).toBe(6000);
+  expect(latest()).toBeNull();
 });
 
 test("the icons of a response count what it did, and name it in a tooltip", async () => {
@@ -70,12 +88,22 @@ test("the icons of a response count what it did, and name it in a tooltip", asyn
   ]);
   await userEvent.hover(icons[5]!);
   expect(await screen.findByRole("tooltip")).toHaveTextContent(/2 sites reached.*github\.com.*api\.github\.com/);
+  // The key says which secret, where it is, what read it and where it went. A press still opens the activity.
+  await userEvent.hover(icons[0]!);
+  await waitFor(() =>
+    expect(screen.getByRole("tooltip")).toHaveTextContent(/1 secret potentially transmitted.*read by.*github\.com/),
+  );
+  await userEvent.click(icons[0]!);
+  expect(screen.getByRole("dialog", { name: "Response activity" })).toBeVisible();
 });
 
-test("a click anywhere on a prompt or a response opens its activity, and another one takes its place", async () => {
+test("a click anywhere on a response opens its activity, and another one takes its place", async () => {
   const talk = await open();
   expect(screen.queryByRole("dialog")).toBeNull();
+  // A prompt is only read.
   await userEvent.click(talk.getByText("Open a pull request for this"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await userEvent.click(talk.getByText(/Opened pull request #482/));
   expect(screen.getByRole("dialog", { name: "Response activity" })).toBeVisible();
   const response = talk.getAllByRole("article")[2]!;
   expect(response).toHaveAttribute("aria-current", "true");
@@ -87,10 +115,17 @@ test("a click anywhere on a prompt or a response opens its activity, and another
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
+test("a response shows its agent as an icon, with the name only for screen readers", async () => {
+  const talk = await open();
+  const names = talk.getAllByText("Claude Code");
+  expect(names).toHaveLength(talk.getAllByRole("article").length);
+  for (const name of names) expect(name).toHaveClass("sr-only");
+});
+
 test("a long text is unfolded in its place, and that does not open the panel", async () => {
   vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(5000);
   const talk = await open();
-  const response = within(talk.getAllByRole("article")[1]!);
+  const response = within(talk.getAllByRole("article")[3]!);
   await userEvent.click(response.getByRole("button", { name: "Show more" }));
   expect(response.getByRole("button", { name: "Show less" })).toBeVisible();
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -103,7 +138,7 @@ test("a long text is unfolded in its place, and that does not open the panel", a
 
 test("the panel goes from one response to the entire session and back", async () => {
   const talk = await open();
-  await userEvent.click(talk.getByText("Fix that too"));
+  await userEvent.click(talk.getByText("Edited compose.yml"));
   expect(region("Recording findings").getAllByRole("listitem")).toHaveLength(2);
   await userEvent.click(panel().getByRole("radio", { name: "Entire session" }));
   expect(screen.getByRole("dialog", { name: "Session activity" })).toBeVisible();
@@ -115,7 +150,7 @@ test("the panel goes from one response to the entire session and back", async ()
 test("an icon opens the panel with only what it counts", async () => {
   const talk = await open();
   const icon = (at: number, name: string) => within(talk.getAllByRole("article")[at]!).getByRole("button", { name });
-  await userEvent.click(icon(0, "1 file changed"));
+  await userEvent.click(icon(4, "1 file changed"));
   const commands = region("Commands and tool calls");
   expect(commands.getByRole("list", { name: "What the agent did" })).toHaveTextContent("Edited compose.yml");
   expect(commands.queryByText(/Ran cargo test/)).toBeNull();
@@ -131,7 +166,7 @@ test("an icon opens the panel with only what it counts", async () => {
 
 test("a finding that is picked is the same one in both graphs", async () => {
   const talk = await open();
-  await userEvent.click(talk.getByText("Yes, change it and send a test event to staging."));
+  await userEvent.click(talk.getAllByRole("article")[1]!);
   await userEvent.click(region("Recording findings").getByText("hooks.example.net"));
   expect(facts()).toHaveTextContent("Potentially transmitted");
   expect(facts()).toHaveTextContent("Destinationhooks.example.net");
@@ -197,6 +232,38 @@ test("the timeline opens commands to their programs, and is searched and zoomed"
   fireEvent.wheel(scroll, { deltaX: 90, deltaY: 0 });
   expect(ends()).not.toBe(zoomed);
   await userEvent.click(panel().getByRole("button", { name: "Zoom out" }));
+});
+
+test("a group of findings folds and unfolds", async () => {
+  await open();
+  await userEvent.click(screen.getByRole("button", { name: /recording findings$/ }));
+  const group = within(region("Recording findings").getByRole("region", { name: "Potentially transmitted" }));
+  const head = group.getByRole("button", { name: /^Potentially transmitted/ });
+  expect(group.getByText("oauth_token")).toBeVisible();
+  await userEvent.click(head);
+  expect(head).toHaveAttribute("aria-expanded", "false");
+  await waitFor(() => expect(group.queryByText("oauth_token")).toBeNull());
+  expect(region("Recording findings").getByText("id_ed25519")).toBeVisible();
+  await userEvent.click(head);
+  expect(group.getByText("oauth_token")).toBeInTheDocument();
+});
+
+test("the graph opens large, with what is picked, and closes without the panel", async () => {
+  await open();
+  await userEvent.click(screen.getByRole("button", { name: /recording findings$/ }));
+  await userEvent.click(region("Recording findings").getByText("hooks.example.net"));
+  await userEvent.click(panel().getByRole("button", { name: "Enlarge" }));
+  // What is under it is not there for now.
+  const large = within(screen.getByRole("dialog", { name: "Session activity" }));
+  expect(large.queryByRole("region", { name: "Recording findings" })).toBeNull();
+  expect(large.getByRole("region", { name: "Selected item" })).toHaveTextContent("Destinationhooks.example.net");
+  const path = within(large.getByRole("group", { name: "Secret path" }));
+  expect(path.getByRole("button", { name: /staging\.acme\.example/ })).toHaveClass("opacity-20");
+  await userEvent.click(large.getByRole("radio", { name: "Execution timeline" }));
+  expect(large.getByRole("button", { name: /python3 .*send_test_event/ })).toHaveAttribute("aria-pressed", "true");
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(region("Recording findings").getByText("hooks.example.net")).toBeVisible());
+  expect(panel().getByRole("group", { name: "Execution timeline" })).toBeVisible();
 });
 
 test("a finding leads to its page", async () => {

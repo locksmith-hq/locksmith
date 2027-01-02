@@ -9,9 +9,9 @@ publish.workspace = true
 workspace = true
 
 [features]
-# The Postgres ledger store (src/pg.rs). Off by default: the core stays pure and IO-free.
 # What signs a checkpoint (src/signer.rs), for the services.
 signer = ["dep:base64", "dep:ls-envelope", "dep:secrecy"]
+# The Postgres ledger store (src/pg.rs). Off by default: the core stays pure and IO-free.
 postgres = ["dep:sqlx-core", "dep:sqlx-postgres", "uuid/v7"]
 
 # Pure chain core: no IO, permissive crates only (the offline verifier ships to customers).

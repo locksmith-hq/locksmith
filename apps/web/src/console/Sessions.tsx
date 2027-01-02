@@ -66,8 +66,6 @@ interface Row {
 
 const TYPE_LABEL = AGENT_TYPE;
 
-/** The Agents page with this agent's panel open: block, unblock and everything else about it are there. */
-
 /** Whose agent it is, for the Person filter: the person's email, or "Agent identity" for one nobody signed in as. */
 export function personOf(a: Agent | undefined): string {
   const p = a?.profile;

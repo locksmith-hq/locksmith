@@ -160,6 +160,7 @@ fn the_last_answer_is_kept() {
     };
     assert_eq!(text, "Two files.");
     assert!(read("Stop", &lines(&[USER])).is_empty());
+    assert!(read("Stop", &lines(&[USER, SAID, USER])).is_empty());
     assert!(read("SessionStart", &json!({})).is_empty());
 }
 

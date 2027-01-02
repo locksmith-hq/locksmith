@@ -69,7 +69,7 @@ fn refusal(agent: &str, why: &str) -> Result<Refusal, Fail> {
         err: String::new(),
         code: 0,
     };
-    Ok(match agent {
+    Ok(match crate::hook::meant(agent) {
         "claude-code" | "codex" | "gemini-cli" | "kiro" | "windsurf" => Refusal {
             out: String::new(),
             err: text + "\n",
@@ -104,6 +104,7 @@ mod tests {
             ("copilot", "permissionDecision", json!("deny")),
             ("cline", "cancel", json!(true)),
             ("antigravity", "decision", json!("deny")),
+            ("agy", "decision", json!("deny")),
         ] {
             let r = refusal(agent, "it is off").unwrap();
             let v: serde_json::Value = serde_json::from_str(&r.out).unwrap();

@@ -383,15 +383,19 @@ fn command(program: &str, agent: &str, event: &str, windows: bool) -> String {
     }
 }
 
-/// Adds the hook to the agent's settings and leaves everything else in them as it was.
-pub fn install(agent: &str, project: Option<&str>) -> Result<(), Fail> {
-    // What people type is the name of the command.
-    let agent = match agent {
+/// The agent that someone means: what people type is the name of its command.
+pub(crate) fn meant(agent: &str) -> &str {
+    match agent {
         "claude" => "claude-code",
         "gemini" => "gemini-cli",
         "agy" => "antigravity",
         a => a,
-    };
+    }
+}
+
+/// Adds the hook to the agent's settings and leaves everything else in them as it was.
+pub fn install(agent: &str, project: Option<&str>) -> Result<(), Fail> {
+    let agent = meant(agent);
     let (agent, events) = hooks::AGENTS
         .iter()
         .find(|a| a.0 == agent)

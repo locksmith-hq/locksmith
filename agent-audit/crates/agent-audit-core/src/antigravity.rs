@@ -120,8 +120,11 @@ fn woken(lines: &str) -> bool {
 }
 
 fn answer(lines: &str) -> Option<String> {
-    let last = back(lines).find(|v| text(v, "type") == "PLANNER_RESPONSE")?;
-    Some(text(&last, "content").to_owned()).filter(|s| !s.is_empty())
+    // One from before the person's last words is no answer to them.
+    let last =
+        back(lines).find(|v| matches!(text(v, "type"), "PLANNER_RESPONSE" | "USER_INPUT"))?;
+    let said = text(&last, "type") == "PLANNER_RESPONSE";
+    Some(text(&last, "content").to_owned()).filter(|s| said && !s.is_empty())
 }
 
 /// The conversation that this file is of: `…/brain/<id>/.system_generated/logs/transcript_full.jsonl`, and a shorter one
@@ -155,6 +158,12 @@ fn whole(args: &Value, short: bool) -> Value {
 /// Whether this is the shorter one of a conversation's two files.
 pub(crate) fn is_short(path: &str) -> bool {
     path.ends_with("transcript.jsonl")
+}
+
+/// The longer file beside a shorter one. It says the same, and the shorter one cuts what is long.
+pub fn in_full(path: &str) -> Option<String> {
+    let folder = path.strip_suffix("transcript.jsonl")?;
+    conversation(path).map(|_| format!("{folder}transcript_full.jsonl"))
 }
 
 /// The calls and answers in one line of such a file. Its times are in whole seconds: a call is at the beginning of its

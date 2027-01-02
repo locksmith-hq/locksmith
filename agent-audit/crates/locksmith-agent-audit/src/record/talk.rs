@@ -1,6 +1,7 @@
 //! The conversations of an agent: their names, files and sessions.
 
 use super::*;
+use agent_audit_core::antigravity;
 
 /// A helper that was started by a helper is of the conversation that the first one is of. Each file names only the one
 /// before it.
@@ -77,7 +78,15 @@ impl Sink {
             return;
         };
         let mut rows = vec![];
+        let cut: HashSet<String> = all
+            .keys()
+            .filter(|p| antigravity::in_full(p).is_some_and(|f| all.contains_key(&f)))
+            .cloned()
+            .collect();
         for (path, k) in &mut all {
+            if cut.contains(path) {
+                continue;
+            }
             let old = k.log.is_old();
             let told = self.session(root, path, k);
             let changed = told.is_some();

@@ -549,10 +549,17 @@ fn a_helper_of_a_helper_is_of_the_conversation_that_a_person_began() {
         let line = |n: u32, rest: &str| {
             format!("{{\"step_index\":{n},\"status\":\"DONE\",\"created_at\":\"{at}\",{rest}}}\n")
         };
-        let file = logs.join("transcript_full.jsonl");
-        std::fs::write(&file, line(0, &began) + &line(1, &call)).unwrap();
-        let path = file.to_string_lossy().into_owned();
-        s.row(5, did(now(), 5, Act::Create { path }));
+        // The shorter one is beside it, and cuts what is long.
+        let short = call.replace(&format!("\"ls {own}\""), r#""\"ls""#);
+        for (name, call) in [
+            ("transcript.jsonl", &short),
+            ("transcript_full.jsonl", &call),
+        ] {
+            let file = logs.join(name);
+            std::fs::write(&file, line(0, &began) + &line(1, call)).unwrap();
+            let path = file.to_string_lossy().into_owned();
+            s.row(5, did(now(), 5, Act::Create { path }));
+        }
     }
     s.end(5, 0);
     let rows = load(&s.done[0].0).unwrap().rows;

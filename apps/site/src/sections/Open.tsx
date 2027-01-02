@@ -9,7 +9,7 @@ const STATE_TONE = { Free: "live", Beta: "live", "In development": "warning", Pl
 const ICONS = {
   "Open source": Code,
   "Self-service, your way": Cloud,
-  "Team and Enterprise": Building2,
+  "Team, Business and Enterprise": Building2,
   "Your servers": Server,
   "Locksmith Cloud": Cloud,
 } as const;

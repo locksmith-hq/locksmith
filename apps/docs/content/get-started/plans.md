@@ -14,7 +14,8 @@ it.
 | On your own server | Yes, with no limits | Its features come with the Enterprise licence | Its features come with the Enterprise licence | Yes, in the [Enterprise image with a licence](../self-hosting/enterprise.md) |
 | In Locksmith Cloud, once it opens | Three projects with three environments each, and up to three users | Yes | Yes | Yes |
 
-Locksmith Cloud is [not open yet](locksmith-cloud.md), and prices are not published. Reading, writing, unlocking and
+Locksmith Cloud is [not open yet](locksmith-cloud.md), and prices are not published. Its limits
+are on the [pricing page](https://www.withlocksmith.com/pricing/). Reading, writing, unlocking and
 exporting secrets never depend on a plan. Only a [renewal that is not paid](#when-a-renewal-is-not-paid) stops writing,
 in Locksmith Cloud.
 

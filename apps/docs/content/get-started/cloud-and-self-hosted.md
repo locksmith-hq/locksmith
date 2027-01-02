@@ -31,8 +31,8 @@ Locksmith runs in three places. The product is the same open-source core in each
 | Business | Everything in Team, and features for a company with a user directory: SCIM provisioning, custom roles, approval policies and [audit streaming](../self-hosting/audit-streaming.md). For Locksmith Cloud, once it opens. |
 | Enterprise | Everything in Business, and features for a larger company, such as [linked workspaces](../users-and-access/linked-workspaces.md) and [automatic quarantine](../users-and-access/security-monitoring.md#automatic-quarantine). For Locksmith Cloud, once it opens, and for your own server with a [licence](../self-hosting/enterprise.md). |
 
-[Plans](plans.md) lists every feature by plan. Prices are not published yet. Pages for a feature that needs a paid plan
-show the plan under their title.
+[Plans](plans.md) lists every feature by plan, and the [pricing page](https://www.withlocksmith.com/pricing/) has
+their limits. Prices are not published yet. Pages for a feature that needs a paid plan show the plan under their title.
 
 > [!SELF-HOSTED]
 > The self-hosted image is the free product. The Enterprise image adds every paid feature under a licence, those of Team

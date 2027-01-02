@@ -25,7 +25,9 @@ Examples in code and docs use AWS's documented fake IDs (`123456789012`, `111122
 
 - The seams paid features plug into, and their free defaults: `crates/ls-entitlements`, the `AppState` builders of `services/control-plane` (such as `with_project_access`),
   `apps/web/src/console/paid.ts`, and the kit's plan badge and upgrade notice. The names of paid features and
-  the plan each needs may appear here; their code, prices and limits may not.
+  the plan each needs may appear here; their code, prices and limits may not. One exception: the pricing page of the public
+  website (`apps/site/src/plans.ts`, owner request 2027-01-02) says in words what each plan allows, and "Soon" where a
+  paid plan's price would be. Nothing reads it to sell, charge or limit anything, and the private build checks that its own catalog says the same.
 - Agent Audit's recorder and the code that sends a recording to a Locksmith server (`agent-audit/`, owner decision 2026-12-28).
   So are the pages of the desktop app that show them (`apps/desktop/src/pages/recordings`, owner decision 2026-12-29). The
   server part and the console's pages are a paid feature and stay private, and nothing here may name how the hosted service

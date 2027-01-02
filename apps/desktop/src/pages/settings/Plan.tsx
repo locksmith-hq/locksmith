@@ -37,15 +37,17 @@ async function runsWorkspace(): Promise<boolean> {
 
 /**
  * The workspace's plan. Changing it happens in the console, in the browser: no price is shown and no payment taken here.
+ * On Free the button opens the plans to choose from; on a paid plan, the bill.
  * A self-hosted server has no bill, and only owners and admins get the button.
  */
 export function Plan({ onError }: { onError: (message: string) => void }) {
   const { data, error } = useRead(async () => unwrap(await api.GET("/v1/entitlements")), []);
   const billing = useRead(async () => (await runsWorkspace()) && call<boolean>("plugin:settings|has_billing"), []);
   if (!data) return error ? <SettingRow title="Plan" about={error} /> : null;
+  const free = data.plan.id === "free";
   const open = () => {
     onError("");
-    call("plugin:settings|open_billing").catch((e: unknown) => onError(messageOf(e)));
+    call("plugin:settings|open_billing", { plans: free }).catch((e: unknown) => onError(messageOf(e)));
   };
   return (
     <SettingRow
@@ -54,7 +56,7 @@ export function Plan({ onError }: { onError: (message: string) => void }) {
     >
       {billing.data && (
         <Button type="button" variant="outline" onClick={open}>
-          {data.plan.id === "free" ? "Upgrade" : "Manage plan"}
+          {free ? "Upgrade" : "Manage plan"}
         </Button>
       )}
     </SettingRow>

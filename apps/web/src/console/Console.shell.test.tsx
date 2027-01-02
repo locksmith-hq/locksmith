@@ -151,6 +151,13 @@ test("the open console has no billing page and no link to one; a build that brin
     await openConsole("#/billing");
     expect(page().getByRole("heading", { name: "The bill" })).toBeInTheDocument();
     expect(link()).not.toBeNull();
+    // Every "Upgrade" link leads there too, since that page has the prices.
+    location.hash = "#/upgrade";
+    await waitFor(() => expect(location.hash).toBe("#/upgrade"));
+    expect(await page().findByRole("heading", { name: "The bill" })).toBeInTheDocument();
+    cleanup();
+    await openConsole("#/upgrade");
+    expect(page().getByRole("heading", { name: "The bill" })).toBeInTheDocument();
   } finally {
     delete paid.billing;
   }

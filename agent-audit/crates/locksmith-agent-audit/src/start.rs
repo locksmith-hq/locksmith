@@ -97,11 +97,7 @@ fn machine(lasting: bool) -> String {
         return "lasting".into();
     }
     // Containers of one computer share its boot, but not the moment their first program started.
-    let first = text("/proc/1/stat");
-    let started = first
-        .rsplit_once(')')
-        .and_then(|(_, rest)| rest.split(' ').nth(20))
-        .unwrap_or_default();
+    let started = began(1).unwrap_or_default();
     format!(
         "{} {started}",
         text("/proc/sys/kernel/random/boot_id").trim()
@@ -256,6 +252,8 @@ pub fn start(place: &Place, choice: Choice<'_>) -> Result<(), Fail> {
     let keeper = keeper_command(&service::program_here(), place, &asked.options);
     begin(keeper, &folder)?;
     service::hooks();
+    // The hook that began this may not have waited for it.
+    let _ = std::fs::remove_file(folder.join(FAILED));
     println!("Every agent on this computer is recorded from now on.");
     Ok(())
 }
@@ -268,6 +266,17 @@ fn keeper_command(program: &Path, place: &Place, options: &[String]) -> Command 
     }
     c.env_remove(KEY);
     c
+}
+
+/// What ends this shell, or the hook that called, does not end it.
+fn own_session(c: &mut Command) {
+    // SAFETY: the one call between the fork and the program is allowed there, and takes nothing.
+    unsafe {
+        c.pre_exec(|| match libc::setsid() {
+            -1 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        });
+    }
 }
 
 /// Starts the keeper and waits until the recorder works, or says why it does not.
@@ -284,14 +293,7 @@ fn begin(mut c: Command, folder: &Path) -> Result<(), Fail> {
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
         .stderr(out);
-    // SAFETY: the one call between the fork and the program is allowed there, and takes nothing.
-    unsafe {
-        // A session of its own: what ends this shell, or the hook that called, does not end it.
-        c.pre_exec(|| match libc::setsid() {
-            -1 => Err(std::io::Error::last_os_error()),
-            _ => Ok(()),
-        });
-    }
+    own_session(&mut c);
     let mut keeper = c.spawn()?;
     let began = Instant::now();
     let mut said = [0; 64];
@@ -394,21 +396,60 @@ pub fn keeper() -> Option<u32> {
     keeper_of(&service::program_here(), 0)
 }
 
+/// Said by a recorder once it records. A process with the same number, such as one in a copy of this machine, started at
+/// another time.
+pub fn says_it_records(at: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let me = std::process::id();
+    // The agent's hook reads it, with the rights of the agent.
+    if let Some(folder) = at.parent().filter(|p| !p.exists()) {
+        std::fs::create_dir_all(folder)?;
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755))?;
+    }
+    std::fs::write(at, format!("{me} {}", began(me).unwrap_or_default()))?;
+    std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o644))
+}
+
+/// Whether the recorder that said so is still there.
+pub fn it_records(at: &Path, program: &Path, user: u32) -> bool {
+    let said = std::fs::read_to_string(at).unwrap_or_default();
+    let Some((pid, then)) = said.split_once(' ') else {
+        return false;
+    };
+    pid.parse()
+        .is_ok_and(|p| is(p, program, b"watch", user) && began(p).is_some_and(|b| b == then))
+}
+
+/// When a process started, in ticks since the computer did.
+fn began(pid: u32) -> Option<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.split(' ').nth(20).map(str::to_owned)
+}
+
 fn keeper_of(program: &Path, user: u32) -> Option<u32> {
+    running(program, b"keep", user)
+}
+
+fn running(program: &Path, command: &[u8], user: u32) -> Option<u32> {
     for e in std::fs::read_dir("/proc").ok()?.flatten() {
         let Some(pid) = e.file_name().to_str().and_then(|n| n.parse().ok()) else {
             continue;
         };
-        let line = std::fs::read(e.path().join("cmdline")).unwrap_or_default();
-        let mut words = line.split(|b| *b == 0);
-        if words.next() == Some(program.as_os_str().as_encoded_bytes())
-            && words.next() == Some(b"keep")
-            && e.metadata().is_ok_and(|m| m.uid() == user)
-        {
+        if is(pid, program, command, user) {
             return Some(pid);
         }
     }
     None
+}
+
+fn is(pid: u32, program: &Path, command: &[u8], user: u32) -> bool {
+    let at = Path::new("/proc").join(pid.to_string());
+    let line = std::fs::read(at.join("cmdline")).unwrap_or_default();
+    let mut words = line.split(|b| *b == 0);
+    words.next() == Some(program.as_os_str().as_encoded_bytes())
+        && words.next() == Some(command)
+        && std::fs::metadata(at).is_ok_and(|m| m.uid() == user)
 }
 
 /// Stops the keeper and forgets the choices and the key. `false` when there was nothing.
@@ -435,14 +476,19 @@ fn end(keeper: &dyn Fn() -> Option<u32>) -> bool {
 
 /// Called by every hook: in a copy of a machine that was set up, the recorder does not run yet.
 pub fn again(place: &Place) {
+    again_within(place, None);
+}
+
+/// The same, for a hook that has to answer in time: what takes longer goes on without it.
+pub fn again_within(place: &Place, most: Option<Duration>) {
     let folder = place.recordings();
     if is_admin() && !has_systemd() && Asked::read(&folder).is_some() && keeper().is_none() {
-        try_again(&service::program_here(), &folder);
+        try_again(&service::program_here(), &folder, most);
     }
 }
 
 /// Every hook would wait for one that fails, so it is not tried by each.
-fn try_again(program: &Path, folder: &Path) {
+fn try_again(program: &Path, folder: &Path, most: Option<Duration>) {
     let failed = folder.join(FAILED);
     let lately = |t: SystemTime| t.elapsed().is_ok_and(|e| e < TRY_AGAIN);
     if safe::open(&failed)
@@ -452,15 +498,33 @@ fn try_again(program: &Path, folder: &Path) {
         return;
     }
     // What this prints would go to the agent as the answer of its hook.
-    let done = Command::new(program)
+    let mut start = Command::new(program);
+    start
         .arg("start")
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .status();
-    if done.is_ok_and(|s| s.success()) {
+        .stdout(Stdio::null());
+    let works = match most {
+        None => start.status().is_ok_and(|s| s.success()),
+        Some(most) => {
+            // An agent waits until nobody holds the error output of its hook, and may end all that the hook began.
+            own_session(start.stderr(Stdio::null()));
+            start.spawn().is_ok_and(|c| ends_well(c, most))
+        }
+    };
+    if works {
         let _ = std::fs::remove_file(&failed);
     } else {
         let _ = std::fs::write(&failed, "");
+    }
+}
+
+fn ends_well(mut child: std::process::Child, most: Duration) -> bool {
+    let began = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(None) if began.elapsed() < most => std::thread::sleep(Duration::from_millis(50)),
+            done => return matches!(done, Ok(Some(s)) if s.success()),
+        }
     }
 }
 
@@ -769,16 +833,76 @@ mod tests {
         let (ran, failed) = (d.path().join("ran"), d.path().join(FAILED));
         let runs = || std::fs::read_to_string(&ran).unwrap_or_default();
         let fails = program(d.path(), &format!("echo $1 >>{}; exit 1", ran.display()));
-        try_again(&fails, d.path());
-        try_again(&fails, d.path());
+        try_again(&fails, d.path(), None);
+        try_again(&fails, d.path(), None);
         assert_eq!(runs(), "start\n");
         // Later it does, and forgets the failure once it worked.
         let old = SystemTime::now() - 2 * TRY_AGAIN;
         let file = std::fs::File::options().write(true).open(&failed).unwrap();
         file.set_modified(old).unwrap();
         let works = program(d.path(), &format!("echo $1 >>{}", ran.display()));
-        try_again(&works, d.path());
+        try_again(&works, d.path(), None);
         assert_eq!(runs(), "start\nstart\n");
         assert!(!failed.exists());
+    }
+
+    #[test]
+    fn a_hook_that_has_to_answer_in_time_does_not_wait_for_a_slow_start() {
+        let d = tempfile::tempdir().unwrap();
+        let (done, failed) = (d.path().join("done"), d.path().join(FAILED));
+        let slow = program(d.path(), &format!("sleep 1; touch {}", done.display()));
+        try_again(&slow, d.path(), Some(Duration::from_millis(100)));
+        // The next hooks do not begin a second one, and the first goes on.
+        assert!(!done.exists() && failed.exists());
+        let began = Instant::now();
+        while !done.exists() && began.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(done.exists());
+        std::fs::remove_file(&failed).unwrap();
+        let works = program(d.path(), "exit 0");
+        try_again(&works, d.path(), Some(Duration::from_secs(30)));
+        assert!(!failed.exists());
+    }
+
+    #[test]
+    fn only_the_recorder_that_said_so_records() {
+        let d = tempfile::tempdir().unwrap();
+        let at = d.path().join("run/recording");
+        // SAFETY: takes nothing.
+        let user = unsafe { libc::getuid() };
+        // Looks like a recorder that has only begun, or that fails again and again.
+        let mut c = Command::new("sleep");
+        let mut child = c.arg0("/opt/recorder").arg("60").spawn().unwrap();
+        let program = Path::new("/opt/recorder");
+        let records = || it_records(&at, program, user);
+        assert!(!records());
+        says_it_records(&at).unwrap();
+        assert!(!records(), "another process said it");
+        let when = began(child.id()).unwrap();
+        std::fs::write(&at, format!("{} {when}", child.id())).unwrap();
+        assert!(!records(), "it does not watch");
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        // `sh -c` with the word of a recorder in the place where its command is.
+        let mut c = Command::new("sh");
+        let script = d.path().join("watch");
+        std::fs::write(&script, "sleep 60; true").unwrap();
+        c.arg0("/opt/recorder").arg("watch").current_dir(d.path());
+        let mut child = c.spawn().unwrap();
+        let began_at = Instant::now();
+        while !is(child.id(), program, b"watch", user) && began_at.elapsed().as_secs() < 10 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let when = began(child.id()).unwrap();
+        assert!(!records(), "the one before said it");
+        std::fs::write(&at, format!("{} {when}0", child.id())).unwrap();
+        assert!(!records(), "one that had this number before said it");
+        std::fs::write(&at, format!("{} {when}", child.id())).unwrap();
+        assert!(records());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(!records(), "it ended");
     }
 }

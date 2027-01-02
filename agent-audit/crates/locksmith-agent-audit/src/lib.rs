@@ -31,6 +31,8 @@ mod read;
 pub mod record;
 #[cfg(any(test, target_os = "macos"))]
 mod renew;
+#[cfg(target_os = "linux")]
+mod required;
 mod safe;
 #[cfg(windows)]
 mod scm;
@@ -80,6 +82,9 @@ Cloud agents, build machines, containers and servers that nobody sets up by hand
     --short-lived     it is thrown away after its work, so its silence is no alert
     --foreground      go on recording in this program, for a container that does only that
     --lasting         it stays, so its silence is one. Without either, the machine is looked at
+
+  locksmith-agent-audit required AGENT                    what an agent's hook before each tool asks, where it may only
+                                                          work while it is recorded: refuses the tool otherwise
 
 Also keep recordings on the server, where nobody on this computer can change them:
   locksmith-agent-audit connect https://SERVER            asks for this computer's token
@@ -232,6 +237,8 @@ pub fn run(mut args: Vec<String>, more: &dyn Beside) -> Result<ExitCode, Fail> {
             start::start(&place, choice)?;
             more.recording(&given).map(done)
         }
+        #[cfg(target_os = "linux")]
+        (["required", agent], None) => required::answer(&given, agent, more),
         // Started by `start`, where there is no service manager.
         #[cfg(target_os = "linux")]
         (["keep"], None) => {

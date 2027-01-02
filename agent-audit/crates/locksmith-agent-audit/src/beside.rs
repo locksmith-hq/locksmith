@@ -48,6 +48,12 @@ pub trait Beside {
         Ok(())
     }
 
+    /// Whether what the switches ask for works now, or why not. An agent that has to be recorded asks before each tool
+    /// (`required`), so this must be quick.
+    fn works(&self, _: &Given<'_>) -> Result<(), Fail> {
+        Ok(())
+    }
+
     /// The installed program was replaced by this one.
     fn updated(&self) -> Result<(), Fail> {
         Ok(())

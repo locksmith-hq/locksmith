@@ -844,7 +844,7 @@ fn a_sub_agent_of_gemini_works_on_the_conversation_that_its_folder_is_called_aft
     let lines = r#"{"sessionId":"own","projectHash":"x","kind":"subagent"}
 {"id":"m","timestamp":"2026-12-28T09:22:22Z","type":"gemini","toolCalls":[{"id":"1","name":"run_shell_command","args":{"command":"ls"}}]}
 {"$set":{"summary":"Count the products"}}"#;
-    for (folder, session) in [("main", "main"), ("no id", "own")] {
+    for (folder, session) in [("main", "main"), ("no id", "own"), ("chats", "own")] {
         let mut log = Log::new("gemini-cli", "f", T, Source::Log);
         log.is_in(folder);
         assert_eq!(by(log.json(lines, T)), [[session, "1", "own", "", ""]]);

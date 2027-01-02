@@ -531,7 +531,8 @@ impl Log {
             // What comes after the first line of Codex can be copied from the one that started it.
             Whose::Sub { .. } if self.copied.is_some() => {}
             Whose::Sub { sub, of } => {
-                let own = named(v) == Some(&sub.id);
+                // "chats" is where Gemini CLI has all of them: then nothing says who started this one.
+                let own = named(v) == Some(&sub.id) && self.folder != "chats";
                 let of = of.or_else(|| (own && is_id(&self.folder)).then(|| self.folder.clone()));
                 // Its turns and its name are not those of the conversation.
                 self.helper |= of.is_some();

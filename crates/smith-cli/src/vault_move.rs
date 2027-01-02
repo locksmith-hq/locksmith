@@ -15,6 +15,7 @@ use ls_ipc::Request;
 use ls_vault::{SecretMeta, Vault};
 use serde_json::{Value, json};
 
+use crate::fail;
 use crate::input::{self, Opts};
 use crate::server_cmd::{self, Api};
 use crate::transfer::{
@@ -53,10 +54,6 @@ pub struct MoveArgs {
     /// Delete the vault without asking, once the workspace has every secret in it.
     #[arg(long, conflicts_with_all = ["project", "dry_run"])]
     delete_vault: bool,
-}
-
-fn fail(msg: impl Into<String>) -> Fail {
-    Fail(ExitCode::Failure, msg.into())
 }
 
 /// Names this write after the vault's own version, whose id is random. Never after the value.

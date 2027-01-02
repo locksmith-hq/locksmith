@@ -27,6 +27,7 @@ use ls_platform::proc::ProcId;
 use ls_proxy::http::{Request, read_request};
 use serde_json::{Value, json};
 
+use crate::fail;
 use crate::run_server::{Job, Wanted, fits, loads_code, wanted};
 use crate::{Fail, binding, user_login};
 
@@ -52,10 +53,6 @@ const DROPPED: &[&str] = &[
     "transfer-encoding",
     "upgrade",
 ];
-
-fn fail(m: impl Into<String>) -> Fail {
-    Fail(ExitCode::Failure, m.into())
-}
 
 /// One secret the command can use.
 #[derive(Debug, Clone, PartialEq)]

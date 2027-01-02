@@ -4,6 +4,9 @@
 #![allow(dead_code)]
 
 pub mod entities;
+pub mod http;
+pub mod jwt;
+pub mod mail;
 pub mod mcp;
 pub mod people;
 
@@ -196,4 +199,20 @@ impl TestCapture {
     pub fn all_contents(&self) -> String {
         global_capture().contents()
     }
+}
+
+pub fn sqlstate(e: &ls_control_plane::db::sql::Error) -> Option<String> {
+    e.as_database_error()
+        .and_then(|d| d.code())
+        .map(|c| c.into_owned())
+}
+
+pub fn attr<'a>(
+    span: &'a opentelemetry_sdk::trace::SpanData,
+    key: &str,
+) -> Option<&'a opentelemetry::Value> {
+    span.attributes
+        .iter()
+        .find(|kv| kv.key.as_str() == key)
+        .map(|kv| &kv.value)
 }

@@ -14,12 +14,12 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
-use reqwest::{StatusCode, Url};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::share_rewrap::{LINK_WRAP_LEN, ORG_HEADER, RewrapError};
+use crate::peer::Peer;
+use crate::share_rewrap::{LINK_WRAP_LEN, RewrapError};
 
 /// Most data keys one call seals.
 pub const MAX_KEYS: usize = 50;
@@ -78,79 +78,26 @@ pub fn parse(body: &[u8], cluster_id: Uuid) -> Result<Vec<SealedKey>, RewrapErro
 }
 
 /// Asks the gateway over HTTP. No `Debug`/`Clone`: it holds the service token.
-pub struct GatewayClusterRewrap {
-    client: reqwest::Client,
-    base: Url,
-    token: SecretString,
-}
+pub struct GatewayClusterRewrap(Peer);
 
 impl GatewayClusterRewrap {
     /// `url` is the gateway's base URL (`LOCKSMITH_GATEWAY_URL`); `token` the gateway service token.
     pub fn new(url: &str, token: &SecretString) -> Result<Self, RewrapError> {
-        let client = ls_http::builder()
-            .map_err(|_| RewrapError::Setup)?
-            .connect_timeout(Duration::from_secs(3))
-            .timeout(Duration::from_secs(20))
-            .build()
-            .map_err(|_| RewrapError::Setup)?;
-        Ok(Self {
-            client,
-            base: Url::parse(url).map_err(|_| RewrapError::Setup)?,
-            token: SecretString::from(token.expose_secret().to_owned()),
-        })
-    }
-
-    fn url(&self, cluster_id: Uuid) -> Result<Url, RewrapError> {
-        let mut url = self.base.clone();
-        url.path_segments_mut()
-            .map_err(|_| RewrapError::Setup)?
-            .pop_if_empty()
-            .extend([
-                "internal",
-                "v1",
-                "kubernetes-clusters",
-                &cluster_id.to_string(),
-                "rewrap",
-            ]);
-        Ok(url)
+        Ok(Self(Peer::gateway(url, token, Duration::from_secs(20))?))
     }
 }
 
 impl ClusterRewrap for GatewayClusterRewrap {
     fn rewrap(&self, org_id: Uuid, cluster_id: Uuid) -> RewrapFuture<'_> {
         Box::pin(async move {
-            let unanswered = |e: reqwest::Error| {
-                ls_service::telemetry::call_unanswered(
-                    "gateway",
-                    "cluster_rewrap",
-                    ls_http::error_type(&e),
-                );
-                RewrapError::Unavailable
-            };
-            let mut resp = self
-                .client
-                .post(self.url(cluster_id)?)
-                .bearer_auth(self.token.expose_secret())
-                .header(ORG_HEADER, org_id.to_string())
-                .send()
-                .await
-                .map_err(unanswered)?;
-            if resp.status() != StatusCode::OK {
-                ls_service::telemetry::call_refused(
-                    "gateway",
-                    "cluster_rewrap",
-                    resp.status().as_u16(),
-                );
-                return Err(RewrapError::Unavailable);
-            }
-            let mut body = Vec::new();
-            while let Some(chunk) = resp.chunk().await.map_err(unanswered)? {
-                if body.len() + chunk.len() > MAX_ANSWER {
-                    return Err(RewrapError::Malformed);
-                }
-                body.extend_from_slice(&chunk);
-            }
-            parse(&body, cluster_id)
+            let path = ["kubernetes-clusters", &cluster_id.to_string(), "rewrap"];
+            let answer = self
+                .0
+                .post("cluster_rewrap", &path)?
+                .org(org_id)
+                .ok(MAX_ANSWER)
+                .await?;
+            parse(&answer, cluster_id)
         })
     }
 }

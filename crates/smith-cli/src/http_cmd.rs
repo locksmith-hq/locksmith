@@ -2,6 +2,7 @@
 //! the daemon under the caller's lease; this side never sees a credential. The CA private key
 //! goes straight from generation into the vault; only the public certificate touches disk.
 
+use crate::fail_with;
 use crate::input::{self, Opts};
 use crate::session::{call, connect};
 use crate::util::{answer, sh};
@@ -14,12 +15,8 @@ use ls_proxy::{ca, catalog};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
-fn fail(c: ExitCode, m: impl Into<String>) -> Fail {
-    Fail(c, m.into())
-}
-
 fn unexpected() -> Fail {
-    fail(ExitCode::Failure, "unexpected daemon reply")
+    fail_with(ExitCode::Failure, "unexpected daemon reply")
 }
 
 #[derive(Subcommand)]
@@ -64,7 +61,7 @@ pub fn token(json: bool, cmd: TokenCmd) -> Result<ExitCode, Fail> {
                 binding: binding::bound()?.map(|(_, bytes)| bytes),
             };
             let mut c = connect(false).map_err(|Fail(_, m)| {
-                fail(
+                fail_with(
                     ExitCode::Locked,
                     format!("{m}; start a session with `smith session start`"),
                 )
@@ -265,10 +262,12 @@ fn enabled_hosts(a: &CaArgs) -> Result<Vec<String>, Fail> {
     let mut hosts: Vec<String> = Vec::new();
     let mut add = |r: catalog::Resolved| hosts.extend(r.hosts);
     for p in &a.provider {
-        add(catalog::resolve(None, Some(p), &[], None).map_err(|e| fail(ExitCode::Usage, e))?);
+        add(catalog::resolve(None, Some(p), &[], None)
+            .map_err(|e| fail_with(ExitCode::Usage, e))?);
     }
     if !a.host.is_empty() {
-        add(catalog::resolve(None, None, &a.host, None).map_err(|e| fail(ExitCode::Usage, e))?);
+        add(catalog::resolve(None, None, &a.host, None)
+            .map_err(|e| fail_with(ExitCode::Usage, e))?);
     }
     if a.provider.is_empty()
         && a.host.is_empty()
@@ -276,13 +275,13 @@ fn enabled_hosts(a: &CaArgs) -> Result<Vec<String>, Fail> {
     {
         for (k, v) in &b.http.keys {
             add(catalog::resolve(Some(v), None, &[], None)
-                .map_err(|e| fail(ExitCode::Usage, format!("[http.keys] {k}: {e}")))?);
+                .map_err(|e| fail_with(ExitCode::Usage, format!("[http.keys] {k}: {e}")))?);
         }
     }
     hosts.sort();
     hosts.dedup();
     if hosts.is_empty() {
-        return Err(fail(
+        return Err(fail_with(
             ExitCode::Usage,
             "no hosts to enable: pass --provider or --host, or bind keys under [http.keys]",
         ));
@@ -297,7 +296,7 @@ fn trust_state_path(cfg: &Path) -> PathBuf {
 /// Write `body` to `path`, truncating. `private`: owner-only (0600 on Unix, an owner-only ACL on
 /// Windows); otherwise world-readable (0644 on Unix, the directory's inherited ACL on Windows).
 fn write_file(path: &Path, body: &[u8], private: bool) -> Result<(), Fail> {
-    let io = |e: std::io::Error| fail(ExitCode::Failure, format!("{}: {e}", path.display()));
+    let io = |e: std::io::Error| fail_with(ExitCode::Failure, format!("{}: {e}", path.display()));
     let mut f = if private {
         ls_platform::fs::PrivateFile::new()
             .truncate(true)
@@ -351,7 +350,7 @@ fn privileged(cmds: &[Vec<String>], yes: bool) -> Result<(), Fail> {
         ))
         .is_some_and(|s| s.eq_ignore_ascii_case("y"));
         if !ok {
-            return Err(fail(ExitCode::Blocked, "not confirmed"));
+            return Err(fail_with(ExitCode::Blocked, "not confirmed"));
         }
     }
     for c in cmds {
@@ -389,7 +388,7 @@ fn trust_install(cert: &Path, yes: bool) -> Result<String, Fail> {
         return Ok("macos".into());
     }
     let Some((dst, refresh)) = linux_store() else {
-        return Err(fail(
+        return Err(fail_with(
             ExitCode::Failure,
             "no supported trust store (update-ca-certificates or update-ca-trust); rerun with --no-trust-store and point clients at the certificate",
         ));
@@ -434,13 +433,13 @@ fn ca_install(o: &Opts, a: CaArgs) -> Result<ExitCode, Fail> {
     let cfg = ls_core::config_dir();
     let cert_path = ca::cert_path(&cfg);
     if cert_path.exists() {
-        return Err(fail(
+        return Err(fail_with(
             ExitCode::Usage,
             "a local CA is already installed (its name constraints are fixed); run `smith http ca uninstall` first",
         ));
     }
     let hosts = enabled_hosts(&a)?;
-    let new = ca::generate(&hosts).map_err(|e| fail(ExitCode::Failure, e))?;
+    let new = ca::generate(&hosts).map_err(|e| fail_with(ExitCode::Failure, e))?;
     let mut v = unlock(o)?;
     match v.add_project(ca::KEY_PROJECT) {
         Ok(()) | Err(ls_vault::Error::AlreadyExists(_)) => {}
@@ -457,7 +456,8 @@ fn ca_install(o: &Opts, a: CaArgs) -> Result<ExitCode, Fail> {
     crate::audit_cmds::record(&v, "CA_INSTALL", hosts.join(","), "http_ca")?;
     drop(v);
     let dir = cert_path.parent().expect("has parent");
-    ls_platform::fs::ensure_private_dir(dir).map_err(|e| fail(ExitCode::Failure, e.to_string()))?;
+    ls_platform::fs::ensure_private_dir(dir)
+        .map_err(|e| fail_with(ExitCode::Failure, e.to_string()))?;
     write_file(
         &ca::hosts_path(&cfg),
         format!("{}\n", hosts.join("\n")).as_bytes(),
@@ -555,7 +555,7 @@ fn ca_status(o: &Opts) -> Result<ExitCode, Fail> {
         }
         return Ok(ExitCode::NotFound);
     };
-    let info = ca::inspect(&pem).map_err(|e| fail(ExitCode::Failure, e))?;
+    let info = ca::inspect(&pem).map_err(|e| fail_with(ExitCode::Failure, e))?;
     let trust = std::fs::read_to_string(trust_state_path(&cfg)).unwrap_or_default();
     let hosts = ca::enabled_hosts(&cfg);
     if o.json {

@@ -3,11 +3,11 @@
 
 mod common;
 
+use common::people::{World, new_org};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
-use common::people::World;
 use ls_control_plane::auth::{OrgRole, ServiceToken};
 use ls_control_plane::db::PoolSettings;
 use ls_control_plane::db::sql;
@@ -90,15 +90,6 @@ struct Setup {
     env: Uuid,
     token_secret: Uuid,
     value_secret: Uuid,
-}
-
-async fn new_org(w: &World, name: &str) -> Uuid {
-    let r = w
-        .anonymous()
-        .post("/v1/orgs", json!({ "name": name }))
-        .await;
-    w.internal_id(r.expect(StatusCode::CREATED).body["id"].as_str().unwrap())
-        .await
 }
 
 async fn setup(name: &str) -> Setup {

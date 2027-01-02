@@ -25,6 +25,7 @@
 
 use std::sync::Arc;
 
+use crate::answer::no_store;
 use crate::decrypt::BoxFuture;
 use axum::Json;
 use axum::body::Bytes;
@@ -318,15 +319,6 @@ fn kms_refusal(e: KmsError) -> Refusal {
             Some("bad_input"),
         ),
     }
-}
-
-fn no_store(mut r: Response, request_id: &str) -> Response {
-    r.headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    if let Ok(v) = HeaderValue::from_str(request_id) {
-        r.headers_mut().insert("x-request-id", v);
-    }
-    r
 }
 
 fn bad_request(reason: &'static str, request_id: &str) -> Response {

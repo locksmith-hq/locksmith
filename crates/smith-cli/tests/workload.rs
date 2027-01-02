@@ -3,10 +3,10 @@
 //! written and that the external token appears in no output and no file.
 mod common;
 
+use common::{Home, text};
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use common::Home;
 use wiremock::matchers::{body_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -16,14 +16,6 @@ const REQUEST_TOKEN: &str = "RUNNER_REQUEST_TOKEN_CANARY_0123456789";
 const AGENT_TOKEN: &str =
     "eyJhbGciOiJFZERTQSJ9.AGENT_CANARY_PAYLOAD_0123456789.AGENTSIG_CANARY_abcdef";
 const POLICY: &str = "lsw_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
-
-fn text(o: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&o.stdout),
-        String::from_utf8_lossy(&o.stderr)
-    )
-}
 
 /// Run `smith` off the async worker, in `cwd`, with a clean workload environment plus `env`.
 async fn smith(home: &Home, cwd: &Path, args: Vec<String>, env: Vec<(String, String)>) -> Output {

@@ -2,18 +2,17 @@
 //! only for the manifest's hosts and answers JSON.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use reqwest::Method;
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue, RETRY_AFTER};
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use serde_json::Value;
-use tokio::sync::Mutex;
 use url::Url;
 use zeroize::Zeroizing;
 
 use crate::error::ProviderError;
-use crate::manifest::{Manifest, host_allowed};
+use crate::manifest::Manifest;
 use crate::model::{AuthContext, Scope};
+use crate::outbound::{Pacer, check_method, check_url, parse, read_body, retry_after};
 use crate::template::{Ctx, Encoding, Template};
 
 /// Largest answer read.
@@ -27,7 +26,7 @@ pub(crate) struct Rest {
     token: Zeroizing<String>,
     pub allow_http: bool,
     /// When the last write left: writes keep the manifest's `rps` apart.
-    pace: Mutex<Option<Instant>>,
+    pacer: Pacer,
 }
 
 /// A call that failed: the kind the runtime sees, and the error the API answered, for the adapter to read its fixed
@@ -84,13 +83,7 @@ impl Rest {
         client: reqwest::Client,
         auth: AuthContext,
     ) -> Result<Self, ProviderError> {
-        if !manifest
-            .auth
-            .iter()
-            .any(|a| a.method.as_str() == auth.method)
-        {
-            return Err(ProviderError::Auth);
-        }
+        check_method(&manifest, &auth)?;
         let token = auth
             .get("token")
             .map(str::trim)
@@ -101,7 +94,7 @@ impl Rest {
             manifest,
             client,
             allow_http: false,
-            pace: Mutex::new(None),
+            pacer: Pacer::default(),
         })
     }
 
@@ -118,34 +111,6 @@ impl Rest {
         Url::parse(&base).map_err(|_| ProviderError::Invalid)
     }
 
-    fn check_url(&self, url: &Url) -> Result<(), ProviderError> {
-        let scheme_ok = url.scheme() == "https" || (self.allow_http && url.scheme() == "http");
-        let host = url.host_str().ok_or(ProviderError::EgressDenied)?;
-        if !scheme_ok
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || !host_allowed(&self.manifest.egress, host, &[])
-        {
-            return Err(ProviderError::EgressDenied);
-        }
-        Ok(())
-    }
-
-    async fn pace(&self) {
-        let Some(rps) = self.manifest.limits.rps.filter(|r| *r > 0.0) else {
-            return;
-        };
-        let gap = Duration::from_secs_f64(1.0 / rps);
-        let mut last = self.pace.lock().await;
-        if let Some(t) = *last {
-            let since = t.elapsed();
-            if since < gap {
-                tokio::time::sleep(gap - since).await;
-            }
-        }
-        *last = Some(Instant::now());
-    }
-
     /// One call; everything but a `GET` is paced. An empty answer is `null`.
     pub async fn call(
         &self,
@@ -153,9 +118,9 @@ impl Rest {
         url: Url,
         body: Option<Zeroizing<Vec<u8>>>,
     ) -> Result<Value, Refused> {
-        self.check_url(&url)?;
+        check_url(&self.manifest, &url, self.allow_http, &[])?;
         if method != Method::GET {
-            self.pace().await;
+            self.pacer.wait(&self.manifest).await;
         }
         let bearer = Zeroizing::new(format!("Bearer {}", self.token.as_str()));
         let mut auth = HeaderValue::from_str(&bearer).map_err(|_| ProviderError::Auth)?;
@@ -169,29 +134,14 @@ impl Rest {
         rb = rb.body(body.map_or_else(Vec::new, |mut b| std::mem::take(&mut *b)));
         let mut resp = rb.send().await.map_err(|_| ProviderError::Transient)?;
         let status = resp.status();
-        let retry = resp
-            .headers()
-            .get(RETRY_AFTER)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .map(Duration::from_secs);
-        // Zeroized when dropped: a read answers values.
-        let mut buf = Zeroizing::new(Vec::new());
-        while let Some(chunk) = resp.chunk().await.map_err(|_| ProviderError::Transient)? {
-            if buf.len() + chunk.len() > MAX_BODY {
-                return Err(ProviderError::Invalid.into());
-            }
-            buf.extend_from_slice(&chunk);
-        }
+        let retry = retry_after(&resp);
+        let buf = read_body(&mut resp, MAX_BODY).await?;
         if !status.is_success() {
             return Err(Refused {
                 kind: ProviderError::from_status(status.as_u16(), retry),
                 answer: serde_json::from_slice(&buf).unwrap_or(Value::Null),
             });
         }
-        if buf.iter().all(u8::is_ascii_whitespace) {
-            return Ok(Value::Null);
-        }
-        serde_json::from_slice(&buf).map_err(|_| ProviderError::Invalid.into())
+        parse(&buf).map_err(Into::into)
     }
 }

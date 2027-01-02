@@ -2,11 +2,23 @@
 // search, filters, a kebab per row and bulk changes for the rows ticked; reads and changes the console's one copy of
 // secrets (Console.tsx), so the agent panel and the Secrets pages agree at once. Users: keys and environments given
 // to a user (PK-1 to PK-7), which add to their project role and reach every agent they connected.
+import { agentHref } from "./agentName";
+import { ChoiceCards } from "./ChoiceCards";
+import {
+  TargetPicker,
+  TargetRow,
+  describe,
+  everyWord,
+  isProduction,
+  targetFrom,
+  touchesProduction,
+  type Target,
+} from "./TargetPicker";
 import { DocsLink } from "./docs";
 import { part } from "./page-key";
 import { AGENT_TYPE } from "./agentName";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bot, FolderOpen, KeyRound, Layers, Search, ShieldCheck, User, X } from "lucide-react";
+import { Bot, Search, ShieldCheck, User, X } from "lucide-react";
 import { ActionBar } from "@locksmith-hq/ui/action-bar";
 import { AgentLogo, agentLabel } from "@locksmith-hq/ui/agent-logo";
 import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
@@ -26,21 +38,11 @@ import {
 } from "@locksmith-hq/ui/dialog";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { FilterBar, type FilterValue } from "@locksmith-hq/ui/filter-bar";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldError,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-  FieldTitle,
-} from "@locksmith-hq/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { Item, ItemActions } from "@locksmith-hq/ui/item";
 import { Label } from "@locksmith-hq/ui/label";
-import { RadioGroup, RadioGroupItem } from "@locksmith-hq/ui/radio-group";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
@@ -49,6 +51,7 @@ import { FormSteps } from "./FormSteps";
 import { Modal, ModalDescription, ModalTitle } from "./Modal";
 import {
   agentScopeGrants,
+  memberName,
   members,
   personGrants,
   projects,
@@ -107,7 +110,6 @@ const expiryOf = (e: number | null): Row["expiry"] =>
   e === null ? "No expiry" : e <= NOW ? "Expired" : e - NOW <= DAY ? "Ends within a day" : "Has an end date";
 const ends = (e: number | null) => (e === null ? "No expiry" : e <= NOW ? "Expired" : inTime(e));
 const where = (r: Row) => `${r.s.name} in ${r.s.project}/${r.s.env}`;
-const agentHref = (name: string) => `#/access/agents/${encodeURIComponent(name)}`;
 
 /** The agent the page opens filtered to: `#/access/grants/<agent>`, from an agent's side panel. */
 function agentFromHash(): string | null {
@@ -732,13 +734,9 @@ function ScopeGrants({
   );
 }
 
-/** A member's display name: their name when the console knows it, else their email. */
-const personName = (email: string) => members.find((m) => m.email === email)?.name || email;
 /** The agents a person connected, which follow what the person may use (GP-2). */
 const agentsOf = (agents: Agent[], email: string) =>
   agents.filter((a) => a.profile?.type === "person" && personOf(a) === email);
-const isProduction = (project: string, env: string | null) =>
-  env !== null && (projects.find((x) => x.id === project)?.prod.includes(env) ?? false);
 /** Where a grant's secrets are listed: the environment's page, or the project's first environment. */
 const secretsHref = (project: string, env: string | null) =>
   `#/secrets/${part(project)}/secrets/${part(env ?? projects.find((p) => p.id === project)?.envs[0] ?? "")}`;
@@ -776,7 +774,7 @@ function PeopleGrants({
   const shown = all.filter(
     (g) =>
       !needle ||
-      [g.who, personName(g.who), g.project, g.env, targetOf(g, db.secrets)].join(" ").toLowerCase().includes(needle),
+      [g.who, memberName(g.who), g.project, g.env, targetOf(g, db.secrets)].join(" ").toLowerCase().includes(needle),
   );
   const replace = (g: PersonGrant) => setRows((rows) => rows.map((r) => (r.id === g.id ? g : r)));
   const change = (g: PersonGrant, c: { expires?: number | null; canWrite?: boolean }) =>
@@ -784,14 +782,14 @@ function PeopleGrants({
       replace(done ?? { ...g, ...c, given: "expires" in c ? NOW : g.given });
       db.say(
         c.canWrite === undefined
-          ? `${personName(g.who)} keeps ${targetOf(g, db.secrets)} ${c.expires ? inTime(c.expires) : "until removed"}`
-          : `${personName(g.who)} can now ${c.canWrite ? "use and change" : "use"} ${targetOf(g, db.secrets)}`,
+          ? `${memberName(g.who)} keeps ${targetOf(g, db.secrets)} ${c.expires ? inTime(c.expires) : "until removed"}`
+          : `${memberName(g.who)} can now ${c.canWrite ? "use and change" : "use"} ${targetOf(g, db.secrets)}`,
       );
     });
   const remove = (g: PersonGrant) =>
     send((w) => w.removeAccess(g.id)).then(() => {
       setRows((rows) => rows.filter((r) => r.id !== g.id));
-      db.say(`${personName(g.who)} and their agents no longer have ${targetOf(g, db.secrets)}`);
+      db.say(`${memberName(g.who)} and their agents no longer have ${targetOf(g, db.secrets)}`);
     });
 
   const rows: DataTableRow[] = shown.map((g) => {
@@ -801,7 +799,7 @@ function PeopleGrants({
       id: g.id,
       who: (
         <span className="grid min-w-0 gap-0.5">
-          <span className="truncate font-semibold">{g.group ? `Group ${g.who}` : personName(g.who)}</span>
+          <span className="truncate font-semibold">{g.group ? `Group ${g.who}` : memberName(g.who)}</span>
           <span className="small truncate text-muted-foreground">
             {g.group
               ? "Every member and their agents"
@@ -834,7 +832,7 @@ function PeopleGrants({
       ),
       actions: (
         <RowActions
-          name={`${personName(g.who)} on ${targetOf(g, db.secrets)}`}
+          name={`${memberName(g.who)} on ${targetOf(g, db.secrets)}`}
           actions={[
             ...(g.canManage
               ? [
@@ -919,11 +917,11 @@ function PeopleGrants({
         open={removing !== null}
         onClose={() => setRemoving(null)}
         onConfirm={() => (removing ? remove(removing).catch((e: Error) => warn(e.message)) : undefined)}
-        title={removing ? `Remove ${personName(removing.who)}'s access?` : ""}
+        title={removing ? `Remove ${memberName(removing.who)}'s access?` : ""}
         confirmLabel="Remove"
       >
         {removing &&
-          `${personName(removing.who)} and their agents lose ${targetOf(removing, db.secrets)}, from the agents' next call. Their project role, if any, stays.`}
+          `${memberName(removing.who)} and their agents lose ${targetOf(removing, db.secrets)}, from the agents' next call. Their project role, if any, stays.`}
       </ConfirmDialog>
       <Dialog open={renewing !== null} onOpenChange={(o) => !o && setRenewing(null)}>
         <DialogContent>
@@ -944,14 +942,14 @@ function PeopleGrants({
               icon={
                 renewing && (
                   <PictureAvatar
-                    name={personName(renewing.who)}
+                    name={memberName(renewing.who)}
                     src={members.find((m) => m.email === renewing.who)?.avatar}
                   />
                 )
               }
               iconTone="plain"
             >
-              <DialogTitle>{renewing ? `Renew ${personName(renewing.who)}'s access` : "Renew"}</DialogTitle>
+              <DialogTitle>{renewing ? `Renew ${memberName(renewing.who)}'s access` : "Renew"}</DialogTitle>
               <DialogDescription>
                 {renewing && `${targetOf(renewing, db.secrets)}. The new end is counted from now.`}
               </DialogDescription>
@@ -1048,86 +1046,6 @@ export function Picked({
   );
 }
 
-/** What a grant can cover: one key, every secret of one environment, or every secret of a whole project. */
-export interface Target {
-  /** `key:<secret id>`, `env:<project>/<env>` or `project:<project>`. */
-  value: string;
-  project: string;
-  env: string | null;
-  secret: Secret | null;
-}
-
-/** A target from its value, or null when it names nothing the console knows. */
-export function targetFrom(value: string, secrets: Secret[]): Target | null {
-  if (value.startsWith("key:")) {
-    const s = secrets.find((x) => x.id === value.slice(4));
-    return s ? { value, project: s.project, env: s.env, secret: s } : null;
-  }
-  if (value.startsWith("env:")) {
-    const [project, ...rest] = value.slice(4).split("/");
-    const env = rest.join("/");
-    return projects.some((p) => p.id === project && p.envs.includes(env))
-      ? { value, project: project!, env, secret: null }
-      : null;
-  }
-  const project = value.slice("project:".length);
-  return projects.some((p) => p.id === project) ? { value, project, env: null, secret: null } : null;
-}
-
-/** A target in words, for the summary: "STRIPE_KEY in api/production", "all secrets in production of api". */
-export function describe(t: Target) {
-  if (t.secret) return `${t.secret.name} in ${t.project}/${t.env}`;
-  if (t.env) return `all secrets in ${t.env} of ${t.project}`;
-  return `all secrets in ${t.project}`;
-}
-
-/** Whether a target reaches a production environment (a whole project does when it has one). */
-const touchesProduction = (t: Target) =>
-  t.env ? isProduction(t.project, t.env) : (projects.find((p) => p.id === t.project)?.prod.length ?? 0) > 0;
-
-/** The key, environment or project a grant would cover, as one row: icon, name and where it lives. */
-export function TargetRow({ t }: { t: Target }) {
-  const prod = touchesProduction(t);
-  return (
-    <>
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-        {t.secret ? (
-          <KeyRound className="size-4" />
-        ) : t.env ? (
-          <Layers className="size-4" />
-        ) : (
-          <FolderOpen className="size-4" />
-        )}
-      </span>
-      <span className="grid min-w-0 flex-1 gap-0.5">
-        <span className={`truncate font-semibold text-foreground ${t.secret ? "mono" : ""}`}>
-          {t.secret ? t.secret.name : t.env ? `All secrets in ${t.env}` : "All secrets in every environment"}
-        </span>
-        <span className="small truncate font-normal text-muted-foreground">
-          {t.secret
-            ? `${t.project} / ${t.env}`
-            : t.env
-              ? `${t.project} · new secrets included`
-              : `${t.project} · new environments and secrets included`}
-        </span>
-      </span>
-      {prod && <Badge className="tag-prod">Production</Badge>}
-    </>
-  );
-}
-
-/** Search that matches only when every typed word is in the row's words (the default fuzzy match is too loose here). */
-export const everyWord = (value: string, search: string, keywords?: string[]) => {
-  const hay = `${value} ${(keywords ?? []).join(" ")}`.toLowerCase();
-  return search
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-    .every((w) => hay.includes(w))
-    ? 1
-    : 0;
-};
-
 /** How long what is given lasts. A user's access defaults to until removed, an agent's to 7 days. */
 export const LASTS: [label: string, secs: number | null][] = [
   ["1 hour", HOUR],
@@ -1164,7 +1082,7 @@ function summary(
     names.length === 0 ? "" : mixed && names.length > 1 ? plural(names.length, noun) : namesOr(names, noun);
   const who = listed(
     [
-      part(users.map(personName), "user"),
+      part(users.map(memberName), "user"),
       part(
         agents.map((a) => agentLabel(a).name),
         "agent",
@@ -1354,26 +1272,6 @@ export function GiveAccess({
   const shownRecipients = recipients.filter((r) => (show === "all" || r.kind === show) && !who.includes(r.value));
   const userRows = shownRecipients.filter((r) => r.kind === "user");
   const agentRows = shownRecipients.filter((r) => r.kind === "agent");
-  const sortKey = (x: Secret) => `${x.project}/${x.env}/${x.name}`;
-  const keys = [...db.secrets].sort((x, y) => sortKey(x).localeCompare(sortKey(y)));
-  const envs = projects.flatMap((p) => p.envs.map((e) => `${p.id}/${e}`));
-  const free = (v: string) => !what.includes(v);
-  const option = (value: string, keywords: string) => {
-    const t = targetFrom(value, db.secrets);
-    return (
-      t && (
-        <CommandItem
-          key={value}
-          value={value}
-          keywords={[keywords]}
-          onSelect={() => toggle(setWhat, value)}
-          className="gap-3"
-        >
-          <TargetRow t={t} />
-        </CommandItem>
-      )
-    );
-  };
   if (!open) return null;
   return (
     <Modal onClose={close} wide>
@@ -1497,37 +1395,14 @@ export function GiveAccess({
                       ))}
                     </div>
                   )}
-                  <Command
-                    label="Search keys, environments and projects"
-                    filter={everyWord}
-                    className="h-auto rounded-md border shadow-none"
-                  >
-                    <CommandInput aria-required placeholder="Search keys, environments and projects" />
-                    <CommandList className="max-h-40">
-                      <CommandEmpty>Nothing matches.</CommandEmpty>
-                      {projects.some((p) => free(`project:${p.id}`)) && (
-                        <CommandGroup heading="Whole projects">
-                          {projects
-                            .filter((p) => free(`project:${p.id}`))
-                            .map((p) => option(`project:${p.id}`, `${p.id} all secrets every environment project`))}
-                        </CommandGroup>
-                      )}
-                      {envs.some((e) => free(`env:${e}`)) && (
-                        <CommandGroup heading="Whole environments">
-                          {envs
-                            .filter((e) => free(`env:${e}`))
-                            .map((e) => option(`env:${e}`, `${e.replace("/", " ")} all secrets environment`))}
-                        </CommandGroup>
-                      )}
-                      {keys.some((s) => free(`key:${s.id}`)) && (
-                        <CommandGroup heading="Keys">
-                          {keys
-                            .filter((s) => free(`key:${s.id}`))
-                            .map((s) => option(`key:${s.id}`, `${s.name} ${s.project} ${s.env} key`))}
-                        </CommandGroup>
-                      )}
-                    </CommandList>
-                  </Command>
+                  <TargetPicker
+                    among={projects}
+                    secrets={db.secrets}
+                    picked={what}
+                    onPick={(v) => toggle(setWhat, v)}
+                    required
+                    listClass="max-h-40"
+                  />
                   {tried && targets.length === 0 && <FieldError>Pick a key, an environment or a project.</FieldError>}
                   {targets.some((t) => !t.secret) && (
                     <FieldDescription>
@@ -1557,29 +1432,17 @@ export function GiveAccess({
                 {users.length > 0 && targets.length > 0 && (
                   <FieldSet>
                     <FieldLegend variant="label">Users can</FieldLegend>
-                    <RadioGroup
-                      value={canWrite ? "write" : "use"}
-                      onValueChange={(v) => setCanWrite(v === "write")}
-                      aria-label="Users can"
+                    <ChoiceCards
+                      id="give-can"
+                      label="Users can"
                       className="grid-cols-2"
-                    >
-                      {(
-                        [
-                          ["use", "Use", "See the key; their agents use it."],
-                          ["write", "Use and change", "Also save new versions."],
-                        ] as const
-                      ).map(([v, t, d]) => (
-                        <FieldLabel key={v} htmlFor={`give-can-${v}`}>
-                          <Field orientation="horizontal">
-                            <FieldContent>
-                              <FieldTitle>{t}</FieldTitle>
-                              <FieldDescription>{d}</FieldDescription>
-                            </FieldContent>
-                            <RadioGroupItem value={v} id={`give-can-${v}`} />
-                          </Field>
-                        </FieldLabel>
-                      ))}
-                    </RadioGroup>
+                      value={canWrite ? "write" : "use"}
+                      onChange={(v) => setCanWrite(v === "write")}
+                      options={[
+                        { id: "use", title: "Use", about: "See the key; their agents use it." },
+                        { id: "write", title: "Use and change", about: "Also save new versions." },
+                      ]}
+                    />
                   </FieldSet>
                 )}
 

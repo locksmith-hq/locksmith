@@ -2,6 +2,7 @@
 
 mod common;
 
+use common::people::{World, new_org};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -9,7 +10,6 @@ use axum::http::StatusCode;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use common::entities;
-use common::people::World;
 use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::db::sql;
 use ls_control_plane::seal_keys::{ProvisionedSealKey, SealKeyError, SealKeyFuture, SealKeySource};
@@ -91,15 +91,6 @@ impl Setup {
         let call = self.w.anonymous().dev(self.org);
         call.post(&self.sealed(), body).await
     }
-}
-
-async fn new_org(w: &World, name: &str) -> Uuid {
-    let r = w
-        .anonymous()
-        .post("/v1/orgs", json!({ "name": name }))
-        .await;
-    w.internal_id(r.expect(StatusCode::CREATED).body["id"].as_str().unwrap())
-        .await
 }
 
 async fn setup(name: &str) -> Setup {

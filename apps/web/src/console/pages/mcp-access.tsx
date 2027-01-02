@@ -3,6 +3,7 @@
 // a project's servers and rules (the project's MCP tab), what the viewer has (My access), and what agents called
 // and what became of each call (tool-call activity, from the audit ledger).
 // Addresses: #/access/mcp-access, #/access/mcp-mine, #/access/mcp-activity[/<agent>], #/secrets/<project>/mcp.
+import { agentHref } from "../agentName";
 import { pickedDate } from "../time";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
@@ -30,7 +31,6 @@ const SERVERS = "#/access/mcp-servers";
 const ALL = "*";
 const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 const agentName = (id: string) => apiNameOf("agent", id) ?? id;
-const agentHref = (name: string) => `#/access/agents/${encodeURIComponent(name)}`;
 const serverHref = (id: string, tab = "") => `${SERVERS}/${encodeURIComponent(id)}${tab ? `/${tab}` : ""}`;
 /** The API's id for a project the console names (on sample data, the name itself). */
 const projectId = (name: string) => apiIdOf("project", name) ?? name;

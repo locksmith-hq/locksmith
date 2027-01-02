@@ -12,10 +12,6 @@ use std::process::{Command, Output};
 
 const SECRET: &str = "fake_db_password_9f3a1c77";
 
-fn s(b: &[u8]) -> String {
-    String::from_utf8_lossy(b).into_owned()
-}
-
 fn path_with(shim: &Path) -> String {
     format!("{}:{}", shim.display(), std::env::var("PATH").unwrap())
 }

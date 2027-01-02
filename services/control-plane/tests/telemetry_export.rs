@@ -5,6 +5,7 @@
 
 mod common;
 
+use common::attr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -37,13 +38,6 @@ impl SpanExporter for SpanSpy {
     fn set_resource(&mut self, resource: &Resource) {
         *self.resource.lock().unwrap() = Some(resource.clone());
     }
-}
-
-fn attr<'a>(span: &'a SpanData, key: &str) -> Option<&'a Value> {
-    span.attributes
-        .iter()
-        .find(|kv| kv.key.as_str() == key)
-        .map(|kv| &kv.value)
 }
 
 #[tokio::test(flavor = "multi_thread")]

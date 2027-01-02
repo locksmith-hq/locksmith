@@ -195,7 +195,7 @@ impl RedisTokens {
         let mut m = self.mac();
         m.update(b"locksmith.short-lived.entry.v1");
         m.update(hash);
-        hex(&m.finalize().into_bytes())
+        ls_proxy::aws::sigv4::hex(&m.finalize().into_bytes())
     }
 
     /// The hash tag of an agent's keys: HMAC of its id, hex, so no key names the agent.
@@ -203,7 +203,7 @@ impl RedisTokens {
         let mut m = self.mac();
         m.update(b"locksmith.short-lived.agent.v1");
         m.update(agent.as_bytes());
-        hex(&m.finalize().into_bytes())
+        ls_proxy::aws::sigv4::hex(&m.finalize().into_bytes())
     }
 
     fn agent_key(&self, agent: Uuid) -> String {
@@ -250,15 +250,6 @@ impl RedisTokens {
             .await
             .map_err(|ls_redis::Unavailable| StoreError::Unavailable)
     }
-}
-
-fn hex(b: &[u8]) -> String {
-    use std::fmt::Write as _;
-    b.iter()
-        .fold(String::with_capacity(b.len() * 2), |mut s, x| {
-            let _ = write!(s, "{x:02x}");
-            s
-        })
 }
 
 fn entry_key(id: &str) -> String {

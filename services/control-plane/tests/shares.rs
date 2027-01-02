@@ -3,6 +3,8 @@
 
 mod common;
 
+use common::mcp::RowAccess;
+use common::people::{World, new_org};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -10,17 +12,11 @@ use axum::http::StatusCode;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD};
 use common::entities;
-use common::people::World;
-use ls_control_plane::auth::{OrgRole, ServiceToken};
+use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::db::sql;
-use ls_control_plane::project_access::{
-    AccessFuture, Caller, ProjectAccessSource, ProjectRole, ProjectScope,
-};
 use ls_control_plane::share_rewrap::{RewrapError, RewrapFuture, ShareRewrap};
 use secrecy::SecretString;
 use serde_json::{Value, json};
-use sqlx_postgres::PgConnection;
-use std::collections::BTreeMap;
 use uuid::Uuid;
 
 // Test-only token value.
@@ -51,53 +47,6 @@ impl ShareRewrap for FakeGateway {
     }
 }
 
-/// Project roles from `project_members` rows given to a person directly; owners and admins are admins everywhere.
-struct RowAccess;
-
-impl ProjectAccessSource for RowAccess {
-    fn scope<'a>(
-        &'a self,
-        c: &'a mut PgConnection,
-        caller: Caller,
-    ) -> AccessFuture<'a, ProjectScope> {
-        Box::pin(async move {
-            if caller.user.is_none()
-                || matches!(
-                    caller.org_role,
-                    None | Some(OrgRole::Owner | OrgRole::Admin)
-                )
-            {
-                return Ok(ProjectScope {
-                    everywhere: Some(ProjectRole::Admin),
-                    projects: BTreeMap::new(),
-                    only: None,
-                });
-            }
-            let rows: Vec<(Uuid, String)> =
-                sql::query_as("SELECT project_id, role FROM project_members WHERE user_id = $1")
-                    .bind(caller.user)
-                    .fetch_all(c)
-                    .await?;
-            let projects = rows
-                .into_iter()
-                .map(|(p, r)| {
-                    let role = match r.as_str() {
-                        "admin" => ProjectRole::Admin,
-                        "developer" => ProjectRole::Developer,
-                        _ => ProjectRole::Viewer,
-                    };
-                    (p, role)
-                })
-                .collect();
-            Ok(ProjectScope {
-                everywhere: None,
-                projects,
-                only: None,
-            })
-        })
-    }
-}
-
 struct Setup {
     w: World,
     gw: Arc<FakeGateway>,
@@ -108,15 +57,6 @@ struct Setup {
     prod: Uuid,
     secret: Uuid,
     prod_secret: Uuid,
-}
-
-async fn new_org(w: &World, name: &str) -> Uuid {
-    let r = w
-        .anonymous()
-        .post("/v1/orgs", json!({ "name": name }))
-        .await;
-    w.internal_id(r.expect(StatusCode::CREATED).body["id"].as_str().unwrap())
-        .await
 }
 
 async fn setup(name: &str) -> Setup {

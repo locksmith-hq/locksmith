@@ -1,6 +1,7 @@
 //! Daemon client: connection (with on-demand start), `smith session|status|revoke|lock|daemon`,
 //! and the `smith run` path that goes through the daemon.
 
+use crate::fail_with;
 use crate::input::{self, Opts};
 use crate::util::{answer, sh};
 use crate::{Fail, binding, run_cmd};
@@ -11,10 +12,6 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-
-fn fail(c: ExitCode, m: impl Into<String>) -> Fail {
-    Fail(c, m.into())
-}
 
 /// Run `c` in its own process group so it outlives the terminal (and its Ctrl-C). Windows: a
 /// new process group without a console.
@@ -50,7 +47,7 @@ fn sibling(name: &str) -> Result<PathBuf, Fail> {
         .and_then(|p| Some(p.parent()?.join(name)))
         .filter(|p| p.is_file())
         .ok_or_else(|| {
-            fail(
+            fail_with(
                 ExitCode::Failure,
                 format!("cannot find {name} next to smith"),
             )
@@ -62,7 +59,7 @@ pub fn connect(start: bool) -> Result<Client, Fail> {
     let e = match Client::connect_default() {
         Ok(c) => return Ok(c),
         Err(e) if !start => {
-            return Err(fail(
+            return Err(fail_with(
                 ExitCode::Failure,
                 format!("locksmithd is not running ({e})"),
             ));
@@ -70,7 +67,7 @@ pub fn connect(start: bool) -> Result<Client, Fail> {
         Err(e) => e,
     };
     let exe = sibling("locksmithd").map_err(|_| {
-        fail(
+        fail_with(
             ExitCode::Failure,
             format!("locksmithd is not running ({e})"),
         )
@@ -86,7 +83,7 @@ pub fn connect(start: bool) -> Result<Client, Fail> {
     );
     let mut child = detach(&mut daemon)
         .spawn()
-        .map_err(|e| fail(ExitCode::Failure, format!("cannot start locksmithd: {e}")))?;
+        .map_err(|e| fail_with(ExitCode::Failure, format!("cannot start locksmithd: {e}")))?;
     let t = Instant::now();
     let mut exited = None;
     loop {
@@ -100,7 +97,7 @@ pub fn connect(start: bool) -> Result<Client, Fail> {
         let gave_up = exited.is_some_and(|e| e.elapsed() > Duration::from_millis(500));
         if gave_up || t.elapsed() > Duration::from_secs(3) {
             let why = log.as_ref().and_then(|(p, _)| last_line(p));
-            return Err(fail(
+            return Err(fail_with(
                 ExitCode::Failure,
                 match why {
                     Some(w) => format!("locksmithd did not start: {w}"),
@@ -135,9 +132,9 @@ fn last_line(log: &Path) -> Option<String> {
 /// One request; daemon errors become `Fail` with the matching exit code.
 pub fn call(c: &mut Client, req: &Request) -> Result<Response, Fail> {
     match c.call(req) {
-        Ok(Response::Error { code, message }) => Err(fail(exit_of(code), message)),
+        Ok(Response::Error { code, message }) => Err(fail_with(exit_of(code), message)),
         Ok(r) => Ok(r),
-        Err(e) => Err(fail(ExitCode::Failure, format!("locksmithd: {e}"))),
+        Err(e) => Err(fail_with(ExitCode::Failure, format!("locksmithd: {e}"))),
     }
 }
 
@@ -205,7 +202,7 @@ pub fn session(o: &Opts, cmd: SessionCmd) -> Result<ExitCode, Fail> {
         binding: binding::bound()?.map(|(_, bytes)| bytes),
     };
     let Response::Session { id, .. } = call(&mut c, &req)? else {
-        return Err(fail(ExitCode::Failure, "unexpected daemon reply"));
+        return Err(fail_with(ExitCode::Failure, "unexpected daemon reply"));
     };
     let code = match Command::new(&a.cmd[0])
         .args(&a.cmd[1..])
@@ -305,10 +302,10 @@ pub fn revoke(json: bool, id: Option<String>) -> Result<ExitCode, Fail> {
         return Ok(ExitCode::Ok);
     };
     let Response::Revoked { count } = call(&mut c, &Request::Revoke { id: id.clone() })? else {
-        return Err(fail(ExitCode::Failure, "unexpected daemon reply"));
+        return Err(fail_with(ExitCode::Failure, "unexpected daemon reply"));
     };
     if id.is_some() && count == 0 {
-        return Err(fail(ExitCode::NotFound, "no such active session"));
+        return Err(fail_with(ExitCode::NotFound, "no such active session"));
     }
     answer(
         json,
@@ -399,7 +396,7 @@ pub fn run_leased(
     };
     drop(pw);
     let Response::Session { .. } = call(&mut c, &req)? else {
-        return Err(fail(ExitCode::Failure, "unexpected daemon reply"));
+        return Err(fail_with(ExitCode::Failure, "unexpected daemon reply"));
     };
     let code = run_spec_code(Some(project), Some(env), keys, all_keys, cmd, None, aws);
     let _ = c.call(&Request::SessionEnd);
@@ -430,7 +427,7 @@ fn run_spec_code(
     aws: Option<(String, bool)>,
 ) -> Result<i32, Fail> {
     let cwd = std::env::current_dir()
-        .map_err(|e| fail(ExitCode::Failure, format!("no current dir: {e}")))?;
+        .map_err(|e| fail_with(ExitCode::Failure, format!("no current dir: {e}")))?;
     let spec = RunSpec {
         project,
         env,
@@ -448,21 +445,21 @@ fn run_spec_code(
         aws: aws.map(|a| a.0),
     };
     let mut c = connect(false).map_err(|Fail(_, m)| {
-        fail(
+        fail_with(
             ExitCode::Locked,
             format!("{m}; start a session with `smith session start`"),
         )
     })?;
     c.send(&Request::Run(spec))
-        .map_err(|e| fail(ExitCode::Locked, format!("locksmithd: {e}")))?;
+        .map_err(|e| fail_with(ExitCode::Locked, format!("locksmithd: {e}")))?;
     // If the daemon already refused, the error reply is still readable below.
     if let Err(e) = pass_stdio(&c) {
         // The daemon may already have refused the request: prefer its reply if one is there.
         let _ = Transport::set_read_timeout(&c.stream, Some(Duration::from_secs(2)));
         if let Ok(Response::Error { code, message }) = c.recv() {
-            return Err(fail(exit_of(code), message));
+            return Err(fail_with(exit_of(code), message));
         }
-        return Err(fail(
+        return Err(fail_with(
             ExitCode::Failure,
             format!("cannot pass stdio to locksmithd: {e}"),
         ));
@@ -472,9 +469,9 @@ fn run_spec_code(
         match c.recv() {
             Ok(Response::RunStarted { .. }) => {}
             Ok(Response::RunExited { code }) => return Ok(code),
-            Ok(Response::Error { code, message }) => return Err(fail(exit_of(code), message)),
-            Ok(_) => return Err(fail(ExitCode::Failure, "unexpected daemon reply")),
-            Err(e) => return Err(fail(ExitCode::Locked, format!("lost locksmithd: {e}"))),
+            Ok(Response::Error { code, message }) => return Err(fail_with(exit_of(code), message)),
+            Ok(_) => return Err(fail_with(ExitCode::Failure, "unexpected daemon reply")),
+            Err(e) => return Err(fail_with(ExitCode::Locked, format!("lost locksmithd: {e}"))),
         }
     }
 }
@@ -499,7 +496,7 @@ fn pass_stdio(c: &Client) -> std::io::Result<()> {
 #[cfg(unix)]
 fn forward_signal_frames(c: &Client) -> Result<(), Fail> {
     let mut tx =
-        Transport::try_clone(&c.stream).map_err(|e| fail(ExitCode::Failure, e.to_string()))?;
+        Transport::try_clone(&c.stream).map_err(|e| fail_with(ExitCode::Failure, e.to_string()))?;
     if let Ok(mut sigs) = signal_hook::iterator::Signals::new([
         signal_hook::consts::SIGINT,
         signal_hook::consts::SIGTERM,
@@ -575,8 +572,9 @@ pub fn daemon(json: bool, cmd: DaemonCmd) -> Result<ExitCode, Fail> {
     match cmd {
         DaemonCmd::Install => {
             let bin = sibling("locksmithd")?;
-            let io =
-                |e: std::io::Error| fail(ExitCode::Failure, format!("{}: {e}", path.display()));
+            let io = |e: std::io::Error| {
+                fail_with(ExitCode::Failure, format!("{}: {e}", path.display()))
+            };
             std::fs::create_dir_all(path.parent().expect("has parent")).map_err(io)?;
             std::fs::write(
                 &path,
@@ -626,7 +624,7 @@ pub fn daemon(json: bool, cmd: DaemonCmd) -> Result<ExitCode, Fail> {
                     json!({ "running": true, "version": version, "socket": socket }),
                 );
             }
-            _ => return Err(fail(ExitCode::Failure, "not running")),
+            _ => return Err(fail_with(ExitCode::Failure, "not running")),
         },
     }
     Ok(ExitCode::Ok)

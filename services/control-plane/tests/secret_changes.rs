@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+use common::mcp::RowAccess;
 use std::sync::Arc;
 
 use axum::http::StatusCode;
@@ -16,12 +16,9 @@ use ls_control_plane::app::AppState;
 use ls_control_plane::audit;
 use ls_control_plane::auth::{OrgBinding, OrgRole};
 use ls_control_plane::authz::roles::Held;
-use ls_control_plane::db::sql::{self, PgConnection};
+use ls_control_plane::db::sql::{self};
 use ls_control_plane::notify::fanout;
 use ls_control_plane::problem::ApiError;
-use ls_control_plane::project_access::{
-    AccessFuture, Caller, ProjectAccessSource, ProjectRole, ProjectScope,
-};
 use ls_control_plane::seal_keys::{ProvisionedSealKey, SealKeyFuture, SealKeySource};
 use ls_control_plane::secret_changes::{self, Closing};
 use serde_json::{Value, json};
@@ -39,53 +36,6 @@ impl SealKeySource for FakeCore {
                 wrap_key_id: "gateway:v1".to_owned(),
                 signature: vec![9; 64 + 3309],
                 signing_key_id: "seal-sign:0102030405060708".to_owned(),
-            })
-        })
-    }
-}
-
-/// Project roles from `project_members` rows given to a person directly; owners and admins are admins everywhere.
-struct RowAccess;
-
-impl ProjectAccessSource for RowAccess {
-    fn scope<'a>(
-        &'a self,
-        c: &'a mut PgConnection,
-        caller: Caller,
-    ) -> AccessFuture<'a, ProjectScope> {
-        Box::pin(async move {
-            if caller.user.is_none()
-                || matches!(
-                    caller.org_role,
-                    None | Some(OrgRole::Owner | OrgRole::Admin)
-                )
-            {
-                return Ok(ProjectScope {
-                    everywhere: Some(ProjectRole::Admin),
-                    projects: BTreeMap::new(),
-                    only: None,
-                });
-            }
-            let rows: Vec<(Uuid, String)> =
-                sql::query_as("SELECT project_id, role FROM project_members WHERE user_id = $1")
-                    .bind(caller.user)
-                    .fetch_all(c)
-                    .await?;
-            let projects = rows
-                .into_iter()
-                .map(|(p, r)| {
-                    let role = match r.as_str() {
-                        "admin" => ProjectRole::Admin,
-                        "developer" => ProjectRole::Developer,
-                        _ => ProjectRole::Viewer,
-                    };
-                    (p, role)
-                })
-                .collect();
-            Ok(ProjectScope {
-                everywhere: None,
-                projects,
-                only: None,
             })
         })
     }

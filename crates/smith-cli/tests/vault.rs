@@ -10,9 +10,6 @@ use std::process::{Child, Output};
 mod common;
 use common::*;
 
-fn s(b: &[u8]) -> String {
-    String::from_utf8_lossy(b).into_owned()
-}
 fn json(o: &Output) -> serde_json::Value {
     serde_json::from_slice(&o.stdout).unwrap_or_else(|_| panic!("not json: {}", s(&o.stdout)))
 }

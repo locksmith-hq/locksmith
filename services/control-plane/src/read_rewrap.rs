@@ -14,13 +14,13 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
-use reqwest::{StatusCode, Url};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::share_rewrap::{LINK_WRAP_LEN, ORG_HEADER, RewrapError};
+use crate::peer::Peer;
+use crate::share_rewrap::{LINK_WRAP_LEN, RewrapError};
 
 /// Most secrets one read gives.
 pub const MAX_READ: usize = 100;
@@ -105,71 +105,12 @@ pub fn parse(body: &[u8], items: &[ReadVersion]) -> Result<Vec<Vec<u8>>, RewrapE
 }
 
 /// Asks the gateway over HTTP. No `Debug`/`Clone`: it holds the service token.
-pub struct GatewayReadRewrap {
-    client: reqwest::Client,
-    base: Url,
-    token: SecretString,
-}
+pub struct GatewayReadRewrap(Peer);
 
 impl GatewayReadRewrap {
     /// `url` is the gateway's base URL (`LOCKSMITH_GATEWAY_URL`); `token` the gateway service token.
     pub fn new(url: &str, token: &SecretString) -> Result<Self, RewrapError> {
-        let client = ls_http::builder()
-            .map_err(|_| RewrapError::Setup)?
-            .connect_timeout(Duration::from_secs(3))
-            .timeout(Duration::from_secs(20))
-            .build()
-            .map_err(|_| RewrapError::Setup)?;
-        let mut base = Url::parse(url).map_err(|_| RewrapError::Setup)?;
-        base.path_segments_mut()
-            .map_err(|_| RewrapError::Setup)?
-            .pop_if_empty()
-            .extend(["internal", "v1"]);
-        Ok(Self {
-            client,
-            base,
-            token: SecretString::from(token.expose_secret().to_owned()),
-        })
-    }
-
-    /// `call` names the request in telemetry.
-    async fn ask(
-        &self,
-        call: &'static str,
-        path: &[&str],
-        org_id: Uuid,
-        body: &impl Serialize,
-        items: &[ReadVersion],
-    ) -> Result<Vec<Vec<u8>>, RewrapError> {
-        let unanswered = |e: reqwest::Error| {
-            ls_service::telemetry::call_unanswered("gateway", call, ls_http::error_type(&e));
-            RewrapError::Unavailable
-        };
-        let mut url = self.base.clone();
-        url.path_segments_mut()
-            .map_err(|()| RewrapError::Setup)?
-            .extend(path);
-        let mut resp = self
-            .client
-            .post(url)
-            .bearer_auth(self.token.expose_secret())
-            .header(ORG_HEADER, org_id.to_string())
-            .json(body)
-            .send()
-            .await
-            .map_err(unanswered)?;
-        if resp.status() != StatusCode::OK {
-            ls_service::telemetry::call_refused("gateway", call, resp.status().as_u16());
-            return Err(RewrapError::Unavailable);
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = resp.chunk().await.map_err(unanswered)? {
-            if body.len() + chunk.len() > MAX_ANSWER {
-                return Err(RewrapError::Malformed);
-            }
-            body.extend_from_slice(&chunk);
-        }
-        parse(&body, items)
+        Ok(Self(Peer::gateway(url, token, Duration::from_secs(20))?))
     }
 }
 
@@ -182,8 +123,8 @@ impl ReadRewrap for GatewayReadRewrap {
                 items: &ask.items,
             };
             let path = ["service-account-reads", "rewrap"];
-            self.ask("read_rewrap", &path, ask.org_id, &body, &ask.items)
-                .await
+            let call = self.0.post("read_rewrap", &path)?.org(ask.org_id);
+            parse(&call.json(&body).ok(MAX_ANSWER).await?, &ask.items)
         })
     }
 
@@ -194,11 +135,10 @@ impl ReadRewrap for GatewayReadRewrap {
         items: Vec<ReadVersion>,
     ) -> RewrapFuture<'_> {
         Box::pin(async move {
-            let id = export.to_string();
-            let path = ["workspace-exports", id.as_str(), "rewrap"];
+            let path = ["workspace-exports", &export.to_string(), "rewrap"];
+            let call = self.0.post("export_rewrap", &path)?.org(org_id);
             let body = WireExport { items: &items };
-            self.ask("export_rewrap", &path, org_id, &body, &items)
-                .await
+            parse(&call.json(&body).ok(MAX_ANSWER).await?, &items)
         })
     }
 }
@@ -206,6 +146,7 @@ impl ReadRewrap for GatewayReadRewrap {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::share_rewrap::ORG_HEADER;
     use wiremock::matchers::{body_partial_json, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 

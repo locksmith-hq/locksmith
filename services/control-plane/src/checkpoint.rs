@@ -19,14 +19,14 @@
 //! outcome only. Nothing here handles a secret value: the message and signature are public, and
 //! the OpenBao token stays inside [`ls_envelope::TransitSigner`].
 
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ls_audit::CheckpointBody;
-use ls_audit::hybrid::MlDsaCheckpointKey;
-use ls_envelope::{BaoToken, TransitSigner, WrapError};
+pub use ls_audit::signer::{
+    CheckpointPublicKey, CheckpointSigner, HybridSigner, SignFuture, Signed, ml_dsa_key,
+};
+use ls_envelope::WrapError;
 use secrecy::{ExposeSecret, SecretString};
 use time::OffsetDateTime;
 use tracing::Instrument;
@@ -74,111 +74,15 @@ impl Default for Schedule {
     }
 }
 
-/// A checkpoint signature and the key that made it (`<transit key>:<version>`, or for a hybrid
-/// key `<transit key>:<version>+ml-dsa-65:<id>`; the `audit_checkpoints.key_id` column).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Signed {
-    pub key_id: String,
-    /// Ed25519 (64 bytes), or Ed25519 then ML-DSA-65 (3373 bytes).
-    pub signature: Vec<u8>,
-}
-
-/// The future [`CheckpointSigner::sign`] returns.
-pub type SignFuture<'a> = Pin<Box<dyn Future<Output = Result<Signed, WrapError>> + Send + 'a>>;
-
-/// A checkpoint verifying key, as a verifier pins it: the key id the checkpoints name and the
-/// public key (Ed25519, 32 bytes, or Ed25519 then ML-DSA-65, 1984 bytes; `ls_audit::hybrid`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CheckpointPublicKey {
-    pub key_id: String,
-    pub public_key: Vec<u8>,
-}
-
-/// Signs checkpoint messages (Ed25519, or hybrid). Object-safe so the job holds `Arc<dyn ...>`.
-pub trait CheckpointSigner: Send + Sync {
-    fn sign<'a>(&'a self, message: &'a [u8]) -> SignFuture<'a>;
-
-    /// The key it signs with, when it knows it without signing: a local key does; an OpenBao
-    /// transit key's id carries a version only the KMS knows, so the operator pins that one.
-    fn public_key(&self) -> Option<CheckpointPublicKey> {
-        None
-    }
-}
-
-impl CheckpointSigner for TransitSigner {
-    fn sign<'a>(&'a self, message: &'a [u8]) -> SignFuture<'a> {
-        Box::pin(async move {
-            let s = TransitSigner::sign(self, message).await?;
-            if s.signature.len() != ls_audit::hybrid::ED25519_SIGNATURE_LEN {
-                return Err(WrapError::BadResponse);
-            }
-            let signature = s.signature;
-            Ok(Signed {
-                key_id: format!("{}:{}", self.key(), s.key_version),
-                signature,
-            })
-        })
-    }
-}
-
-/// Post-quantum checkpoints: the KMS signs with Ed25519, then this adds ML-DSA-65 over the same
-/// message (`ls_audit::hybrid`). The key id names both keys.
-pub struct HybridSigner {
-    ed25519: Arc<dyn CheckpointSigner>,
-    ml_dsa: MlDsaCheckpointKey,
-}
-
-impl HybridSigner {
-    pub fn new(ed25519: Arc<dyn CheckpointSigner>, ml_dsa: MlDsaCheckpointKey) -> Self {
-        Self { ed25519, ml_dsa }
-    }
-}
-
-impl CheckpointSigner for HybridSigner {
-    fn sign<'a>(&'a self, message: &'a [u8]) -> SignFuture<'a> {
-        Box::pin(async move {
-            let ed = self.ed25519.sign(message).await?;
-            let (key_id, signature) = self.ml_dsa.combine(&ed.key_id, &ed.signature, message);
-            Ok(Signed { key_id, signature })
-        })
-    }
-
-    fn public_key(&self) -> Option<CheckpointPublicKey> {
-        let ed = self.ed25519.public_key()?;
-        let mut public_key = ed.public_key;
-        public_key.extend_from_slice(self.ml_dsa.verifying_key());
-        Some(CheckpointPublicKey {
-            key_id: ls_audit::hybrid::hybrid_key_id(&ed.key_id, self.ml_dsa.verifying_key()),
-            public_key,
-        })
-    }
-}
-
-/// The ML-DSA-65 seed: 32 bytes, standard base64. Errors say nothing about the value.
-pub fn ml_dsa_key(seed: &SecretString) -> Result<MlDsaCheckpointKey, WrapError> {
-    use base64::Engine as _;
-    let bytes = Zeroizing::new(
-        base64::engine::general_purpose::STANDARD
-            .decode(seed.expose_secret().trim())
-            .map_err(|_| WrapError::InvalidConfig)?,
-    );
-    let seed = Zeroizing::new(
-        <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| WrapError::InvalidConfig)?,
-    );
-    Ok(MlDsaCheckpointKey::from_seed(seed))
-}
-
 /// Build the checkpoint signer from configuration: OpenBao transit Ed25519, made hybrid with
-/// ML-DSA-65 when the seed is set. The token is copied once into [`BaoToken`] (zeroized on
-/// drop). Errors carry no address, token or seed.
+/// ML-DSA-65 when the seed is set. Errors carry no address, token or seed.
 pub fn openbao(config: &CheckpointKmsConfig) -> Result<Arc<dyn CheckpointSigner>, WrapError> {
-    let token = BaoToken::new(config.token.expose_secret().to_owned());
-    let ed25519: Arc<dyn CheckpointSigner> =
-        Arc::new(TransitSigner::new(&config.addr, &config.key, token)?);
-    Ok(match &config.ml_dsa_seed {
-        None => ed25519,
-        Some(seed) => Arc::new(HybridSigner::new(ed25519, ml_dsa_key(seed)?)),
-    })
+    ls_audit::signer::transit(
+        &config.addr,
+        &config.key,
+        &config.token,
+        config.ml_dsa_seed.as_ref(),
+    )
 }
 
 /// Ed25519 checkpoint signing with a local key (self-hosted, decision SH-1). The key id is
@@ -192,13 +96,7 @@ impl LocalSigner {
     pub fn from_seed(seed: Zeroizing<[u8; 32]>) -> Self {
         let key = ed25519_dalek::SigningKey::from_bytes(&seed);
         let vk = key.verifying_key().to_bytes();
-        let key_id = format!(
-            "local-checkpoint:{}",
-            vk[..8]
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>()
-        );
+        let key_id = format!("local-checkpoint:{}", hex::encode(&vk[..8]));
         Self { key, key_id }
     }
 

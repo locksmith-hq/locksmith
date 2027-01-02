@@ -13,13 +13,13 @@
 //! Skips (passes with a note) when `aws` or Floci is missing; `E2E_REQUIRE_AWS=1` makes either a
 //! failure. All credentials are Floci fakes and are never printed.
 
+use ls_e2e::{api, bin, cp, files, floci, id_of, uniq};
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use ls_e2e::{api, floci, root, uniq};
-use reqwest::{Client, StatusCode};
+use reqwest::Client;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 
@@ -31,25 +31,6 @@ const REGION: &str = "us-east-1";
 const BASE_KEY_ID: &str = "AKIALOCKSMITHSMOKE01";
 const BASE_SECRET: &str = "locksmith-smoke-fake-base-secret-not-real-9Zq";
 
-async fn cp(c: &Client, path: &str, org: Option<&str>, body: Value) -> Value {
-    let mut req = c.post(format!("{}{path}", api())).json(&body);
-    if let Some(o) = org {
-        req = req.header("X-Locksmith-Dev-Org", o);
-    }
-    let r = req
-        .send()
-        .await
-        .expect("reach locksmith-api (is `just api` running?)");
-    let status = r.status();
-    let v: Value = r.json().await.unwrap_or(Value::Null);
-    assert_eq!(status, StatusCode::CREATED, "POST {path}");
-    v
-}
-
-fn id_of(v: &Value) -> String {
-    v["id"].as_str().unwrap().to_owned()
-}
-
 struct Gateway {
     child: Child,
     base: String,
@@ -60,10 +41,6 @@ impl Drop for Gateway {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
-}
-
-fn bin(name: &str, var: &str) -> String {
-    env::var(var).unwrap_or_else(|_| format!("{}/target/debug/{name}", root()))
 }
 
 async fn start_gateway(c: &Client, bindings: &str, sts: &str) -> Gateway {
@@ -127,20 +104,6 @@ fn agent_cmd(program: &str, home: &Path, gw: &str) -> Command {
         }
     }
     c
-}
-
-/// Every file under `dir`, recursively.
-fn files(dir: &Path, out: &mut Vec<PathBuf>) {
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                files(&p, out);
-            } else {
-                out.push(p);
-            }
-        }
-    }
 }
 
 async fn floci_up(c: &Client) -> bool {

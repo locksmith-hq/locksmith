@@ -8,12 +8,13 @@ mod common;
 use axum::http::StatusCode;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use common::people::World;
+use common::http::form;
+use common::people::{World, id};
 use ls_control_plane::agent_token::AgentTokenSigner;
 use ls_control_plane::app::{AgentOAuth, AppState};
 use ls_control_plane::auth::ServiceToken;
 use secrecy::SecretString;
-use serde_json::{Value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -27,10 +28,6 @@ fn configure(s: AppState) -> AppState {
     s.with_agent_signer(signer)
         .with_agent_oauth(AgentOAuth::new(CONSOLE, None))
         .with_service_token(ServiceToken::new(SecretString::from(GATEWAY_TOKEN)))
-}
-
-fn id(v: &Value) -> Uuid {
-    v["id"].as_str().unwrap().parse().unwrap()
 }
 
 /// A workspace olga owns with bob as a member, one project with a development and a production
@@ -719,12 +716,6 @@ async fn approve(t: &Team, who: &str) -> (String, String, String, Uuid) {
         .1
         .into_owned();
     (client_id, code, verifier, id(&approved["agent"]))
-}
-
-fn form(pairs: &[(&str, &str)]) -> String {
-    url::form_urlencoded::Serializer::new(String::new())
-        .extend_pairs(pairs)
-        .finish()
 }
 
 /// The token endpoint's answer to exchanging an approved client's code.

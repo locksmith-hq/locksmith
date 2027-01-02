@@ -39,6 +39,7 @@ use uuid::Uuid;
 
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{CreateErrors, InternalReadErrors, ListErrors, ReadErrors, WriteErrors};
+pub use super::visible_name as check_name;
 use super::{created, utc};
 use crate::app::AppState;
 use crate::audit::{self, AuthorityFacts};
@@ -78,7 +79,6 @@ const CRL_REFRESH_SECS: i64 = 86_400;
 const ISSUANCE_WINDOW_SECS: f64 = 60.0;
 /// Clock skew: a new certificate is valid from a minute ago.
 const BACKDATE_SECS: i64 = 60;
-const MAX_NAME_CHARS: usize = 100;
 /// The most intermediates an authority may allow below it (the table's own limit).
 pub const MAX_PATH_LEN: u8 = 10;
 const MAX_LIST: i64 = 500;
@@ -403,16 +403,6 @@ pub fn algorithm(input: Option<&str>) -> Result<Algorithm, ApiError> {
             )
         }),
     }
-}
-
-/// An authority's name: 1 to 100 characters, no control characters, trimmed.
-pub fn check_name(name: &str) -> Result<String, ApiError> {
-    let name = name.trim();
-    if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
-        return Err(ApiError::validation("`name` must be 1 to 100 characters"));
-    }
-    super::validate_visible("name", name)?;
-    Ok(name.to_owned())
 }
 
 fn days(n: u32) -> Duration {

@@ -12,10 +12,9 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::decrypt::testkit::{FakeKms, seal};
+use crate::decrypt::testkit::{FakeKms, TOKEN, seal};
 use crate::internal_hosts::InternalHosts;
 
-const TOKEN: &str = "test-only-gateway-service-token-0123456789";
 const ORG: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000d1);
 const SECRET: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000d2);
 const OTHER: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000d3);

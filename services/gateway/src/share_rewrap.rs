@@ -15,7 +15,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use base64::Engine as _;
@@ -27,6 +27,7 @@ use uuid::Uuid;
 use crate::decrypt::{
     ControlPlane, DecryptError, Internal, MaterialError, MaterialSource, Unwrapper, open_data_key,
 };
+use crate::internal_route::{InternalOrg, internal_route};
 
 /// The route, relative to the gateway's root.
 pub const PATH: &str = "/internal/v1/shares/{share_id}/rewrap";
@@ -57,6 +58,8 @@ struct Rewrapped {
     wrapped_dek: String,
 }
 
+internal_route!(RewrapState);
+
 pub fn router(state: RewrapState) -> Router {
     Router::new().route(PATH, post(rewrap)).with_state(state)
 }
@@ -64,15 +67,8 @@ pub fn router(state: RewrapState) -> Router {
 async fn rewrap(
     State(state): State<RewrapState>,
     Path(share_id): Path<Uuid>,
-    headers: HeaderMap,
+    InternalOrg(org): InternalOrg,
 ) -> Response {
-    let org = match state
-        .control_plane
-        .admit_internal(state.fixed_org, &headers)
-    {
-        Ok(org) => org,
-        Err(status) => return status.into_response(),
-    };
     match seal_for_link(&state, org, share_id).await {
         Ok(wrapped) => {
             tracing::info!(org_id = %org, share_id = %share_id, "share data key sealed to its link");
@@ -87,6 +83,18 @@ async fn rewrap(
             status.into_response()
         }
     }
+}
+
+/// A public key a data key may be sealed to: only an X-Wing key, which is post-quantum like every new seal key.
+pub(crate) fn x_wing(key: &[u8]) -> Option<SealPublicKey> {
+    SealPublicKey::from_bytes(key)
+        .ok()
+        .filter(|k| k.kind() == SealKeyKind::XWing)
+}
+
+/// The same, from the base64 the control plane answers.
+pub(crate) fn x_wing_key(encoded: &str) -> Option<SealPublicKey> {
+    x_wing(&B64.decode(encoded).ok()?)
 }
 
 async fn seal_for_link(
@@ -106,13 +114,7 @@ async fn seal_for_link(
             _ => StatusCode::BAD_GATEWAY,
         })?;
     let target: Target = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_GATEWAY)?;
-    // Only an X-Wing key: a link made now is post-quantum like every new seal key.
-    let public = B64
-        .decode(target.link_public_key.as_bytes())
-        .ok()
-        .and_then(|b| SealPublicKey::from_bytes(&b).ok())
-        .filter(|k| k.kind() == SealKeyKind::XWing)
-        .ok_or(StatusCode::BAD_GATEWAY)?;
+    let public = x_wing_key(&target.link_public_key).ok_or(StatusCode::BAD_GATEWAY)?;
     if target.share_id != share_id || target.version == 0 {
         return Err(StatusCode::BAD_GATEWAY);
     }
@@ -147,17 +149,14 @@ async fn seal_for_link(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decrypt::testkit;
+    use crate::decrypt::testkit::{self, TOKEN};
     use axum::body::Body;
     use axum::http::Request;
     use ls_envelope::{SecretKey32, open_share};
-    use secrecy::SecretString;
     use tower::ServiceExt;
-    use url::Url;
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    const TOKEN: &str = "test-only-gateway-service-token-0123456789";
     const ORG: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000a1);
     const SECRET: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000b2);
     const SHARE: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000c3);
@@ -177,25 +176,11 @@ mod tests {
             })))
             .mount(server)
             .await;
-        Mock::given(method("GET"))
-            .and(path(format!(
-                "/internal/v1/secrets/{SECRET}/versions/3/material"
-            )))
-            .respond_with(ResponseTemplate::new(200).set_body_json(sealed.json(SECRET, 3)))
-            .mount(server)
-            .await;
-        let cp = ControlPlane::new(
-            Url::parse(&server.uri()).unwrap(),
-            Uuid::nil(),
-            SecretString::from(TOKEN),
-        )
-        .unwrap();
+        testkit::mount_material(server, &sealed, SECRET, 3).await;
+        let cp = testkit::control_plane(&server.uri());
         let router = router(RewrapState {
-            control_plane: Arc::new(cp),
-            unwrapper: Arc::new(testkit::FakeKms {
-                dek: Some(sealed.dek),
-                calls: Default::default(),
-            }),
+            control_plane: cp,
+            unwrapper: Arc::new(testkit::FakeKms::opening(&sealed)),
             fixed_org,
         });
         (router, sealed)

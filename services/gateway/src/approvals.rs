@@ -769,7 +769,7 @@ pub fn limit_sha256(kind: &str, says: impl Serialize) -> String {
 }
 
 fn hex(h: Sha256) -> String {
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    ls_proxy::aws::sigv4::hex(&h.finalize())
 }
 
 /// SHA-256 of what a call acts on: its method, origin and path as sent. An approval for a while covers the calls with

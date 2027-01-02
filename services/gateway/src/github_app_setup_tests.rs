@@ -1,13 +1,11 @@
 use super::*;
+use crate::decrypt::testkit::{self, TOKEN};
 use axum::body::Body;
 use axum::http::Request;
-use secrecy::SecretString;
 use tower::ServiceExt;
-use uuid::Uuid;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const TOKEN: &str = "test-only-gateway-service-token-0123456789";
 const PUBLIC: &str = "https://gw.example.test";
 const CONSOLE: &str = "https://console.example.test";
 const BINDING: &str = "binding-handed-to-the-admins-console";
@@ -45,14 +43,7 @@ fn world(github: &MockServer, file: bool, env_app: bool) -> World {
     let setup = Setup::new(file.then(|| path.clone()), env_app).at(base.clone(), base);
     let http =
         crate::http_client::build(Duration::from_secs(2), Duration::from_secs(5), None).unwrap();
-    let control_plane = Arc::new(
-        ControlPlane::new(
-            Url::parse("http://127.0.0.1:9").unwrap(),
-            Uuid::nil(),
-            SecretString::from(TOKEN),
-        )
-        .unwrap(),
-    );
+    let control_plane = testkit::control_plane("http://127.0.0.1:9");
     let router = router(SetupState {
         control_plane,
         apps: apps.clone(),

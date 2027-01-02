@@ -22,6 +22,7 @@ use serde_json::json;
 use zeroize::Zeroizing;
 
 use crate::Fail;
+use crate::fail;
 use crate::input;
 
 /// Environment variable holding the enrollment secret (alternative to stdin).
@@ -153,9 +154,9 @@ fn stdin_b64(what: &str) -> Result<Zeroizing<String>, Fail> {
     std::io::stdin()
         .take(KMS_MAX_INPUT + 1)
         .read_to_end(&mut raw)
-        .map_err(|_| fail(&format!("could not read the {what} from stdin")))?;
+        .map_err(|_| fail(format!("could not read the {what} from stdin")))?;
     if raw.len() as u64 > KMS_MAX_INPUT {
-        return Err(fail(&format!("the {what} must be at most 64 KiB")));
+        return Err(fail(format!("the {what} must be at most 64 KiB")));
     }
     Ok(Zeroizing::new(
         base64::engine::general_purpose::STANDARD.encode(raw.as_slice()),
@@ -243,10 +244,6 @@ impl From<ls_connector::Error> for Fail {
         };
         Fail(code, e.message)
     }
-}
-
-fn fail(msg: &str) -> Fail {
-    Fail(ExitCode::Failure, msg.to_owned())
 }
 
 fn enrollment_secret() -> Result<SecretString, Fail> {

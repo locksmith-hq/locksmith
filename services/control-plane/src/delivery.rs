@@ -12,12 +12,11 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use reqwest::{StatusCode, Url};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::share_rewrap::ORG_HEADER;
+use crate::peer::{Peer, PeerError};
 
 /// Largest answer read from the gateway.
 const MAX_ANSWER: usize = 4 * 1024;
@@ -92,105 +91,54 @@ pub fn parse(body: &[u8], delivery_id: Uuid) -> Delivered {
 }
 
 /// Asks the gateway over HTTP. No `Debug`/`Clone`: it holds the service token.
-pub struct GatewayDeliverer {
-    client: reqwest::Client,
-    base: Url,
-    token: SecretString,
-}
+pub struct GatewayDeliverer(Peer);
 
 impl GatewayDeliverer {
     /// `url` is the gateway's base URL; `token` the gateway service token.
     pub fn new(url: &str, token: &SecretString) -> Result<Self, crate::sync_run::RunError> {
-        use crate::sync_run::RunError;
-        let client = ls_http::builder()
-            .map_err(|_| RunError::Setup)?
-            .connect_timeout(Duration::from_secs(3))
-            // The gateway gives the destination 10 s.
-            .timeout(Duration::from_secs(20))
-            .build()
-            .map_err(|_| RunError::Setup)?;
-        let base = Url::parse(url).map_err(|_| RunError::Setup)?;
-        Ok(Self {
-            client,
-            base,
-            token: SecretString::from(token.expose_secret().to_owned()),
-        })
+        // The gateway gives the destination 10 s.
+        Ok(Self(Peer::gateway(url, token, Duration::from_secs(20))?))
     }
 
-    fn url(&self, path: &[&str]) -> Option<Url> {
-        let mut url = self.base.clone();
-        url.path_segments_mut()
-            .ok()?
-            .pop_if_empty()
-            .extend(["internal", "v1"])
-            .extend(path);
-        Some(url)
+    async fn send(&self, d: Delivery) -> Result<Vec<u8>, PeerError> {
+        let path = ["deliveries", &d.delivery_id.to_string(), "send"];
+        let call = self.0.post("delivery_send", &path)?.org(d.org_id);
+        call.with(|r| {
+            d.headers
+                .into_iter()
+                .fold(r.body(d.body), |r, (k, v)| r.header(k, v))
+        })
+        .ok(MAX_ANSWER)
+        .await
     }
 }
 
 impl Deliverer for GatewayDeliverer {
     fn deliver(&self, d: Delivery) -> DeliverFuture<'_> {
         Box::pin(async move {
-            let unavailable = || Delivered::Failed("gateway_unavailable".into());
-            let id = d.delivery_id.to_string();
-            let Some(url) = self.url(&["deliveries", &id, "send"]) else {
-                return unavailable();
-            };
-            let mut call = self
-                .client
-                .post(url)
-                .bearer_auth(self.token.expose_secret())
-                .header(ORG_HEADER, d.org_id.to_string())
-                .body(d.body);
-            for (k, v) in d.headers {
-                call = call.header(k, v);
-            }
-            let Ok(mut resp) = call.send().await else {
-                return unavailable();
-            };
-            if resp.status() != StatusCode::OK {
-                return unavailable();
-            }
-            match read(&mut resp).await {
-                Ok(Some(body)) => parse(&body, d.delivery_id),
-                Ok(None) => Delivered::Failed("gateway_malformed".into()),
-                Err(_) => unavailable(),
+            let id = d.delivery_id;
+            match self.send(d).await {
+                Ok(body) => parse(&body, id),
+                Err(PeerError::Malformed) => Delivered::Failed("gateway_malformed".into()),
+                Err(_) => Delivered::Failed("gateway_unavailable".into()),
             }
         })
     }
 
     fn call<'a>(&'a self, org_id: Uuid, path: &'a [&'a str], within: Duration) -> CallFuture<'a> {
         Box::pin(async move {
-            let mut resp = self
-                .client
-                .post(self.url(path)?)
-                .timeout(within)
-                .bearer_auth(self.token.expose_secret())
-                .header(ORG_HEADER, org_id.to_string())
-                .send()
-                .await
-                .ok()?;
-            let body = read(&mut resp).await.ok()??;
-            Some((resp.status().as_u16(), body))
+            let call = self.0.post("private_route", path).ok()?.org(org_id);
+            let answer = call.with(|r| r.timeout(within)).send().await.ok()?;
+            let status = answer.status().as_u16();
+            Some((status, answer.read(MAX_ANSWER).await.ok()?))
         })
     }
-}
-
-/// The answer's body, or `None` when it is longer than any answer of ours.
-async fn read(resp: &mut reqwest::Response) -> reqwest::Result<Option<Vec<u8>>> {
-    let mut body = Vec::new();
-    while let Some(chunk) = resp.chunk().await? {
-        if body.len() + chunk.len() > MAX_ANSWER {
-            return Ok(None);
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(Some(body))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::share_rewrap::ORG_HEADER;
 
     const ID: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_000000000001);
 
@@ -241,14 +189,25 @@ mod tests {
         assert_eq!(gone.call(ID, &["things"], within).await, None);
     }
 
-    #[test]
-    fn the_url_names_the_delivery() {
-        let g = GatewayDeliverer::new("http://gw:8080/", &SecretString::from("t")).unwrap();
-        assert_eq!(
-            g.url(&["deliveries", &ID.to_string(), "send"])
+    #[tokio::test]
+    async fn asks_for_the_delivery() {
+        let asked = crate::peer::testing::asked(|url, token| async move {
+            let delivery = Delivery {
+                org_id: Uuid::from_u128(7),
+                delivery_id: ID,
+                body: Vec::new(),
+                headers: Vec::new(),
+            };
+            match GatewayDeliverer::new(&url, &token)
                 .unwrap()
-                .as_str(),
-            format!("http://gw:8080/internal/v1/deliveries/{ID}/send")
-        );
+                .deliver(delivery)
+                .await
+            {
+                Delivered::Status(status) => Ok(status),
+                Delivered::Failed(code) => Err(code),
+            }
+        })
+        .await;
+        assert_eq!(asked, format!("POST /internal/v1/deliveries/{ID}/send"));
     }
 }

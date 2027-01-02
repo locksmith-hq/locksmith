@@ -29,6 +29,7 @@ use serde_json::json;
 use zeroize::Zeroizing;
 
 use crate::Fail;
+use crate::{fail, usage};
 
 const KEYSTORE_SERVICE: &str = "locksmith-cli";
 const ACCESS_KEY: &str = "user-access-token";
@@ -47,14 +48,6 @@ const DEFAULT_CLIENT_ID: &str = "smith-cli";
 const MAX_SETTINGS: u64 = 64 * 1024;
 /// Upper bound on the whole sign-in even if the issuer allows longer.
 const MAX_WAIT: Duration = Duration::from_secs(600);
-
-fn fail(msg: &str) -> Fail {
-    Fail(ExitCode::Failure, msg.to_owned())
-}
-
-fn usage(msg: &str) -> Fail {
-    Fail(ExitCode::Usage, msg.to_owned())
-}
 
 /// Access and refresh token. No Debug, Display, Clone or Serialize: only `secrecy` types.
 pub struct TokenSet {
@@ -308,11 +301,11 @@ struct Endpoints {
 }
 
 fn unreachable(issuer: &str) -> Fail {
-    fail(&format!("could not reach the sign-in service at {issuer}"))
+    fail(format!("could not reach the sign-in service at {issuer}"))
 }
 
 fn unusable(issuer: &str) -> Fail {
-    fail(&format!(
+    fail(format!(
         "the sign-in service at {issuer} gave an answer smith could not read; check that it is the issuer address"
     ))
 }
@@ -426,7 +419,7 @@ pub fn sign_in(
     let issuer = cfg.issuer.as_str();
     let found = discover(&http, issuer)?;
     let device = found.device.ok_or_else(|| {
-        fail(&format!(
+        fail(format!(
             "the sign-in service at {issuer} does not offer the device sign-in smith uses"
         ))
     })?;
@@ -445,7 +438,7 @@ pub fn sign_in(
         .map_err(|e| {
             use oauth2::RequestTokenError as E;
             match e {
-                E::ServerResponse(_) => fail(&format!(
+                E::ServerResponse(_) => fail(format!(
                     "the sign-in service at {issuer} refused a device sign-in for client `{}`; check --client-id",
                     cfg.client_id
                 )),
@@ -475,12 +468,12 @@ pub fn sign_in(
                     }
                     oauth2::DeviceCodeErrorResponseType::Basic(T::InvalidClient)
                     | oauth2::DeviceCodeErrorResponseType::Basic(T::UnauthorizedClient) => {
-                        fail(&format!(
+                        fail(format!(
                             "client `{}` at {issuer} does not allow the device sign-in",
                             cfg.client_id
                         ))
                     }
-                    _ => fail(&format!(
+                    _ => fail(format!(
                         "the sign-in service at {issuer} refused the sign-in"
                     )),
                 },
@@ -503,7 +496,7 @@ pub fn server_settings(control_plane: &str) -> Result<Option<serde_json::Value>,
     Http::new()?
         .get_json(&format!("{control_plane}/config.json"))
         .map_err(|()| {
-            fail(&format!(
+            fail(format!(
                 "could not reach the Locksmith server at {control_plane}"
             ))
         })
@@ -518,7 +511,7 @@ fn issuer_from_server(control_plane: &str) -> Result<String, Fail> {
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .ok_or_else(|| {
-            fail(&format!(
+            fail(format!(
                 "the server at {control_plane} does not publish its sign-in service (no oidcIssuer in {control_plane}/config.json); give it with --issuer or SMITH_OIDC_ISSUER"
             ))
         })
@@ -545,7 +538,7 @@ fn config(
         }
     };
     let issuer = ls_connector::parse_endpoint(&issuer).map_err(|_| {
-        fail(&format!(
+        fail(format!(
             "the issuer address {issuer} must be an https URL (http only on localhost)"
         ))
     })?;

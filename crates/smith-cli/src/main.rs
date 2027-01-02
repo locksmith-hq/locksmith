@@ -274,6 +274,20 @@ enum SelfCmd {
 /// Error carrying the exit code it maps to.
 struct Fail(ExitCode, String);
 
+/// The command could not do what it was asked.
+fn fail(msg: impl Into<String>) -> Fail {
+    fail_with(ExitCode::Failure, msg)
+}
+
+/// The command was asked for something it cannot take.
+fn usage(msg: impl Into<String>) -> Fail {
+    fail_with(ExitCode::Usage, msg)
+}
+
+fn fail_with(code: ExitCode, msg: impl Into<String>) -> Fail {
+    Fail(code, msg.into())
+}
+
 fn main() {
     let cli = Cli::parse(); // clap exits 2 on usage errors
     let json = cli.json;

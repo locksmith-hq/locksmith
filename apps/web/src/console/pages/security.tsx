@@ -1,5 +1,6 @@
 // Security > Scanning: what scans found, the repositories they run in, and what they leave out. The scan runs in the
 // repository's own CI job and reports places, never keys (./security-data.ts). One finding's page is ./securityFinding.
+import { errorText } from "../words";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
@@ -50,7 +51,6 @@ import "./security.css";
 
 const SOURCES = "#/app/scan/sources";
 const manages = () => can("scanning.manage");
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const Loading = () => (
   <div className="grid gap-2" role="status" aria-label="Loading">
@@ -133,7 +133,7 @@ function FindingList({ say }: Pick<PageProps, "say">) {
         if (mine !== asked.current) return;
         // What is on screen stays when it could not be read again.
         if (how === "start") setRows(null);
-        else if (had.more) tell.current(message(e));
+        else if (had.more) tell.current(errorText(e));
         had.more = false;
       }
       setMore(false);
@@ -325,7 +325,7 @@ function Workflow({ source, onClose }: { source: ScanSource; onClose: () => void
       },
       (e: unknown) => {
         if (gone) return;
-        setError(message(e));
+        setError(errorText(e));
         setSealKey("");
       },
     );
@@ -400,7 +400,7 @@ function AddSource({ onClose, onAdded }: { onClose: () => void; onAdded: (s: Sca
     try {
       onAdded(await call((r) => r.createScanSource(name)));
     } catch (e) {
-      setError(message(e));
+      setError(errorText(e));
       setBusy(false);
     }
   };
@@ -482,7 +482,7 @@ function Sources({ say }: PageProps) {
         setShown((f) => (f.source === s.id ? { ...f, source: undefined } : f));
         say(`Removed ${s.name}`);
       },
-      (e: unknown) => say(message(e)),
+      (e: unknown) => say(errorText(e)),
     );
   return (
     <section>
@@ -619,7 +619,7 @@ function Rules({ say }: PageProps) {
             return true;
           },
           (e: unknown) => {
-            say(message(e));
+            say(errorText(e));
             return false;
           },
         )

@@ -3,6 +3,7 @@
 // what it does, how the gateway signs in to it, its links, and Connect. After the curated list come the MCP Registry's remote
 // servers, a page at a time, searched on the API and marked "From the MCP Registry": Locksmith has not
 // reviewed them, and connecting one checks it like any custom server.
+import { lowerFirst } from "../words";
 import { DocsLink } from "../docs";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
@@ -36,8 +37,6 @@ const CATEGORY_LABELS: Record<Category, string> = {
 
 /** The registry refuses a shorter search. */
 const MIN_SEARCH = 3;
-
-const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 const CATEGORIES = Object.keys(CATEGORY_LABELS) as Category[];
 

@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
 use ls_agent_token::limits::Effect;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -326,17 +326,7 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
         secret_id = %binding.secret_id,
         "google cloud credentials issued"
     );
-    let mut r = (StatusCode::OK, Bytes::from(body.to_vec())).into_response();
-    let h = r.headers_mut();
-    h.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/json"),
-    );
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    if let Ok(v) = HeaderValue::from_str(&request_id) {
-        h.insert("x-request-id", v);
-    }
-    r
+    crate::relay::credentials_answer(&body, &request_id)
 }
 
 /// Axum entry point: `503` until the gateway is configured.
@@ -345,12 +335,5 @@ pub async fn route(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    match state.relay() {
-        Some(relay) => handle(relay, headers, body).await,
-        None => error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "unavailable",
-            &Uuid::new_v4().to_string(),
-        ),
-    }
+    crate::relay::when_configured(&state, |relay| handle(relay, headers, body)).await
 }

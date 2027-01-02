@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::Pg;
+use common::{Pg, sqlstate};
 use ls_control_plane::auth::human::{HumanIdentity, LoginProvider};
 use ls_control_plane::db::{Database, sql};
 use ls_control_plane::problem::Kind;
@@ -229,12 +229,6 @@ async fn users_email_claim_is_refreshed_on_sign_in() {
         .await
         .unwrap();
     assert_eq!(kept.as_deref(), Some("new@example.com"));
-}
-
-fn sqlstate(e: &sql::Error) -> Option<String> {
-    e.as_database_error()
-        .and_then(|d| d.code())
-        .map(|c| c.into_owned())
 }
 
 #[tokio::test]

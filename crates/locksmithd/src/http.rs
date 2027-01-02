@@ -4,9 +4,9 @@
 //! The credential is read from the vault per request and only goes to the relay's upstream leg.
 
 use crate::policy::host_matches;
-use crate::{Actor, Daemon, State, deny_response, deny_rule, err, now, rec};
+use crate::{Actor, Daemon, State, deny_response, deny_rule, err, now, rec, tcp_actor};
 use ls_ipc::{ErrorCode, HttpTokenInfo, IssuedToken, Response};
-use ls_platform::proc::{Peer, ProcId};
+use ls_platform::proc::Peer;
 use ls_proxy::catalog::{self, Resolved};
 use ls_proxy::http::{self as relay, Attempt, HttpAuthority, HttpGrant, Placement};
 use ls_proxy::rustls::ServerConfig;
@@ -421,24 +421,11 @@ pub fn info(d: &Daemon) -> Response {
     }
 }
 
+/// What the audit log calls a process that reached this relay.
+const CLIENT: &str = "http";
+
 /// The relay's view of the daemon.
 pub struct Relay(pub Arc<Daemon>);
-
-fn deny(status: u16, m: impl Into<String>) -> Deny {
-    Deny {
-        status,
-        message: m.into(),
-    }
-}
-
-fn tcp_actor(p: ProcId) -> Actor {
-    Actor {
-        pid: p.pid,
-        start: p.start,
-        exe: "(http over loopback TCP)".into(),
-        exe_hash: String::new(),
-    }
-}
 
 impl HttpAuthority for Relay {
     fn authorize(&self, a: &Attempt<'_>) -> Result<HttpGrant, Deny> {
@@ -446,7 +433,7 @@ impl HttpAuthority for Relay {
         let (lease, project, env, key, hosts, placements) = {
             let toks = d.http.tokens.lock().unwrap_or_else(|e| e.into_inner());
             let Some(t) = toks.get(a.token) else {
-                return Err(deny(
+                return Err(Deny::new(
                     401,
                     "unknown or expired Locksmith token (tokens end with their session)",
                 ));
@@ -478,25 +465,28 @@ impl HttpAuthority for Relay {
             Ok(o) if !o.is_empty() => o,
             _ => {
                 block(&mut st, &d.me, "http_peer_unknown");
-                return Err(deny(
+                return Err(Deny::new(
                     403,
                     "Locksmith could not identify the process using the relay",
                 ));
             }
         };
-        let actor = tcp_actor(owners[0]);
+        let actor = tcp_actor(owners[0], CLIENT);
         // Every process holding the client socket must be inside this token's live session.
         let mut agent = false;
         for o in &owners {
             match st.leases.authorize(*o, "http", &project, &env, t) {
                 Ok(l) if l.id == lease => agent = l.agent,
                 Ok(_) => {
-                    block(&mut st, &tcp_actor(*o), "http_other_session");
-                    return Err(deny(403, "Locksmith token belongs to another session"));
+                    block(&mut st, &tcp_actor(*o, CLIENT), "http_other_session");
+                    return Err(Deny::new(403, "Locksmith token belongs to another session"));
                 }
                 Err(den) => {
-                    block(&mut st, &tcp_actor(*o), &deny_rule(&den));
-                    return Err(deny(403, format!("Locksmith refused the request: {den}")));
+                    block(&mut st, &tcp_actor(*o, CLIENT), &deny_rule(&den));
+                    return Err(Deny::new(
+                        403,
+                        format!("Locksmith refused the request: {den}"),
+                    ));
                 }
             }
         }
@@ -504,22 +494,22 @@ impl HttpAuthority for Relay {
         // token (minted from a binding the agent could edit) says.
         if agent && !host_matches(&st.policy_hosts(&project, &key), a.host) {
             block(&mut st, &actor, "relay_host");
-            return Err(deny(403, relay_host_msg(&project, &key, Some(a.host))));
+            return Err(Deny::new(403, relay_host_msg(&project, &key, Some(a.host))));
         }
         if let Err((rule, message)) = relay::check(&hosts, &placements, a.host, a.found) {
             block(&mut st, &actor, rule);
-            return Err(deny(403, message));
+            return Err(Deny::new(403, message));
         }
         let secret = match &st.vault {
             None => {
                 block(&mut st, &actor, "vault_locked");
-                return Err(deny(403, "Locksmith vault is locked"));
+                return Err(Deny::new(403, "Locksmith vault is locked"));
             }
             Some(v) => match v.get_secret(&project, &env, &key) {
                 Ok(s) => Zeroizing::new(s.expose().to_vec()),
                 Err(_) => {
                     block(&mut st, &actor, "http_credential_missing");
-                    return Err(deny(
+                    return Err(Deny::new(
                         403,
                         format!("vault key {key} is missing in {project}/{env}"),
                     ));
@@ -534,7 +524,7 @@ impl HttpAuthority for Relay {
             "ALLOW",
             Some(lease.clone()),
         ))
-        .map_err(|e| deny(500, e))?;
+        .map_err(|e| Deny::new(500, e))?;
         Ok(HttpGrant {
             secret,
             placements,
@@ -559,7 +549,7 @@ impl HttpAuthority for Relay {
                 exe: d.me.exe.clone(),
                 exe_hash: String::new(),
             },
-            |o| tcp_actor(*o),
+            |o| tcp_actor(*o, CLIENT),
         );
         let mut st = d.state();
         let t = now();
@@ -575,7 +565,7 @@ impl HttpAuthority for Relay {
         };
         if !relay::host_allowed(&enabled, host) {
             block(&mut st, "http_connect_not_enabled");
-            return Err(deny(
+            return Err(Deny::new(
                 403,
                 format!(
                     "Locksmith explicit proxy: {host} is not enabled (no blind tunnels; see `smith http ca status`)"
@@ -590,14 +580,14 @@ impl HttpAuthority for Relay {
             });
         if !in_session {
             block(&mut st, "http_connect_no_session");
-            return Err(deny(
+            return Err(Deny::new(
                 403,
                 "Locksmith explicit proxy works only inside a session with the `http` scope",
             ));
         }
         let Ok(cert) = std::fs::read_to_string(ca::cert_path(&cfg_dir)) else {
             block(&mut st, "http_ca_missing");
-            return Err(deny(403, "Locksmith local CA is not installed"));
+            return Err(Deny::new(403, "Locksmith local CA is not installed"));
         };
         if let Some((c, cfg)) = d
             .http
@@ -612,13 +602,13 @@ impl HttpAuthority for Relay {
         let key = match &st.vault {
             None => {
                 block(&mut st, "vault_locked");
-                return Err(deny(403, "Locksmith vault is locked"));
+                return Err(Deny::new(403, "Locksmith vault is locked"));
             }
             Some(v) => match v.get_secret(ca::KEY_PROJECT, ca::KEY_ENV, ca::KEY_NAME) {
                 Ok(s) => Zeroizing::new(String::from_utf8_lossy(s.expose()).into_owned()),
                 Err(_) => {
                     block(&mut st, "http_ca_key_missing");
-                    return Err(deny(
+                    return Err(Deny::new(
                         403,
                         "the local CA key is not in the vault; run `smith http ca install` again",
                     ));
@@ -636,7 +626,7 @@ impl HttpAuthority for Relay {
         drop(st);
         let cfg = ca::leaf(&cert, &key, host)
             .and_then(|(chain, k)| ca::server_config(chain, k))
-            .map_err(|e| deny(502, format!("cannot issue a certificate for {host}: {e}")))?;
+            .map_err(|e| Deny::new(502, format!("cannot issue a certificate for {host}: {e}")))?;
         d.http
             .leaves
             .lock()

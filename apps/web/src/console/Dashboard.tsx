@@ -1,6 +1,6 @@
 // Home as a dashboard: banners for what needs someone, counts, and charts of what the console already holds
 // (sessions, secrets, grants, agents, users), so it reads the same on sample data and connected.
-import { localDay, localDayStart, localWeekday } from "./time";
+import { localDay, localDayStart, localWeekday, plural } from "./time";
 import { ChevronLeft, ChevronRight, OctagonAlert, TriangleAlert } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
@@ -17,7 +17,6 @@ import type { Agent, Event, Member, Secret, Session } from "./data";
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export interface DashboardInput {
   sessions: Session[];

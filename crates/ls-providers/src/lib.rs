@@ -31,6 +31,7 @@ pub mod github;
 pub mod http;
 pub mod manifest;
 pub mod model;
+mod outbound;
 pub mod registry;
 mod rest;
 pub mod runtime;
@@ -125,47 +126,24 @@ pub fn build(
     auth: AuthContext,
     allow_http: bool,
 ) -> Result<Box<dyn Provider>, ProviderError> {
+    macro_rules! provider {
+        ($adapter:ident) => {{
+            let p = $adapter::new(manifest, client, auth)?;
+            Ok(Box::new(if allow_http {
+                p.allow_http_for_tests()
+            } else {
+                p
+            }))
+        }};
+    }
     match (manifest.adapter, manifest.id.as_str()) {
-        (manifest::Adapter::Native, "github") => {
-            let p = GithubProvider::new(manifest, client, auth)?;
-            Ok(Box::new(if allow_http {
-                p.allow_http_for_tests()
-            } else {
-                p
-            }))
-        }
+        (manifest::Adapter::Native, "github") => provider!(GithubProvider),
         (manifest::Adapter::Native, "aws-secrets-manager" | "aws-parameter-store") => {
-            let p = AwsProvider::new(manifest, client, auth)?;
-            Ok(Box::new(if allow_http {
-                p.allow_http_for_tests()
-            } else {
-                p
-            }))
+            provider!(AwsProvider)
         }
-        (manifest::Adapter::Native, "azure-key-vault") => {
-            let p = AzureKeyVaultProvider::new(manifest, client, auth)?;
-            Ok(Box::new(if allow_http {
-                p.allow_http_for_tests()
-            } else {
-                p
-            }))
-        }
-        (manifest::Adapter::Native, "gcp-secret-manager") => {
-            let p = GcpSecretManagerProvider::new(manifest, client, auth)?;
-            Ok(Box::new(if allow_http {
-                p.allow_http_for_tests()
-            } else {
-                p
-            }))
-        }
+        (manifest::Adapter::Native, "azure-key-vault") => provider!(AzureKeyVaultProvider),
+        (manifest::Adapter::Native, "gcp-secret-manager") => provider!(GcpSecretManagerProvider),
         (manifest::Adapter::Native, _) => Err(ProviderError::Unsupported),
-        (manifest::Adapter::Http, _) => {
-            let p = HttpProvider::new(manifest, client, auth)?;
-            Ok(Box::new(if allow_http {
-                p.allow_http_for_tests()
-            } else {
-                p
-            }))
-        }
+        (manifest::Adapter::Http, _) => provider!(HttpProvider),
     }
 }

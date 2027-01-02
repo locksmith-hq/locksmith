@@ -55,6 +55,7 @@ pub mod new_workspace;
 pub mod notify;
 pub mod oauth_apps;
 pub mod oauth_clients;
+pub mod peer;
 pub mod pki;
 pub mod plans;
 pub mod policy;

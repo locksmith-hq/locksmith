@@ -11,11 +11,12 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::{Json, http::header::CACHE_CONTROL};
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use ls_agent_token::limits::Effect;
@@ -404,13 +405,7 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
 }
 
 fn answer(body: &impl Serialize, request_id: &str) -> Response {
-    let mut r = Json(body).into_response();
-    let h = r.headers_mut();
-    h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    if let Ok(v) = HeaderValue::from_str(request_id) {
-        h.insert(header::HeaderName::from_static("x-request-id"), v);
-    }
-    r
+    crate::answer::no_store(Json(body).into_response(), request_id)
 }
 
 /// The servers the agent has an unexpired relay grant for, and whose limits do not refuse it.

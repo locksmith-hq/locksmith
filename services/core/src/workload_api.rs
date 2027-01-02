@@ -15,12 +15,11 @@ use axum::response::{IntoResponse, Response};
 use http::{HeaderValue, StatusCode, header};
 use ls_audit::pg::bind_org;
 use ls_oidc_verify::Refused;
-use ls_oidc_verify::external::{ExternalToken, LEEWAY_SECS, TrustAnchor};
+use ls_oidc_verify::external::{ExternalToken, TrustAnchor};
 use ls_oidc_verify::workload::{Condition, matches, parse_handle};
 use serde::{Deserialize, Serialize};
 use sqlx_core::query::query;
 use sqlx_core::row::Row as _;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 use crate::app::AppState;
@@ -145,7 +144,9 @@ pub async fn verify(State(state): State<AppState>, body: Bytes) -> Response {
         Ok(c) => c,
         Err(refused) => return invalid(reason_of(refused)),
     };
-    if !matches(&policy.conditions, &claims.as_value()) || is_replay(state, &policy, &claims.0) {
+    if !matches(&policy.conditions, &claims.as_value())
+        || state.workload_abuse().is_replay(&policy.issuer, &claims.0)
+    {
         return invalid("not_trusted");
     }
     verdict(Verdict {
@@ -155,25 +156,4 @@ pub async fn verify(State(state): State<AppState>, body: Bytes) -> Response {
         policy_id: Some(policy_id),
         reason: None,
     })
-}
-
-/// Records the token's `jti` and reports whether it was already used (best effort: a token
-/// without `jti` is not tracked). The entry lives as long as the token would still verify.
-fn is_replay(
-    state: AppState,
-    policy: &Policy,
-    claims: &serde_json::Map<String, serde_json::Value>,
-) -> bool {
-    let Some(jti) = claims.get("jti").and_then(|v| v.as_str()) else {
-        return false;
-    };
-    let exp = claims
-        .get("exp")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(0);
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let ttl = Duration::from_secs(exp.saturating_add(LEEWAY_SECS).saturating_sub(now));
-    !state.workload_abuse().first_use(&policy.issuer, jti, ttl)
 }

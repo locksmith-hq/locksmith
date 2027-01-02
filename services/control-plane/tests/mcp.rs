@@ -5,15 +5,12 @@ mod common;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt;
+use axum::http::StatusCode;
 use ls_control_plane::app::{self, AppState};
 use ls_control_plane::db::{PoolSettings, sql};
 use ls_control_plane::readiness::ReadyFlag;
 use serde_json::{Value, json};
 use sqlx_core::connection::Connection;
-use tower::ServiceExt;
 use uuid::Uuid;
 
 async fn call(
@@ -23,24 +20,8 @@ async fn call(
     org: Option<Uuid>,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
-    let mut b = Request::builder().method(method).uri(uri);
-    if let Some(o) = org {
-        b = b.header("x-locksmith-dev-org", o.to_string());
-    }
-    let req = match body {
-        Some(v) => b
-            .header("content-type", "application/json")
-            .body(Body::from(v.to_string())),
-        None => b.body(Body::empty()),
-    }
-    .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let (parts, body) = resp.into_parts();
-    let bytes = body.collect().await.unwrap().to_bytes();
-    (
-        parts.status,
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-    )
+    let reply = common::http::call(app, method, uri, org, body).await;
+    (reply.status, reply.body)
 }
 
 struct Fixture {

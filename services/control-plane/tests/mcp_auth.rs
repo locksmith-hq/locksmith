@@ -5,8 +5,9 @@
 
 mod common;
 
+use common::jwt::now;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -57,13 +58,6 @@ impl TestKey {
         let der = self.signing.to_pkcs8_der().unwrap();
         jsonwebtoken::encode(&header, claims, &EncodingKey::from_ec_der(der.as_bytes())).unwrap()
     }
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
 }
 
 fn claims(aud: &str, exp: u64) -> Value {

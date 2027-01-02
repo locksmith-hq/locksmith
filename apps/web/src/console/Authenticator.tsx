@@ -1,5 +1,6 @@
 // The user's authenticator app (TOTP) in User settings > Authentication: set it up with a QR code, save the recovery
 // codes, remove it. The server asks for a fresh code before either change (`withFreshCode`).
+import { errorText } from "./words";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
@@ -15,8 +16,6 @@ import type { CodeStatus } from "./EmailCode";
 import { send, signInCodes } from "./live";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 import { withFreshCode } from "./stepUp";
-
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** A QR code, dark on white in both themes so every camera reads it. */
 function QrCode({ text, label }: { text: string; label: string }) {
@@ -55,7 +54,7 @@ export function AuthenticatorRow({ say, asks }: { say: (note: string) => void; a
     setBusy(true);
     setProblem(undefined);
     withFreshCode(() => send((r) => r.startAuthenticator()))
-      .then(setSetup, (e: unknown) => setProblem(message(e)))
+      .then(setSetup, (e: unknown) => setProblem(errorText(e)))
       .finally(() => setBusy(false));
   };
   const remove = async () => {
@@ -68,7 +67,7 @@ export function AuthenticatorRow({ say, asks }: { say: (note: string) => void; a
       setRemoving(false);
       say("Authenticator app removed");
     } catch (e) {
-      setProblem(message(e));
+      setProblem(errorText(e));
       setRemoving(false);
     }
   };
@@ -159,7 +158,7 @@ function SetUp({
         },
         (e: unknown) => {
           setCode("");
-          setProblem(message(e));
+          setProblem(errorText(e));
         },
       )
       .finally(() => setBusy(false));

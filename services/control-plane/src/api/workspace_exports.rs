@@ -504,13 +504,6 @@ async fn require_approved(c: &mut PgConnection, id: Uuid, user: Uuid) -> Result<
     }
 }
 
-fn try_again() -> ApiError {
-    ApiError::new(
-        Kind::Unavailable,
-        "Locksmith could not prepare these secrets. Try again.",
-    )
-}
-
 #[utoipa::path(
     post,
     path = "/v1/workspace-exports/{export_id}/read",
@@ -550,13 +543,15 @@ pub async fn read(
         Vec::new()
     } else {
         let items = found.items.iter().map(|i| i.at).collect();
-        let rewrap = state.read_rewrap().ok_or_else(try_again)?;
+        let rewrap = state
+            .read_rewrap()
+            .ok_or_else(super::service_account_reads::try_again)?;
         rewrap
             .rewrap_export(org.org_id, id, items)
             .await
             .map_err(|e| {
                 tracing::warn!(reason = e.reason(), org_id = %org.org_id, export_id = %id, "secrets could not be sealed for an export");
-                try_again()
+                super::service_account_reads::try_again()
             })?
     };
     let count = found.items.len();
@@ -570,7 +565,7 @@ pub async fn read(
                 if page(c, &access, after).await?.items != found.items
                     || keys.len() != found.items.len()
                 {
-                    return Err(try_again());
+                    return Err(super::service_account_reads::try_again());
                 }
                 hand_out(c, org, id, found, keys).await
             })
@@ -601,7 +596,7 @@ async fn hand_out(
     .fetch_all(&mut *c)
     .await?;
     if sealed.len() != ids.len() {
-        return Err(try_again());
+        return Err(super::service_account_reads::try_again());
     }
     for i in &found.items {
         let event = audit::secret_exported(org.actor(), export, i.at.secret_id, i.at.version);

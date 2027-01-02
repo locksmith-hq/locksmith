@@ -15,17 +15,14 @@ use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
-use secrecy::SecretString;
 use tower::ServiceExt;
-use url::Url;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::decrypt::testkit;
+use crate::decrypt::testkit::{self, TOKEN};
 use crate::egress::testkit::StubResolver;
 
-const TOKEN: &str = "test-only-gateway-service-token-0123456789";
 const ORG: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000a1);
 const SECRET: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000b2);
 const CHECK: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000c3);
@@ -128,18 +125,10 @@ async fn app_holding(
         .respond_with(ResponseTemplate::new(200).set_body_json(sealed.json(SECRET, version)))
         .mount(cp)
         .await;
-    let control_plane = ControlPlane::new(
-        Url::parse(&cp.uri()).unwrap(),
-        Uuid::nil(),
-        SecretString::from(TOKEN),
-    )
-    .unwrap();
+    let control_plane = testkit::control_plane(&cp.uri());
     router(CheckState {
-        control_plane: Arc::new(control_plane),
-        unwrapper: Arc::new(testkit::FakeKms {
-            dek: Some(sealed.dek),
-            calls: Default::default(),
-        }),
+        control_plane,
+        unwrapper: Arc::new(testkit::FakeKms::opening(&sealed)),
         resolver: Arc::new(StubResolver::default()),
         internal_hosts: Arc::new(InternalHosts::default()),
         fixed_org,

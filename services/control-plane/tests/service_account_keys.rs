@@ -2,14 +2,15 @@
 
 mod common;
 
-use std::sync::{Arc, Mutex};
+use common::mail::Outbox;
+use std::sync::Arc;
 
 use axum::http::{Method, StatusCode};
 use common::people::{Call, Reply, World};
 use ls_control_plane::app;
 use ls_control_plane::authz::key_access::{Rule, rule_of};
 use ls_control_plane::authz::routes::{Need, need_of};
-use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
+use ls_control_plane::notify::mailer::Mailer;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -609,22 +610,6 @@ async fn a_paused_or_deleted_accounts_keys_stop_and_the_users_switch_does_not_re
         .await
         .expect(StatusCode::NO_CONTENT);
     assert_eq!(key.works(&s).await, StatusCode::UNAUTHORIZED);
-}
-
-#[derive(Default)]
-struct Outbox(Mutex<Vec<OutboundMail>>);
-
-impl Mailer for Outbox {
-    fn kind(&self) -> &'static str {
-        "test"
-    }
-
-    fn send<'a>(&'a self, mail: &'a OutboundMail) -> MailFuture<'a> {
-        Box::pin(async move {
-            self.0.lock().unwrap().push(mail.clone());
-            Ok(())
-        })
-    }
 }
 
 #[tokio::test]

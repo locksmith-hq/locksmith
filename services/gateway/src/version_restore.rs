@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use ls_envelope::{Binding, DataKey, Header, Purpose, open_version};
@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::decrypt::{ControlPlane, Internal, MaterialSource, Unwrapper, open_data_key};
+use crate::internal_route::{InternalOrg, internal_route};
 use crate::reseal::ResealStore;
 use crate::seal_versions::{NewVersion, SealError, SealedVersion, seal_versions};
 
@@ -74,6 +75,8 @@ struct Restored {
     wrapped_dek: String,
 }
 
+internal_route!(RestoreState);
+
 pub fn router(state: RestoreState) -> Router {
     Router::new().route(PATH, post(reseal)).with_state(state)
 }
@@ -81,15 +84,8 @@ pub fn router(state: RestoreState) -> Router {
 async fn reseal(
     State(state): State<RestoreState>,
     Path(restore_id): Path<Uuid>,
-    headers: HeaderMap,
+    InternalOrg(org): InternalOrg,
 ) -> Response {
-    let org = match state
-        .control_plane
-        .admit_internal(state.fixed_org, &headers)
-    {
-        Ok(org) => org,
-        Err(status) => return status.into_response(),
-    };
     let cp = state.control_plane.for_org(org);
     match restore(&cp, state.unwrapper.as_ref(), org, restore_id).await {
         Ok(()) => {
@@ -237,19 +233,16 @@ impl Restores for ControlPlane {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decrypt::testkit;
+    use crate::decrypt::testkit::{self, TOKEN};
     use axum::body::Body;
     use axum::http::Request;
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD as B64;
     use ls_envelope::{SealKeyKind, SealPrivateKey, open_dek_hpke};
-    use secrecy::SecretString;
     use tower::ServiceExt;
-    use url::Url;
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    const TOKEN: &str = "test-only-gateway-service-token-0123456789";
     const ORG: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000001a1);
     const SECRET: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000001b2);
     /// The new secret a copy writes to (restore into a new project).
@@ -290,13 +283,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(target))
             .mount(server)
             .await;
-        Mock::given(method("GET"))
-            .and(path(format!(
-                "/internal/v1/secrets/{SECRET}/versions/2/material"
-            )))
-            .respond_with(ResponseTemplate::new(200).set_body_json(sealed.json(SECRET, 2)))
-            .mount(server)
-            .await;
+        testkit::mount_material(server, &sealed, SECRET, 2).await;
         Mock::given(method("GET"))
             .and(path(format!("/internal/v1/environments/{ENV}/reseal-key")))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -312,18 +299,10 @@ mod tests {
             .respond_with(ResponseTemplate::new(store_status))
             .mount(server)
             .await;
-        let cp = ControlPlane::new(
-            Url::parse(&server.uri()).unwrap(),
-            Uuid::nil(),
-            SecretString::from(TOKEN),
-        )
-        .unwrap();
+        let cp = testkit::control_plane(&server.uri());
         let router = router(RestoreState {
-            control_plane: Arc::new(cp),
-            unwrapper: Arc::new(testkit::FakeKms {
-                dek: Some(sealed.dek),
-                calls: Default::default(),
-            }),
+            control_plane: cp,
+            unwrapper: Arc::new(testkit::FakeKms::opening(&sealed)),
             fixed_org: None,
         });
         (router, sealed)

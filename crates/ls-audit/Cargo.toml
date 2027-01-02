@@ -10,6 +10,8 @@ workspace = true
 
 [features]
 # The Postgres ledger store (src/pg.rs). Off by default: the core stays pure and IO-free.
+# What signs a checkpoint (src/signer.rs), for the services.
+signer = ["dep:base64", "dep:ls-envelope", "dep:secrecy"]
 postgres = ["dep:sqlx-core", "dep:sqlx-postgres", "uuid/v7"]
 
 # Pure chain core: no IO, permissive crates only (the offline verifier ships to customers).
@@ -25,6 +27,9 @@ ml-dsa = { version = "0.1.2", default-features = false, features = ["zeroize"] }
 zeroize = "1.9.1"
 # Hashes and signatures in the export's JSON Lines (task 5.1 reads them, 5.2 writes them).
 hex = "0.4"
+ls-envelope = { path = "../ls-envelope", optional = true }
+base64 = { version = "0.23.0", optional = true }
+secrecy = { version = "0.10", optional = true }
 # Not the sqlx facade: it pulls sqlx-sqlite into resolution, which conflicts with ls-vault's
 # rusqlite (see crates/ls-pg-test/Cargo.toml).
 sqlx-core = { version = "0.9.0", default-features = false, features = ["_rt-tokio", "uuid"], optional = true }

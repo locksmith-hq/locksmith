@@ -11,16 +11,13 @@
 
 mod common;
 
+use common::http::{Reply, call, send};
+use common::jwt::{TestKey, now, stub_issuer};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use http_body_util::BodyExt;
-use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use ls_control_plane::agent_token::{AUDIENCE, AgentClaims, AgentTokenSigner, JwkSet, verify};
 use ls_control_plane::app::{self, AgentOAuth, AppState};
 use ls_control_plane::auth::abuse::AbuseLimits;
@@ -29,13 +26,10 @@ use ls_control_plane::auth::issuers::{IssuerAccess, IssuerRegistry};
 use ls_control_plane::db::{PoolSettings, sql};
 use ls_control_plane::readiness::ReadyFlag;
 use ls_control_plane::workload::{CLAUDE_TAG_ISSUER, encode_handle};
-use p256::pkcs8::EncodePrivateKey as _;
 use serde_json::{Value, json};
 use sqlx_core::connection::Connection;
-use tower::ServiceExt;
 use uuid::Uuid;
-use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::MockServer;
 use zeroize::Zeroizing;
 
 // Test-only values.
@@ -45,67 +39,6 @@ const GRANT: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 const DEV: IssuerAccess = IssuerAccess {
     allow_private_hosts: true,
 };
-
-struct TestKey {
-    kid: String,
-    signing: p256::ecdsa::SigningKey,
-}
-
-impl TestKey {
-    fn new(kid: &str, seed: u8) -> Self {
-        Self {
-            kid: kid.to_owned(),
-            signing: p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap(),
-        }
-    }
-
-    fn jwk(&self) -> Value {
-        let point = self.signing.verifying_key().to_sec1_point(false);
-        json!({
-            "kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig", "kid": self.kid,
-            "x": URL_SAFE_NO_PAD.encode(point.x().unwrap()),
-            "y": URL_SAFE_NO_PAD.encode(point.y().unwrap()),
-        })
-    }
-
-    fn sign(&self, typ: Option<&str>, claims: &Value) -> String {
-        let mut header = Header::new(Algorithm::ES256);
-        header.kid = Some(self.kid.clone());
-        header.typ = typ.map(str::to_owned);
-        let der = self.signing.to_pkcs8_der().unwrap();
-        jsonwebtoken::encode(&header, claims, &EncodingKey::from_ec_der(der.as_bytes())).unwrap()
-    }
-
-    fn wag(&self, claims: &Value) -> String {
-        self.sign(Some("oauth-wag+jwt"), claims)
-    }
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
-}
-
-/// A stub platform issuer: discovery plus one JWKS.
-async fn stub_issuer(key: &TestKey) -> MockServer {
-    let server = MockServer::start().await;
-    let url = server.uri();
-    Mock::given(method("GET"))
-        .and(path("/.well-known/openid-configuration"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "issuer": url, "jwks_uri": format!("{url}/jwks"),
-        })))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/jwks"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "keys": [key.jwk()] })))
-        .mount(&server)
-        .await;
-    server
-}
 
 /// Grant claims in the shape one platform issues. `nickname` is a canary: never recorded.
 fn grant_claims(issuer: &str, agent: &str) -> Value {
@@ -119,44 +52,6 @@ fn grant_claims(issuer: &str, agent: &str) -> Value {
         "tenant": "iss_a", "workspace": "wrkspc_1", "agent_id": agent,
         "platform": "managed_agents", "nickname": "canary-nickname", "scope": "tickets:read",
     })
-}
-
-struct Reply {
-    status: StatusCode,
-    body: Value,
-    raw: String,
-}
-
-async fn send(app: &Router, req: Request<Body>) -> Reply {
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let (parts, body) = resp.into_parts();
-    let bytes = body.collect().await.unwrap().to_bytes();
-    Reply {
-        status: parts.status,
-        body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-        raw: String::from_utf8_lossy(&bytes).into_owned(),
-    }
-}
-
-async fn call(
-    app: &Router,
-    method: &str,
-    uri: &str,
-    org: Option<Uuid>,
-    body: Option<Value>,
-) -> Reply {
-    let mut b = Request::builder().method(method).uri(uri);
-    if let Some(o) = org {
-        b = b.header("x-locksmith-dev-org", o.to_string());
-    }
-    let req = match body {
-        Some(v) => b
-            .header("content-type", "application/json")
-            .body(Body::from(v.to_string())),
-        None => b.body(Body::empty()),
-    }
-    .unwrap();
-    send(app, req).await
 }
 
 async fn token(app: &Router, pairs: &[(&str, &str)]) -> Reply {

@@ -5,12 +5,12 @@
 
 mod common;
 
+use common::{Home, text};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use common::Home;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -18,14 +18,6 @@ const TOKEN: &str = "eyJhbGciOiJFZERTQSJ9.TOKEN_CANARY_PAYLOAD_0123456789.SIGNAT
 const AKID: &str = "ASIACANARYKEYID0000";
 const SECRET: &str = "SECRET_ACCESS_KEY_CANARY_0123456789";
 const SESSION: &str = "SESSION_TOKEN_CANARY_abcdefghijklmnop";
-
-fn text(o: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&o.stdout),
-        String::from_utf8_lossy(&o.stderr)
-    )
-}
 
 fn login_state(home: &Home, gateway: &str) {
     let p = home.0.join("agent.json");

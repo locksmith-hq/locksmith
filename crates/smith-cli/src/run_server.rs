@@ -21,6 +21,7 @@ use ls_redact::binding::Binding;
 use ls_redact::{Redactor, Secret};
 use secrecy::{ExposeSecret as _, SecretString};
 
+use crate::usage;
 use crate::{Fail, binding, input, run_cmd};
 
 #[derive(Args)]
@@ -141,10 +142,6 @@ pub fn fits(name: &str) -> bool {
         && !name.is_empty()
 }
 
-fn usage(m: &str) -> Fail {
-    Fail(ExitCode::Usage, m.to_owned())
-}
-
 fn failure(m: String) -> Fail {
     Fail(ExitCode::Failure, m)
 }
@@ -159,7 +156,7 @@ pub struct Wanted {
 /// From the command line, then `.locksmith.toml`.
 pub fn wanted(job: &Job, bind: Option<&Binding>) -> Result<Wanted, Fail> {
     let missing = |what: &str| {
-        usage(&format!(
+        usage(format!(
             "name the {what}: --{what}, or `{what}` in .locksmith.toml"
         ))
     };
@@ -180,7 +177,7 @@ pub fn wanted(job: &Job, bind: Option<&Binding>) -> Result<Wanted, Fail> {
         (true, None) => None,
     };
     if let Some(bad) = names.iter().flatten().find(|n| !fits(n)) {
-        return Err(usage(&format!("{bad:?} can't be the name of a variable")));
+        return Err(usage(format!("{bad:?} can't be the name of a variable")));
     }
     Ok(Wanted {
         project,

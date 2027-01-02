@@ -2,6 +2,7 @@
 // mark; picking one opens that company's own dialog. A built provider's dialog asks for exactly the fields its
 // manifest declares (from the API's provider list). A planned one says it is not available yet. Secret sign-in fields
 // are typed and encrypted in this browser, name a secret the project already keeps, or (OAuth) sign in in a popup.
+import { ProviderInput, type ProviderField } from "./ProviderInput";
 import { DocsLink } from "./docs";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
@@ -30,8 +31,6 @@ import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitl
 import { send } from "./live";
 import { selfHosted } from "./runtimeSettings";
 import { OAuthSignIn, TokenField, signInOf } from "./TokenField";
-
-type ProviderField = IntegrationProvider["config"][number];
 
 /** Sign-ins made through the gateway (an OAuth consent, a GitHub App install): the form gets only their ref. */
 const BROKERED = new Set(["oauth2", "github-app"]);
@@ -223,45 +222,6 @@ export function AddConnection({
         />
       )}
     </>
-  );
-}
-
-/** One field of a provider's form: a plain input, or a choice. */
-function PlainField({ f, prefix, id, error }: { f: ProviderField; prefix: string; id: string; error?: string }) {
-  const name = `${prefix}.${f.name}`;
-  // One with a default may be left empty: the API fills it in.
-  const required = f.required && !f.default;
-  const note = `${id}-${name}-note`;
-  return (
-    <Field data-invalid={error ? true : undefined}>
-      <FieldLabel htmlFor={`${id}-${name}`} required={required}>
-        {f.label}
-      </FieldLabel>
-      {f.choices ? (
-        <Dropdown name={name} defaultValue={f.default ?? f.choices[0]} aria-required={required} aria-label={f.label}>
-          {f.choices.map((c) => (
-            <Option key={c}>{c}</Option>
-          ))}
-        </Dropdown>
-      ) : (
-        <Input
-          id={`${id}-${name}`}
-          name={name}
-          required={required}
-          defaultValue={f.default ?? ""}
-          placeholder={f.example ?? ""}
-          autoComplete="off"
-          spellCheck={false}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error || f.help ? note : undefined}
-        />
-      )}
-      {error ? (
-        <FieldError id={note}>{error}</FieldError>
-      ) : (
-        f.help && <FieldDescription id={note}>{f.help}</FieldDescription>
-      )}
-    </Field>
   );
 }
 
@@ -474,7 +434,7 @@ function ConnectDialog({
   const settings = p && (
     <>
       {basic.map((f) => (
-        <PlainField key={f.name} f={f} prefix="config" id={id} error={problems[`config.${f.name}`]} />
+        <ProviderInput key={f.name} f={f} prefix="config" id={id} error={problems[`config.${f.name}`]} />
       ))}
       {more.length > 0 && (
         <Collapsible open={advanced} onOpenChange={setAdvanced}>
@@ -487,7 +447,7 @@ function ConnectDialog({
           {/* Kept in the form while closed, so what was typed is still sent. */}
           <CollapsibleContent forceMount className="grid gap-5 pt-3 data-[state=closed]:hidden">
             {more.map((f) => (
-              <PlainField key={f.name} f={f} prefix="config" id={id} error={problems[`config.${f.name}`]} />
+              <ProviderInput key={f.name} f={f} prefix="config" id={id} error={problems[`config.${f.name}`]} />
             ))}
           </CollapsibleContent>
         </Collapsible>
@@ -516,7 +476,7 @@ function ConnectDialog({
       ) : f.sealed ? (
         <TokenField key={`${home}.${method}.${f.name}`} f={f} project={home} error={problems[`auth.${f.name}.typed`]} />
       ) : (
-        <PlainField key={`${method}.${f.name}`} f={f} prefix="auth" id={id} error={problems[`auth.${f.name}`]} />
+        <ProviderInput key={`${method}.${f.name}`} f={f} prefix="auth" id={id} error={problems[`auth.${f.name}`]} />
       ),
     );
   const picker = methods.length > 1 && (

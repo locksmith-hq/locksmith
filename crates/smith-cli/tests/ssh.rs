@@ -6,7 +6,7 @@ mod common;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
-use common::Home;
+use common::{Home, err};
 use ls_ssh::login::{Allowed, Asked, check};
 use ls_ssh::{PrivateKey, PublicKey};
 use serde_json::{Value, json};
@@ -233,10 +233,6 @@ impl World {
 
 fn out(o: &Output) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
-}
-
-fn err(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
 #[tokio::test(flavor = "multi_thread")]

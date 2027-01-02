@@ -710,6 +710,21 @@ pub(crate) fn validate_name_length(name: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// The most characters in the name of a thing one sets up: a connection, a certificate authority.
+const MAX_LABEL_CHARS: usize = 100;
+
+/// Such a name without the spaces around it: not empty, bounded and with nothing hidden in it.
+pub fn visible_name(name: &str) -> Result<String, ApiError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > MAX_LABEL_CHARS {
+        return Err(ApiError::validation(format!(
+            "`name` must be 1 to {MAX_LABEL_CHARS} characters"
+        )));
+    }
+    validate_visible("name", name)?;
+    Ok(name.to_owned())
+}
+
 /// A project's or environment's name is part of an address in the console and of a `smith` command.
 pub(crate) fn validate_slug_name(name: &str) -> Result<(), ApiError> {
     validate_name(name)?;

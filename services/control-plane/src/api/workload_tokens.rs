@@ -19,7 +19,6 @@ use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use std::net::{IpAddr, SocketAddr};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use time::OffsetDateTime;
 use tracing::Instrument;
 use utoipa::ToSchema;
@@ -268,7 +267,7 @@ async fn run(
                 claims = %named_claims(&recorded),
                 "external token matched the policy"
             );
-            if is_replay(abuse, &policy.issuer, &claims.0) {
+            if abuse.is_replay(&policy.issuer, &claims.0) {
                 Err(Denial::Replay)
             } else if policy.agent_expired {
                 Err(Denial::AgentExpired)
@@ -394,6 +393,11 @@ async fn record_denied(
         code,
         claims,
     );
+    append_denied(state, org_id, event).await;
+}
+
+/// Best effort: an event that cannot be recorded never changes the answer, which is a refusal already.
+pub(super) async fn append_denied(state: &AppState, org_id: Uuid, event: ls_audit::Event) {
     let result = state
         .db()
         .with_org(org_id, move |c| {
@@ -406,31 +410,6 @@ async fn record_denied(
     if let Err(e) = result {
         tracing::warn!(org_id = %org_id, error.type = e.error_type(), error.source = e.source_line(), "workload_identity.denied event could not be recorded");
     }
-}
-
-/// Records the token's `jti` and reports whether it was already used. Without a `jti` there is
-/// nothing to remember (best effort, design decision 6). The entry lives as long as the token
-/// would still verify (`exp` plus the verifier's leeway).
-fn is_replay(
-    abuse: &crate::auth::abuse::AbuseGuard,
-    issuer: &str,
-    claims: &serde_json::Map<String, serde_json::Value>,
-) -> bool {
-    let Some(jti) = claims.get("jti").and_then(|v| v.as_str()) else {
-        return false;
-    };
-    let exp = claims
-        .get("exp")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(0);
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let ttl = Duration::from_secs(
-        exp.saturating_add(crate::auth::external::LEEWAY_SECS)
-            .saturating_sub(now),
-    );
-    !abuse.first_use(issuer, jti, ttl)
 }
 
 /// `(claim, value)` for the string claims the policy names, nothing else from the token.

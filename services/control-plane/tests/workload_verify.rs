@@ -5,7 +5,10 @@
 //! The stub runs on loopback over plain http, so most tests use the local-dev private-host flag;
 //! the private-address tests turn it off and assert no request reaches the stub.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+mod common;
+
+use common::jwt::{TestKey, now, raw_token};
+use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -16,7 +19,6 @@ use ls_control_plane::auth::external::{
 use ls_control_plane::auth::human::Refused;
 use ls_control_plane::auth::issuers::{IssuerAccess, IssuerRegistry};
 use ls_control_plane::workload::{self, ConditionInput, IssuerKind};
-use p256::pkcs8::EncodePrivateKey as _;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -33,59 +35,6 @@ const DEV: IssuerAccess = IssuerAccess {
 const PUBLIC: IssuerAccess = IssuerAccess {
     allow_private_hosts: false,
 };
-
-/// A deterministic throwaway P-256 key (test only; `seed` makes keys distinct).
-struct TestKey {
-    kid: String,
-    signing: p256::ecdsa::SigningKey,
-}
-
-impl TestKey {
-    fn new(kid: &str, seed: u8) -> Self {
-        Self {
-            kid: kid.to_owned(),
-            signing: p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap(),
-        }
-    }
-
-    fn jwk(&self) -> Value {
-        let point = self.signing.verifying_key().to_sec1_point(false);
-        json!({
-            "kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig", "kid": self.kid,
-            "x": URL_SAFE_NO_PAD.encode(point.x().unwrap()),
-            "y": URL_SAFE_NO_PAD.encode(point.y().unwrap()),
-        })
-    }
-
-    fn mint_with(&self, header: Header, claims: &Value) -> String {
-        let der = self.signing.to_pkcs8_der().unwrap();
-        jsonwebtoken::encode(&header, claims, &EncodingKey::from_ec_der(der.as_bytes())).unwrap()
-    }
-
-    fn mint(&self, claims: &Value) -> String {
-        let mut header = Header::new(Algorithm::ES256);
-        header.kid = Some(self.kid.clone());
-        self.mint_with(header, claims)
-    }
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
-}
-
-/// A token with a hand-written header and arbitrary signature bytes.
-fn raw_token(header: &Value, claims: &Value, signature: &[u8]) -> String {
-    let enc = |v: &Value| URL_SAFE_NO_PAD.encode(serde_json::to_vec(v).unwrap());
-    format!(
-        "{}.{}.{}",
-        enc(header),
-        enc(claims),
-        URL_SAFE_NO_PAD.encode(signature)
-    )
-}
 
 struct Issuer {
     server: MockServer,

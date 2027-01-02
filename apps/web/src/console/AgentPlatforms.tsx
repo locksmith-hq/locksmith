@@ -18,7 +18,8 @@ import { Modal, ModalDescription, ModalTitle } from "./Modal";
 import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { GATEWAY_PLACEHOLDER, agentAddresses } from "./agentLogin";
 import { projects } from "./data";
-import { Picked, TargetRow, describe, everyWord, targetFrom } from "./Grants";
+import { Picked } from "./Grants";
+import { TargetRow, describe, everyWord, targetFrom } from "./TargetPicker";
 import { Head, Icon, ago, warn } from "./kit";
 import { agentPlatforms, isLive, platformAccessNames, send, workloadIdentities } from "./live";
 

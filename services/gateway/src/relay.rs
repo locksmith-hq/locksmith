@@ -45,7 +45,7 @@ use std::time::Duration;
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -600,10 +600,7 @@ fn error_body(status: StatusCode, body: ErrorBody) -> Response {
         at: Some(std::panic::Location::caller()),
     }
     .note(&mut r);
-    if let Ok(v) = HeaderValue::from_str(&request_id) {
-        r.headers_mut().insert("x-request-id", v);
-    }
-    r
+    crate::answer::with_request_id(r, &request_id)
 }
 
 /// A validated caller request.
@@ -2098,20 +2095,41 @@ fn upstream_failure(e: &reqwest::Error) -> Failure {
     }
 }
 
-/// Axum entry point: `503` until the relay is configured.
-pub async fn route(
-    State(state): State<crate::app::AppState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
+/// Runs a route of the relay; `503` until the gateway is configured.
+pub(crate) async fn when_configured<F>(
+    state: &crate::app::AppState,
+    handle: impl FnOnce(Arc<Relay>) -> F,
+) -> Response
+where
+    F: Future<Output = Response>,
+{
     match state.relay() {
-        Some(relay) => handle(relay, headers, body).await,
+        Some(relay) => handle(relay).await,
         None => error(
             StatusCode::SERVICE_UNAVAILABLE,
             "unavailable",
             &Uuid::new_v4().to_string(),
         ),
     }
+}
+
+/// Short-lived credentials, as JSON that nothing on the way may keep.
+pub(crate) fn credentials_answer(json: &[u8], request_id: &str) -> Response {
+    let r = (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "application/json")],
+        Bytes::copy_from_slice(json),
+    );
+    crate::answer::no_store(r.into_response(), request_id)
+}
+
+/// Axum entry point: `503` until the relay is configured.
+pub async fn route(
+    State(state): State<crate::app::AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    when_configured(&state, |relay| handle(relay, headers, body)).await
 }
 
 #[cfg(test)]

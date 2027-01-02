@@ -28,13 +28,13 @@
 //! Skips (passes with a note) without the stack; `E2E_REQUIRE_MCP_ACCESS=1` makes that a failure. The key is a fake
 //! and is never printed.
 
+use ls_e2e::{agent_cmd, api, bin, files, id_of, uniq};
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ls_e2e::{api, root, uniq};
 use reqwest::{Client, StatusCode};
 use rustls_pki_types::pem::PemObject as _;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
@@ -47,10 +47,6 @@ const SERVICE_TOKEN: &str = "dev-only-gateway-service-token-0123456789";
 const UPSTREAM_KEY: &str = "ls-mcp-access-fake-upstream-key-Hn4Tq8VxR2";
 /// Rule caches (decisions, catalogue, the org's document) live 10 s; every change is awaited up to this.
 const SETTLE: Duration = Duration::from_secs(40);
-
-fn bin(name: &str, var: &str) -> String {
-    env::var(var).unwrap_or_else(|_| format!("{}/target/debug/{name}", root()))
-}
 
 struct Proc(Child);
 
@@ -99,10 +95,6 @@ async fn ok(
     let (st, v) = cp(c, method, path, org, Some(body)).await;
     assert_eq!(st, want, "{method} {path}: {v}");
     v
-}
-
-fn id_of(v: &Value) -> String {
-    v["id"].as_str().unwrap().to_owned()
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -323,17 +315,6 @@ async fn start_gateway(c: &Client, ca_dir: &Path) -> (Proc, String) {
     }
 }
 
-fn agent_cmd(program: &str, home: &Path, gw: &str) -> Command {
-    let mut c = Command::new(program);
-    c.env_clear()
-        .env("PATH", env::var("PATH").unwrap_or_default())
-        .env("HOME", home)
-        .env("LOCKSMITH_HOME", home.join(".locksmith"))
-        .env("LOCKSMITH_CONTROL_PLANE_URL", api())
-        .env("LOCKSMITH_GATEWAY_URL", gw);
-    c
-}
-
 /// The agent: its HOME and the gateway it uses.
 #[derive(Clone)]
 struct Agent {
@@ -448,19 +429,6 @@ async fn until(
             s.observed_safe()
         );
         tokio::time::sleep(Duration::from_secs(1)).await;
-    }
-}
-
-fn files(dir: &Path, out: &mut Vec<PathBuf>) {
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                files(&p, out);
-            } else {
-                out.push(p);
-            }
-        }
     }
 }
 

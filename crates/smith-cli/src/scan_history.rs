@@ -2,7 +2,7 @@
 //! repository, so these read every commit rather than the files as they are now.
 
 use crate::Fail;
-use ls_core::ExitCode;
+use crate::fail;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -16,10 +16,6 @@ pub struct Added {
     pub text: Vec<u8>,
     /// The line number in the file of each line of `text`.
     pub lines: Vec<usize>,
-}
-
-fn fail(msg: impl Into<String>) -> Fail {
-    Fail(ExitCode::Failure, msg.into())
 }
 
 fn answer(dir: &Path, args: &[&str]) -> Option<String> {

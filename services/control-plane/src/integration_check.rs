@@ -14,12 +14,11 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use reqwest::{StatusCode, Url};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::share_rewrap::ORG_HEADER;
+use crate::peer::{Peer, from_peer};
 
 /// Largest answer read: a check id and a short reason, or a picker's choices (at most `ls_providers::MAX_CHOICES`).
 const MAX_ANSWER: usize = 256 * 1024;
@@ -94,85 +93,30 @@ pub fn parse(body: &[u8], check_id: Uuid) -> Result<Outcome, CheckError> {
     }
 }
 
+from_peer!(CheckError);
+
 /// Asks the gateway over HTTP. No `Debug`/`Clone`: it holds the service token.
-pub struct GatewayIntegrationCheck {
-    client: reqwest::Client,
-    base: Url,
-    token: SecretString,
-}
+pub struct GatewayIntegrationCheck(Peer);
 
 impl GatewayIntegrationCheck {
-    /// `url` is the gateway's base URL; `token` the gateway service token.
+    /// `url` is the gateway's base URL (`LOCKSMITH_GATEWAY_URL`); `token` the gateway service token.
     pub fn new(url: &str, token: &SecretString) -> Result<Self, CheckError> {
-        let client = ls_http::builder()
-            .map_err(|_| CheckError::Setup)?
-            .connect_timeout(Duration::from_secs(3))
-            // The gateway gives a check 20 seconds.
-            .timeout(Duration::from_secs(25))
-            .build()
-            .map_err(|_| CheckError::Setup)?;
-        let base = Url::parse(url).map_err(|_| CheckError::Setup)?;
-        Ok(Self {
-            client,
-            base,
-            token: SecretString::from(token.expose_secret().to_owned()),
-        })
-    }
-
-    fn url(&self, check_id: Uuid) -> Result<Url, CheckError> {
-        let mut url = self.base.clone();
-        url.path_segments_mut()
-            .map_err(|_| CheckError::Setup)?
-            .pop_if_empty()
-            .extend([
-                "internal",
-                "v1",
-                "integration-checks",
-                &check_id.to_string(),
-                "run",
-            ]);
-        Ok(url)
+        // The gateway gives a check 20 seconds.
+        Ok(Self(Peer::gateway(url, token, Duration::from_secs(25))?))
     }
 }
 
 impl IntegrationCheck for GatewayIntegrationCheck {
     fn run(&self, org_id: Uuid, check_id: Uuid) -> CheckFuture<'_> {
         Box::pin(async move {
-            let resp = self
-                .client
-                .post(self.url(check_id)?)
-                .bearer_auth(self.token.expose_secret())
-                .header(ORG_HEADER, org_id.to_string())
-                .send()
-                .await
-                .map_err(|e| {
-                    ls_service::telemetry::call_unanswered(
-                        "gateway",
-                        "integration_check",
-                        ls_http::error_type(&e),
-                    );
-                    CheckError::Unavailable
-                })?;
-            if resp.status() != StatusCode::OK {
-                ls_service::telemetry::call_refused(
-                    "gateway",
-                    "integration_check",
-                    resp.status().as_u16(),
-                );
-                return Err(CheckError::Unavailable);
-            }
-            let bytes = resp.bytes().await.map_err(|e| {
-                ls_service::telemetry::call_unanswered(
-                    "gateway",
-                    "integration_check",
-                    ls_http::error_type(&e),
-                );
-                CheckError::Unavailable
-            })?;
-            if bytes.len() > MAX_ANSWER {
-                return Err(CheckError::Malformed);
-            }
-            parse(&bytes, check_id)
+            let path = ["integration-checks", &check_id.to_string(), "run"];
+            let answer = self
+                .0
+                .post("integration_check", &path)?
+                .org(org_id)
+                .ok(MAX_ANSWER)
+                .await?;
+            parse(&answer, check_id)
         })
     }
 }
@@ -215,15 +159,17 @@ mod tests {
         }
     }
 
-    #[test]
-    fn builds_the_run_url() {
-        for base in ["http://127.0.0.1:8080", "http://127.0.0.1:8080/"] {
-            let g =
-                GatewayIntegrationCheck::new(base, &SecretString::from("t".to_owned())).unwrap();
-            assert_eq!(
-                g.url(CHECK).unwrap().as_str(),
-                format!("http://127.0.0.1:8080/internal/v1/integration-checks/{CHECK}/run")
-            );
-        }
+    #[tokio::test]
+    async fn asks_for_the_check() {
+        let asked = crate::peer::testing::asked(|url, token| async move {
+            GatewayIntegrationCheck::new(&url, &token)?
+                .run(Uuid::from_u128(7), CHECK)
+                .await
+        })
+        .await;
+        assert_eq!(
+            asked,
+            format!("POST /internal/v1/integration-checks/{CHECK}/run")
+        );
     }
 }

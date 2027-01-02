@@ -7,10 +7,6 @@ use std::process::Output;
 
 const SECRET: &str = "fake_db_password_9f3a1c77";
 
-fn s(b: &[u8]) -> String {
-    String::from_utf8_lossy(b).into_owned()
-}
-
 fn scan(h: &Home, r: &Repo, args: &[&str]) -> Output {
     let mut full = vec!["scan"];
     full.extend_from_slice(args);

@@ -1,5 +1,5 @@
 use super::*;
-use crate::decrypt::testkit;
+use crate::decrypt::testkit::{self, TOKEN};
 use crate::decrypt::{CacheSettings, DekCache};
 use axum::body::Body;
 use axum::http::Request;
@@ -8,7 +8,6 @@ use tower::ServiceExt;
 use wiremock::matchers::{body_string_contains, header as has_header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const TOKEN: &str = "test-only-gateway-service-token-0123456789";
 const ORG: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000002a1);
 const ENV: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000002e1);
 const FLOW: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000002f1);
@@ -66,14 +65,7 @@ fn test_http() -> reqwest::Client {
 }
 
 fn cp(server: &MockServer) -> Arc<ControlPlane> {
-    Arc::new(
-        ControlPlane::new(
-            Url::parse(&server.uri()).unwrap(),
-            Uuid::nil(),
-            SecretString::from(TOKEN),
-        )
-        .unwrap(),
-    )
+    testkit::control_plane(&server.uri())
 }
 
 /// The environment's X-Wing key, which the fake KMS "unwraps" to `dek`.

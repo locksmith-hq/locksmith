@@ -34,6 +34,7 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::Fail;
 use crate::server_cmd::Api;
+use crate::{fail, usage};
 use reqwest::Method;
 
 /// What replaces a removed setting.
@@ -106,14 +107,6 @@ pub struct Part {
     pub name: &'static str,
     pub bytes: Vec<u8>,
     pub redacted: usize,
-}
-
-fn fail(msg: impl Into<String>) -> Fail {
-    Fail(ExitCode::Failure, msg.into())
-}
-
-fn usage(msg: impl Into<String>) -> Fail {
-    Fail(ExitCode::Usage, msg.into())
 }
 
 /// `30m`, `24h`, `7d`.

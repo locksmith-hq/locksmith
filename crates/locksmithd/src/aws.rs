@@ -4,9 +4,9 @@
 //! minutes before expiry). Real credentials are read from the vault per request and only reach
 //! the relay's re-signing step.
 
-use crate::{Actor, Daemon, State, deny_rule, err, now, rec};
+use crate::{Actor, Daemon, State, deny_rule, err, now, rec, tcp_actor};
 use ls_ipc::{ErrorCode, Response};
-use ls_platform::proc::{Peer, ProcId};
+use ls_platform::proc::Peer;
 use ls_proxy::Deny;
 use ls_proxy::aws::{AwsAuthority, AwsSession, Call, Credentials, policy::Policy, sts};
 use ls_redact::binding::{AwsProfile, Binding};
@@ -407,24 +407,11 @@ pub fn parse_keys(v: &[u8]) -> Result<Credentials, String> {
     })
 }
 
+/// What the audit log calls a process that reached this relay.
+const CLIENT: &str = "AWS client";
+
 /// The relay's view of the daemon.
 pub struct Relay(pub Arc<Daemon>);
-
-fn deny(status: u16, m: impl Into<String>) -> Deny {
-    Deny {
-        status,
-        message: m.into(),
-    }
-}
-
-fn tcp_actor(p: ProcId) -> Actor {
-    Actor {
-        pid: p.pid,
-        start: p.start,
-        exe: "(AWS client over loopback TCP)".into(),
-        exe_hash: String::new(),
-    }
-}
 
 impl Relay {
     /// Upstream credentials: the stored keys, or (with `role_arn`) cached STS ones.
@@ -456,7 +443,7 @@ impl Relay {
             3600,
             sts_endpoint().as_deref(),
         )
-        .map_err(|e| deny(502, format!("AssumeRole {role}: {e}")))?;
+        .map_err(|e| Deny::new(502, format!("AssumeRole {role}: {e}")))?;
         roles.insert(
             key,
             RoleCreds {
@@ -481,7 +468,7 @@ impl AwsAuthority for Relay {
         let (lease, project, env, profile, policy, dummy_secret) = {
             let m = d.aws.dummies.lock().unwrap_or_else(|e| e.into_inner());
             let Some(t) = m.get(access_key_id) else {
-                return Err(deny(
+                return Err(Deny::new(
                     403,
                     "The security token included in the request is invalid (unknown or revoked Locksmith dummy key)",
                 ));
@@ -513,7 +500,7 @@ impl AwsAuthority for Relay {
             Ok(o) if !o.is_empty() => o,
             _ => {
                 block(&mut st, &d.me, "aws_peer_unknown");
-                return Err(deny(
+                return Err(Deny::new(
                     403,
                     "Locksmith could not identify the process using the AWS relay",
                 ));
@@ -524,29 +511,32 @@ impl AwsAuthority for Relay {
             match st.leases.authorize(*o, "aws", &project, &env, t) {
                 Ok(l) if l.id == lease => {}
                 Ok(_) => {
-                    block(&mut st, &tcp_actor(*o), "aws_other_session");
-                    return Err(deny(403, "dummy AWS key belongs to another session"));
+                    block(&mut st, &tcp_actor(*o, CLIENT), "aws_other_session");
+                    return Err(Deny::new(403, "dummy AWS key belongs to another session"));
                 }
                 Err(den) => {
-                    block(&mut st, &tcp_actor(*o), &deny_rule(&den));
-                    return Err(deny(
+                    block(&mut st, &tcp_actor(*o, CLIENT), &deny_rule(&den));
+                    return Err(Deny::new(
                         403,
                         format!("Locksmith refused the AWS request: {den}"),
                     ));
                 }
             }
         }
-        let actor = tcp_actor(owners[0]);
+        let actor = tcp_actor(owners[0], CLIENT);
         let stored = match &st.vault {
             None => {
                 block(&mut st, &actor, "vault_locked");
-                return Err(deny(403, "Locksmith vault is locked"));
+                return Err(Deny::new(403, "Locksmith vault is locked"));
             }
             Some(v) => match v.get_secret(&project, &env, &profile.key) {
-                Ok(s) => parse_keys(s.expose()).map_err(|e| deny(502, e))?,
+                Ok(s) => parse_keys(s.expose()).map_err(|e| Deny::new(502, e))?,
                 Err(_) => {
                     block(&mut st, &actor, "aws_credential_missing");
-                    return Err(deny(403, format!("vault key {} is missing", profile.key)));
+                    return Err(Deny::new(
+                        403,
+                        format!("vault key {} is missing", profile.key),
+                    ));
                 }
             },
         };

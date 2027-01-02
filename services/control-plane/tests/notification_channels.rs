@@ -4,23 +4,13 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::people::{Person, World};
+use common::people::{Person, World, ledger};
 use ls_audit::{Actor, Attrs, Code, Event, Host, Target, attr, kind, outcome};
 use ls_control_plane::audit;
 use ls_control_plane::db::sql;
 use ls_control_plane::notify::Kind;
 use ls_control_plane::notify::channel::{self, Group, Notice, Page};
 use uuid::Uuid;
-
-async fn ledger(w: &World, org: Uuid, event: Event) {
-    w.pg.app_db(Default::default())
-        .with_org(org, move |c| {
-            Box::pin(async move { audit::append(c, org, &event).await.map(|_| ()) })
-        })
-        .await
-        .map_err(|e: sql::Error| e)
-        .unwrap();
-}
 
 async fn read(w: &World, org: Uuid, after: i64, limit: i64) -> Page {
     w.pg.app_db(Default::default())

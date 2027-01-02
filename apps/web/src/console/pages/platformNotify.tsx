@@ -505,6 +505,23 @@ function Rules({ unread }: { unread: number }) {
   );
 }
 
+/** The heading above the notifications of one product. */
+const AreaRow = ({ product, cols }: { product: string; cols: number }) => (
+  <TableRow className="area">
+    <TableHead colSpan={cols} scope="colgroup">
+      {product}
+    </TableHead>
+  </TableRow>
+);
+
+const KindCell = ({ label, about }: { label: string; about: string }) => (
+  <TableCell>
+    <span className="font-medium">{label}</span>
+    <br />
+    <span className="text-muted-foreground">{about}</span>
+  </TableCell>
+);
+
 function RuleRows({
   id,
   label,
@@ -528,19 +545,9 @@ function RuleRows({
 }) {
   return (
     <>
-      {first && (
-        <TableRow className="area">
-          <TableHead colSpan={cols.length + 2} scope="colgroup">
-            {product}
-          </TableHead>
-        </TableRow>
-      )}
+      {first && <AreaRow product={product} cols={cols.length + 2} />}
       <TableRow>
-        <TableCell>
-          <span className="font-medium">{label}</span>
-          <br />
-          <span className="text-muted-foreground">{about}</span>
-        </TableCell>
+        <KindCell label={label} about={about} />
         <TableCell>
           <Dropdown
             aria-label={`Who is told about ${label}`}
@@ -917,19 +924,9 @@ function LiveRuleRow(props: {
   const { kind, product, label, about, first, cols, inbox, email, emailOff, toggle } = props;
   return (
     <>
-      {first && (
-        <TableRow className="area">
-          <TableHead colSpan={cols} scope="colgroup">
-            {product}
-          </TableHead>
-        </TableRow>
-      )}
+      {first && <AreaRow product={product} cols={cols} />}
       <TableRow>
-        <TableCell>
-          <span className="font-medium">{label}</span>
-          <br />
-          <span className="text-muted-foreground">{about}</span>
-        </TableCell>
+        <KindCell label={label} about={about} />
         <TableCell className="pf-c">
           <Checkbox
             checked={inbox}

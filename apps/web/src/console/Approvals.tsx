@@ -4,6 +4,7 @@
 // refuses it. A push, a connection to a database and cloud credentials are held the same way, each approved on the
 // terms the API offers for it. The list filters and pages; a row opens its details in the side panel; deciding is a centred modal (AGENTS.md,
 // UI rules). Times show in the viewer's own time zone.
+import { ChoiceCards } from "./ChoiceCards";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "@locksmith-hq/ui/agent-logo";
 import { Search } from "lucide-react";
@@ -12,17 +13,8 @@ import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-  FieldTitle,
-} from "@locksmith-hq/ui/field";
+import { FieldLegend, FieldSet } from "@locksmith-hq/ui/field";
 import { Label } from "@locksmith-hq/ui/label";
-import { RadioGroup, RadioGroupItem } from "@locksmith-hq/ui/radio-group";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@locksmith-hq/ui/sheet";
 import { Textarea } from "@locksmith-hq/ui/textarea";
 import { Dropdown, Option } from "../Dropdown";
@@ -700,28 +692,16 @@ function Decide({
         ) : approve ? (
           <FieldSet>
             <FieldLegend variant="label">What to let through</FieldLegend>
-            <RadioGroup
+            <ChoiceCards
+              id="approve-scope"
+              label="What to let through"
               value={scope}
-              onValueChange={(v) => setScope(v as "call" | "rule")}
-              aria-label="What to let through"
-            >
-              {(
-                [
-                  ["call", words.once, words.exact],
-                  ["rule", `${words.same}, for a while`, words.differs],
-                ] as const
-              ).map(([v, t, d]) => (
-                <FieldLabel key={v} htmlFor={`approve-scope-${v}`}>
-                  <Field orientation="horizontal">
-                    <FieldContent>
-                      <FieldTitle>{t}</FieldTitle>
-                      <FieldDescription>{d}</FieldDescription>
-                    </FieldContent>
-                    <RadioGroupItem value={v} id={`approve-scope-${v}`} />
-                  </Field>
-                </FieldLabel>
-              ))}
-            </RadioGroup>
+              onChange={setScope}
+              options={[
+                { id: "call", title: words.once, about: words.exact },
+                { id: "rule", title: `${words.same}, for a while`, about: words.differs },
+              ]}
+            />
             {scope === "rule" && <ForHowLong minutes={minutes} onChange={setMinutes} />}
           </FieldSet>
         ) : (

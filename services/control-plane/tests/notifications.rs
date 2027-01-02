@@ -4,10 +4,10 @@
 
 mod common;
 
+use common::people::{Person, World, ledger};
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
-use common::people::{Person, World};
 use ls_audit::{Actor, Attrs, Event, Text, attr, kind, outcome};
 use ls_control_plane::app::AgentOAuth;
 use ls_control_plane::audit;
@@ -74,17 +74,6 @@ async fn setup() -> Setup {
         bob,
         alice,
     }
-}
-
-/// Appends a ledger event as the API does, in its own committed transaction.
-async fn ledger(w: &World, org: Uuid, event: Event) {
-    w.pg.app_db(Default::default())
-        .with_org(org, move |c| {
-            Box::pin(async move { audit::append(c, org, &event).await.map(|_| ()) })
-        })
-        .await
-        .map_err(|e: sql::Error| e)
-        .unwrap();
 }
 
 fn paused(who: &Person, org: Uuid) -> Event {

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{Path, State};
-use axum::http::HeaderMap;
+
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
@@ -23,6 +23,7 @@ use super::client::{PgClient, PgClientError, PgClients, PgServer, Row};
 use crate::config::PgTls;
 use crate::credential;
 use crate::decrypt::{CacheSettings, ControlPlane, Decryptor, DekCache, Unwrapper};
+use crate::internal_route::{InternalOrg, internal_route};
 use crate::tenants::BindingsSource;
 
 /// The route, relative to the gateway's root.
@@ -101,6 +102,8 @@ pub struct Checked {
     pub error: Option<String>,
 }
 
+internal_route!(AccountCheckState);
+
 pub fn router(state: AccountCheckState) -> Router {
     Router::new().route(PATH, post(run)).with_state(state)
 }
@@ -108,15 +111,8 @@ pub fn router(state: AccountCheckState) -> Router {
 async fn run(
     State(state): State<AccountCheckState>,
     Path(secret_id): Path<Uuid>,
-    headers: HeaderMap,
+    InternalOrg(org): InternalOrg,
 ) -> Response {
-    let org = match state
-        .control_plane
-        .admit_internal(state.fixed_org, &headers)
-    {
-        Ok(org) => org,
-        Err(status) => return status.into_response(),
-    };
     let outcome = tokio::time::timeout(CHECK_LIMIT, carry_out(&state, org, secret_id))
         .await
         .unwrap_or(Err("timeout"));

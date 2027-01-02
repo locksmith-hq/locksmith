@@ -17,6 +17,8 @@
 //! `locksmith-checkpoint-v1`). The `postgres` feature adds [`pg`], the Postgres store with the
 //! transactional append; without it the crate stays pure.
 //!
+//! The `signer` feature adds `signer`, the keys that sign checkpoints.
+//!
 //! [`verifier`] checks one org's records against its signed checkpoints under a set of public
 //! keys (task 5.1), and [`export`] defines the JSON Lines an export directory holds, so the
 //! offline verifier and the exporter read and write the same format.
@@ -29,6 +31,8 @@ pub mod export;
 pub mod hybrid;
 #[cfg(feature = "postgres")]
 pub mod pg;
+#[cfg(feature = "signer")]
+pub mod signer;
 pub mod verifier;
 
 pub use checkpoint::{CHECKPOINT_DOMAIN, CheckpointBody, SignedCheckpoint};

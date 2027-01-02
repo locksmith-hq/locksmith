@@ -4,39 +4,9 @@
 mod common;
 use common::*;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
-use std::sync::Once;
-use std::time::{Duration, Instant};
-
-fn s(b: &[u8]) -> String {
-    String::from_utf8_lossy(b).into_owned()
-}
-
-fn bin_dir() -> PathBuf {
-    Path::new(env!("CARGO_BIN_EXE_smith"))
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
-
-fn locksmithd() -> PathBuf {
-    static BUILD: Once = Once::new();
-    let p = bin_dir().join("locksmithd");
-    BUILD.call_once(|| {
-        if !p.exists() {
-            let cargo = std::env::var("CARGO").unwrap_or("cargo".into());
-            assert!(
-                Command::new(cargo)
-                    .args(["build", "-p", "locksmithd"])
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-        }
-    });
-    p
-}
+use std::time::Duration;
 
 /// A home plus its own runtime dir; kills whatever daemon it started.
 struct Env {
@@ -135,18 +105,6 @@ impl Drop for Env {
     fn drop(&mut self) {
         self.kill_daemon("KILL");
         let _ = std::fs::remove_dir_all(&self.run);
-    }
-}
-
-fn wait_for(p: &Path) {
-    let t = Instant::now();
-    while !p.exists() {
-        assert!(
-            t.elapsed() < Duration::from_secs(30),
-            "timed out waiting for {}",
-            p.display()
-        );
-        std::thread::sleep(Duration::from_millis(50));
     }
 }
 

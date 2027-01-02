@@ -2,6 +2,7 @@
 // no agent ever holds the credential. A person reviews each tool's risk, and access rules say which agents may call
 // which tools: each server's default access covers reviewed tools, and exceptions allow, ask approval or deny beyond it.
 // Addresses: #/access/mcp-servers, and #/access/mcp-servers/<id>/<tab> for one server.
+import { TextField } from "../TextField";
 import { pickedDate } from "../time";
 import { DocsLink } from "../docs";
 import { ConnectionTest } from "@locksmith-hq/ui/connection-test";
@@ -59,7 +60,6 @@ import {
   When,
   agents,
   ago,
-  members,
   plural,
   secrets,
   warn,
@@ -68,7 +68,7 @@ import {
 } from "../kit";
 import { paid } from "../paid";
 import { GateBadge, Locked, useLocked } from "../plans";
-import { sessions, viewer } from "../data";
+import { memberName, sessions, viewer } from "../data";
 import { can } from "../permissions";
 import { useBindings } from "./bindings-data";
 import { useSecrets, type Secret } from "./gateway-data";
@@ -466,8 +466,6 @@ const setsRules = () => can("mcp.rules");
 
 const subjectApiKind = (k: SubjectKind) =>
   k === "user" ? "member" : k === "agent" ? "agent" : k === "group" ? "group" : "project";
-/** A member's name for their email, when the members list gives one. */
-const memberName = (email: string) => members.find((m) => m.email === email)?.name || email;
 /**
  * What the console shows for a subject's id: an agent's name, a person's name (their email when they have none),
  * a group's or a project's name. An id the console does not know stays as it is.
@@ -515,49 +513,6 @@ function EffectBadge({ effect }: { effect: Effect }) {
     <Badge variant={effect === "deny" ? "destructive" : effect === "approve" ? "secondary" : "default"}>
       {effectLabel(effect)}
     </Badge>
-  );
-}
-
-function TextField({
-  id,
-  label,
-  value,
-  onChange,
-  error,
-  hint,
-  placeholder,
-  mono = true,
-  required,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  error?: string;
-  hint?: ReactNode;
-  placeholder?: string;
-  mono?: boolean;
-  /** Must be filled in: a star follows the label. */
-  required?: boolean;
-}) {
-  return (
-    <Field data-invalid={!!error || undefined}>
-      <FieldLabel htmlFor={id} required={required}>
-        {label}
-      </FieldLabel>
-      <Input
-        id={id}
-        aria-required={required}
-        className={mono ? "mono" : undefined}
-        value={value}
-        placeholder={placeholder}
-        spellCheck={false}
-        autoComplete="off"
-        aria-invalid={!!error || undefined}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      {error ? <FieldError>{error}</FieldError> : hint && <FieldDescription>{hint}</FieldDescription>}
-    </Field>
   );
 }
 

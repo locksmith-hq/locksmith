@@ -719,6 +719,8 @@ export const members: Member[] = [
     seen: NOW - 6 * d,
   },
 ];
+/** A member's name for their email, when the members list gives one. */
+export const memberName = (email: string) => members.find((m) => m.email === email)?.name || email;
 
 /** Sample users from the viewer's other workspaces, offered when inviting; the API's search replaces them when connected. */
 export const inviteCandidates: { name: string | null; email: string }[] = [

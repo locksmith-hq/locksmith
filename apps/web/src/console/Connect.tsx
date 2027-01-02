@@ -3,11 +3,11 @@
 // sees which app asks and where it sends them back, picks the workspace and allows. The API makes the app's agent,
 // grants it the secrets the person may use themselves, and returns the redirect with a one-time code. Nothing here
 // sees a token or a secret: the code goes straight back to the app, which exchanges it with its PKCE verifier.
+import { WorkspacePicker } from "./WorkspacePicker";
 import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
 import { Mark } from "@locksmith-hq/ui/mark";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@locksmith-hq/ui/select";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { useState } from "react";
 import { AppearanceToggle, useAppearance } from "@locksmith-hq/ui/appearance";
@@ -147,23 +147,7 @@ export function Connect({
                 through Locksmith, and never sees their values.
               </p>
             </div>
-            {orgs.length > 1 && (
-              <label className="flex flex-col gap-1.5 text-sm font-medium">
-                Workspace
-                <Select value={org} onValueChange={setOrg}>
-                  <SelectTrigger aria-label="Workspace" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {orgs.map((o) => (
-                      <SelectItem key={o.id} value={o.id}>
-                        {o.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </label>
-            )}
+            <WorkspacePicker orgs={orgs} value={org} onChange={setOrg} />
             <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-sm text-muted-foreground">
               <li>Every use is checked and written to the audit log.</li>
               <li>Stop it any time from Agent sessions, or delete its agent.</li>

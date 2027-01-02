@@ -13,12 +13,11 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use reqwest::{StatusCode, Url};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::share_rewrap::ORG_HEADER;
+use crate::peer::{Peer, from_peer};
 
 /// Largest answer read from the gateway.
 const MAX_ANSWER: usize = 256 * 1024;
@@ -112,79 +111,31 @@ pub fn parse(body: &[u8], sync_id: Uuid) -> Result<RunReport, RunError> {
     Ok(r)
 }
 
+from_peer!(RunError);
+
 /// Asks the gateway over HTTP. No `Debug`/`Clone`: it holds the service token.
-pub struct GatewaySyncRunner {
-    client: reqwest::Client,
-    base: Url,
-    token: SecretString,
-}
+pub struct GatewaySyncRunner(Peer);
 
 impl GatewaySyncRunner {
     /// `url` is the gateway's base URL (`LOCKSMITH_GATEWAY_URL`); `token` the gateway service token.
     pub fn new(url: &str, token: &SecretString) -> Result<Self, RunError> {
-        let client = ls_http::builder()
-            .map_err(|_| RunError::Setup)?
-            .connect_timeout(Duration::from_secs(3))
-            // The gateway answers within 50 s (its RUN_LIMIT: writes stop at 35 s, each call at most 10 s), so a timeout
-            // here means the gateway is gone, not that it is still writing.
-            .timeout(Duration::from_secs(60))
-            .build()
-            .map_err(|_| RunError::Setup)?;
-        let base = Url::parse(url).map_err(|_| RunError::Setup)?;
-        Ok(Self {
-            client,
-            base,
-            token: SecretString::from(token.expose_secret().to_owned()),
-        })
-    }
-
-    fn url(&self, sync_id: Uuid) -> Result<Url, RunError> {
-        let mut url = self.base.clone();
-        url.path_segments_mut()
-            .map_err(|_| RunError::Setup)?
-            .pop_if_empty()
-            .extend(["internal", "v1", "syncs", &sync_id.to_string(), "run"]);
-        Ok(url)
+        // The gateway answers within 50 s (its RUN_LIMIT: writes stop at 35 s, each call at most 10 s), so a timeout here
+        // means the gateway is gone, not that it is still writing.
+        Ok(Self(Peer::gateway(url, token, Duration::from_secs(60))?))
     }
 }
 
 impl SyncRunner for GatewaySyncRunner {
     fn run(&self, org_id: Uuid, sync_id: Uuid) -> RunFuture<'_> {
         Box::pin(async move {
-            let mut resp = self
-                .client
-                .post(self.url(sync_id)?)
-                .bearer_auth(self.token.expose_secret())
-                .header(ORG_HEADER, org_id.to_string())
-                .send()
-                .await
-                .map_err(|e| {
-                    ls_service::telemetry::call_unanswered(
-                        "gateway",
-                        "sync_run",
-                        ls_http::error_type(&e),
-                    );
-                    RunError::Unavailable
-                })?;
-            if resp.status() != StatusCode::OK {
-                ls_service::telemetry::call_refused("gateway", "sync_run", resp.status().as_u16());
-                return Err(RunError::Unavailable);
-            }
-            let mut body = Vec::new();
-            while let Some(chunk) = resp.chunk().await.map_err(|e| {
-                ls_service::telemetry::call_unanswered(
-                    "gateway",
-                    "sync_run",
-                    ls_http::error_type(&e),
-                );
-                RunError::Unavailable
-            })? {
-                if body.len() + chunk.len() > MAX_ANSWER {
-                    return Err(RunError::Malformed);
-                }
-                body.extend_from_slice(&chunk);
-            }
-            parse(&body, sync_id)
+            let path = ["syncs", &sync_id.to_string(), "run"];
+            let answer = self
+                .0
+                .post("sync_run", &path)?
+                .org(org_id)
+                .ok(MAX_ANSWER)
+                .await?;
+            parse(&answer, sync_id)
         })
     }
 }
@@ -216,16 +167,14 @@ mod tests {
         assert_eq!(parse(b"nope", SYNC), Err(RunError::Malformed));
     }
 
-    #[test]
-    fn builds_the_run_url() {
-        let g = GatewaySyncRunner::new(
-            "http://127.0.0.1:8080/",
-            &SecretString::from("t".to_owned()),
-        )
-        .unwrap();
-        assert_eq!(
-            g.url(SYNC).unwrap().as_str(),
-            format!("http://127.0.0.1:8080/internal/v1/syncs/{SYNC}/run")
-        );
+    #[tokio::test]
+    async fn asks_for_the_sync() {
+        let asked = crate::peer::testing::asked(|url, token| async move {
+            GatewaySyncRunner::new(&url, &token)?
+                .run(Uuid::from_u128(7), SYNC)
+                .await
+        })
+        .await;
+        assert_eq!(asked, format!("POST /internal/v1/syncs/{SYNC}/run"));
     }
 }

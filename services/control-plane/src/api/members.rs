@@ -274,6 +274,23 @@ fn member_from_row(r: &sql::PgRow) -> sql::Result<Member> {
     })
 }
 
+/// One member with their groups; `404` when they are not in the workspace.
+async fn read_member(c: &mut PgConnection, org_id: Uuid, target: Uuid) -> Result<Member, ApiError> {
+    let row = sql::query(concat!(
+        member_cols!(),
+        "\
+         FROM memberships m JOIN users u ON u.id = m.user_id \
+         WHERE m.org_id = $1 AND m.user_id = $2"
+    ))
+    .bind(org_id)
+    .bind(target)
+    .fetch_optional(&mut *c)
+    .await?;
+    let mut member = one(row, member_from_row)?;
+    with_groups(c, std::slice::from_mut(&mut member)).await?;
+    Ok(member)
+}
+
 /// Fills in the groups of `members`, each list ordered by name.
 async fn with_groups(c: &mut PgConnection, members: &mut [Member]) -> Result<(), ApiError> {
     if members.is_empty() {
@@ -583,18 +600,7 @@ pub async fn read(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let row = sql::query(concat!(
-                    member_cols!(),
-                    "\
-                     FROM memberships m JOIN users u ON u.id = m.user_id \
-                     WHERE m.org_id = $1 AND m.user_id = $2"
-                ))
-                .bind(org_id)
-                .bind(target)
-                .fetch_optional(&mut *c)
-                .await?;
-                let mut member = one(row, member_from_row)?;
-                with_groups(c, std::slice::from_mut(&mut member)).await?;
+                let member = read_member(c, org_id, target).await?;
                 // Their reach as the API enforces it when they act: the installed project access
                 // source, asked as them, plus what was given to them.
                 let them = Caller {
@@ -694,18 +700,7 @@ pub async fn set_role(
                     let event = audit::member_role_changed(me, org_id, target, role_text(next)?);
                     audit::append(c, org_id, &event).await?;
                 }
-                let row = sql::query(concat!(
-                    member_cols!(),
-                    "\
-                     FROM memberships m JOIN users u ON u.id = m.user_id \
-                     WHERE m.org_id = $1 AND m.user_id = $2"
-                ))
-                .bind(org_id)
-                .bind(target)
-                .fetch_optional(&mut *c)
-                .await?;
-                let mut member = one(row, member_from_row)?;
-                with_groups(c, std::slice::from_mut(&mut member)).await?;
+                let member = read_member(c, org_id, target).await?;
                 Ok::<_, ApiError>((member, change))
             })
         })

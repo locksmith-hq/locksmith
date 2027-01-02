@@ -1,6 +1,8 @@
 // MCP servers (the gateway's access model): the upstream MCP servers the org connected, the risk a person gave each of
 // their tools, and the rules that say which agents may call which tools. Pure helpers and the sample data the console
 // shows without a control plane, so the shapes are tested without a page.
+import { dayField } from "../time";
+import { lowerFirst } from "../words";
 import { localDateTime } from "../time";
 import type {
   McpAccountList,
@@ -186,8 +188,6 @@ export function toolsLabel(r: Pick<McpRule, "tools" | "risk_max" | "tool_names">
 /** A rule in one line: "Needs approval: all tools". */
 export const ruleLabel = (r: Pick<McpRule, "effect" | "tools" | "risk_max" | "tool_names">) =>
   `${effectLabel(r.effect)}: ${r.tools === "named" ? toolsLabel(r) : lowerFirst(toolsLabel(r))}`;
-
-const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 /** A subject inside a sentence ("…, for every agent"): names keep their case. */
 export const subjectInText = (
@@ -673,9 +673,8 @@ export const blankRule = (): RuleForm => ({
 
 type RuleField = "subject" | "tools" | "expires";
 
-const pad = (n: number) => String(n).padStart(2, "0");
 /** A day in the viewer's own time zone, from the browser, as YYYY-MM-DD: what a date field holds. */
-export const localDay = (d: Date = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+export const localDay = (d: Date = new Date()) => dayField(d);
 /** The last second of a YYYY-MM-DD day in the viewer's own time zone, as the instant the API stores. */
 export function endOfLocalDay(day: string): string {
   const [y, m, d] = day.split("-").map(Number);

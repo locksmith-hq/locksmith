@@ -5,6 +5,7 @@
 
 mod common;
 
+use common::http::bearer;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -49,10 +50,6 @@ fn state(db: Database, token: Option<&str>) -> AppState {
         Some(t) => s.with_service_token(ServiceToken::new(SecretString::from(t))),
         None => s,
     }
-}
-
-fn bearer(t: &str) -> String {
-    format!("Bearer {t}")
 }
 
 async fn send(app: &Router, req: Request<Body>) -> Reply {

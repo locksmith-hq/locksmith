@@ -4,8 +4,9 @@
 
 mod common;
 
+use common::jwt::{TestKey, now, raw_token};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -19,7 +20,6 @@ use ls_control_plane::app::{self, AppState};
 use ls_control_plane::auth::OrgBinding;
 use ls_control_plane::auth::human::{HumanAuth, HumanAuthConfig};
 use ls_control_plane::readiness::ReadyFlag;
-use p256::pkcs8::EncodePrivateKey as _;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use wiremock::matchers::{method, path};
@@ -34,64 +34,11 @@ const MIN_REFRESH: Duration = Duration::from_secs(1);
 /// For tests that must see no second fetch at all, however slow the runner (issue #491).
 const NO_REFRESH: Duration = Duration::from_secs(3600);
 
-/// A deterministic throwaway P-256 key (test only; `seed` makes keys distinct).
-struct TestKey {
-    kid: String,
-    signing: p256::ecdsa::SigningKey,
-}
-
-impl TestKey {
-    fn new(kid: &str, seed: u8) -> Self {
-        Self {
-            kid: kid.to_owned(),
-            signing: p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap(),
-        }
-    }
-
-    fn jwk(&self) -> Value {
-        let point = self.signing.verifying_key().to_sec1_point(false);
-        json!({
-            "kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig", "kid": self.kid,
-            "x": URL_SAFE_NO_PAD.encode(point.x().unwrap()),
-            "y": URL_SAFE_NO_PAD.encode(point.y().unwrap()),
-        })
-    }
-
-    fn encoding_key(&self) -> EncodingKey {
-        let der = self.signing.to_pkcs8_der().unwrap();
-        EncodingKey::from_ec_der(der.as_bytes())
-    }
-
-    fn mint(&self, claims: &Value) -> String {
-        let mut header = Header::new(Algorithm::ES256);
-        header.kid = Some(self.kid.clone());
-        jsonwebtoken::encode(&header, claims, &self.encoding_key()).unwrap()
-    }
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
-}
-
 fn claims(sub: &str) -> Value {
     json!({
         "iss": ISSUER, "aud": AUDIENCE, "sub": sub, "exp": now() + 600,
         "email": format!("{sub}@example.com"), "email_verified": true,
     })
-}
-
-/// An unsigned-or-garbage-signature token with a hand-written header.
-fn raw_token(header: &Value, claims: &Value, signature: &[u8]) -> String {
-    let enc = |v: &Value| URL_SAFE_NO_PAD.encode(serde_json::to_vec(v).unwrap());
-    format!(
-        "{}.{}.{}",
-        enc(header),
-        enc(claims),
-        URL_SAFE_NO_PAD.encode(signature)
-    )
 }
 
 struct Issuer {

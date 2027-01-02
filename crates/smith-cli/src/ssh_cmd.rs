@@ -9,6 +9,7 @@
 //! an unknown server is refused before anything is signed.
 
 use crate::Fail;
+use crate::fail;
 use clap::{Args, Subcommand};
 use ls_connector::{SshServer, State};
 use ls_core::ExitCode;
@@ -42,10 +43,6 @@ pub struct RunArgs {
     /// Command to run here, after `--`.
     #[arg(last = true, required = true)]
     cmd: Vec<String>,
-}
-
-fn fail(msg: &str) -> Fail {
-    Fail(ExitCode::Failure, msg.to_owned())
 }
 
 /// The id the console shows, or the internal one.
@@ -123,7 +120,7 @@ pub fn run(json: bool, c: SshCmd) -> Result<ExitCode, Fail> {
         #[cfg(unix)]
         SshCmd::Connect(a) => login::connect(find(servers, a.server.trim())?, a.cmd),
         #[cfg(unix)]
-        SshCmd::Run(a) if servers.is_empty() => Err(fail(&format!(
+        SshCmd::Run(a) if servers.is_empty() => Err(fail(format!(
             "this agent has no server to log in to, so {} was not run: an owner or admin adds servers and gives \
              access to them in the console",
             a.cmd[0]

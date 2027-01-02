@@ -62,6 +62,15 @@ pub struct Deny {
     pub message: String,
 }
 
+impl Deny {
+    pub fn new(status: u16, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            message: message.into(),
+        }
+    }
+}
+
 /// Decides each request. Implemented by `locksmithd`.
 pub trait Authority: Send + Sync {
     /// `token` is the password from the request's Basic auth (`None` when absent). `client` and

@@ -9,13 +9,12 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use reqwest::{StatusCode, Url};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::share_rewrap::ORG_HEADER;
+use crate::peer::{Peer, from_peer};
 
 /// Largest answer read: a few flags and counts.
 const MAX_ANSWER: usize = 16 * 1024;
@@ -106,75 +105,30 @@ fn parse(body: &[u8], secret_id: Uuid) -> Result<Outcome, CheckError> {
     }
 }
 
+from_peer!(CheckError);
+
 /// Asks the gateway over HTTP. No `Debug`/`Clone`: it holds the service token.
-pub struct GatewayDatabaseCheck {
-    client: reqwest::Client,
-    base: Url,
-    token: SecretString,
-}
+pub struct GatewayDatabaseCheck(Peer);
 
 impl GatewayDatabaseCheck {
-    /// `url` is the gateway's base URL; `token` the gateway service token.
+    /// `url` is the gateway's base URL (`LOCKSMITH_GATEWAY_URL`); `token` the gateway service token.
     pub fn new(url: &str, token: &SecretString) -> Result<Self, CheckError> {
-        let client = ls_http::builder()
-            .map_err(|_| CheckError::Setup)?
-            .connect_timeout(Duration::from_secs(3))
-            // The gateway gives a check 20 seconds.
-            .timeout(Duration::from_secs(25))
-            .build()
-            .map_err(|_| CheckError::Setup)?;
-        Ok(Self {
-            client,
-            base: Url::parse(url).map_err(|_| CheckError::Setup)?,
-            token: SecretString::from(token.expose_secret().to_owned()),
-        })
-    }
-
-    fn url(&self, secret_id: Uuid) -> Result<Url, CheckError> {
-        let mut url = self.base.clone();
-        url.path_segments_mut()
-            .map_err(|_| CheckError::Setup)?
-            .pop_if_empty()
-            .extend([
-                "internal",
-                "v1",
-                "database-checks",
-                &secret_id.to_string(),
-                "run",
-            ]);
-        Ok(url)
+        // The gateway gives a check 20 seconds.
+        Ok(Self(Peer::gateway(url, token, Duration::from_secs(25))?))
     }
 }
 
 impl DatabaseCheck for GatewayDatabaseCheck {
     fn run(&self, org_id: Uuid, secret_id: Uuid) -> CheckFuture<'_> {
         Box::pin(async move {
-            let unanswered = |e: reqwest::Error| {
-                ls_service::telemetry::call_unanswered(
-                    "gateway",
-                    "database_check",
-                    ls_http::error_type(&e),
-                );
-                CheckError::Unavailable
-            };
-            let resp = self
-                .client
-                .post(self.url(secret_id)?)
-                .bearer_auth(self.token.expose_secret())
-                .header(ORG_HEADER, org_id.to_string())
-                .send()
-                .await
-                .map_err(unanswered)?;
-            if resp.status() != StatusCode::OK {
-                let status = resp.status().as_u16();
-                ls_service::telemetry::call_refused("gateway", "database_check", status);
-                return Err(CheckError::Unavailable);
-            }
-            let bytes = resp.bytes().await.map_err(unanswered)?;
-            if bytes.len() > MAX_ANSWER {
-                return Err(CheckError::Malformed);
-            }
-            parse(&bytes, secret_id)
+            let path = ["database-checks", &secret_id.to_string(), "run"];
+            let answer = self
+                .0
+                .post("database_check", &path)?
+                .org(org_id)
+                .ok(MAX_ANSWER)
+                .await?;
+            parse(&answer, secret_id)
         })
     }
 }
@@ -186,6 +140,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
+    use crate::share_rewrap::ORG_HEADER;
 
     const SECRET: Uuid = Uuid::from_u128(0x0198_c0de_0000_7000_8000_0000_0000_0001);
     const ORG: Uuid = Uuid::from_u128(0x0198_c0de_0000_7000_8000_0000_0000_0002);

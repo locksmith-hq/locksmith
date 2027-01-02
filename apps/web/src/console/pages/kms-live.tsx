@@ -5,6 +5,7 @@
 //
 // Lists filter and page in the browser (./kms-view.ts). The activity log reads the ledger 100 events at a time: the
 // pages and filters cover what has been read, and "Show older activity" reads the next 100 from the API's cursor.
+import { clientColumns, clientHref } from "./kms-view";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Card } from "@locksmith-hq/ui/card";
@@ -139,7 +140,6 @@ const FALLBACK_DEFAULTS: KmsDefaults = { rotation_days: 90, deletion_days: 30 };
 const workspaceAdmin = () => can("workspace.settings");
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const keyHref = (id: string) => `#/app/keys/keys/${encodeURIComponent(id)}`;
-const clientHref = (n: string) => `#/app/keys/clients/${encodeURIComponent(n)}`;
 const KEYS = "#/app/keys/keys";
 const CLIENTS = "#/app/keys/clients";
 
@@ -1124,16 +1124,7 @@ export function LiveClients({ say, sub }: PageProps) {
       ) : (
         <>
           <div className="table-wrap">
-            <DataTable
-              columns={[
-                { key: "name", label: "Agent" },
-                { key: "kind", label: "Kind" },
-                { key: "keys", label: "Keys" },
-                { key: "used", label: "Last used" },
-                { key: "edit", label: "", num: true },
-              ]}
-              rows={rows}
-            />
+            <DataTable columns={clientColumns("Agent")} rows={rows} />
           </div>
           {pager}
         </>

@@ -3,14 +3,13 @@
 
 mod common;
 
+use common::people::{World, new_org};
 use std::sync::Arc;
 
 use axum::http::StatusCode;
-use common::people::World;
 use ls_control_plane::oauth_apps::GatewayOAuthApps;
 use secrecy::SecretString;
 use serde_json::json;
-use uuid::Uuid;
 use wiremock::matchers::{body_string_contains, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -25,15 +24,6 @@ async fn world(gateway: &MockServer) -> World {
     )
     .unwrap();
     World::start_with(move |s| s.with_oauth_apps(Arc::new(apps))).await
-}
-
-async fn new_org(w: &World, name: &str) -> Uuid {
-    let r = w
-        .anonymous()
-        .post("/v1/orgs", json!({ "name": name }))
-        .await;
-    w.internal_id(r.expect(StatusCode::CREATED).body["id"].as_str().unwrap())
-        .await
 }
 
 #[tokio::test]

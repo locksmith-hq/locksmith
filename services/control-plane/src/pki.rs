@@ -18,12 +18,12 @@ use std::time::Duration;
 
 use ls_pki::cert::Certificate;
 use ls_pki::wire::{self, ProvisionRequest, ProvisionResponse};
-use reqwest::{StatusCode, Url};
-use secrecy::{ExposeSecret, SecretString};
+use reqwest::StatusCode;
+use secrecy::SecretString;
 use uuid::Uuid;
 
+use crate::peer::{Call, Peer, from_peer};
 use crate::seal_keys::CoreConfig;
-use crate::share_rewrap::ORG_HEADER;
 
 /// The largest answer either service gives: a root certificate or a revocation list of many thousand entries.
 const MAX_ANSWER: usize = 8 * 1024 * 1024;
@@ -137,147 +137,54 @@ pub fn checked(
     })
 }
 
-fn client(timeout: Duration) -> Result<reqwest::Client, PkiError> {
-    ls_http::builder()
-        .map_err(|_| PkiError::Setup)?
-        .connect_timeout(Duration::from_secs(3))
-        .timeout(timeout)
-        .build()
-        .map_err(|_| PkiError::Setup)
-}
+from_peer!(PkiError);
 
-fn url(base: &Url, segments: &[&str]) -> Result<Url, PkiError> {
-    let mut url = base.clone();
-    url.path_segments_mut()
-        .map_err(|_| PkiError::Setup)?
-        .pop_if_empty()
-        .extend(segments);
-    Ok(url)
-}
-
-/// The answer's bytes; `peer` and `call` name who was asked for what, for the log line of a failure.
-async fn body(
-    peer: &'static str,
-    call: &'static str,
-    resp: reqwest::Response,
-) -> Result<Vec<u8>, PkiError> {
-    match resp.status() {
-        StatusCode::OK => {}
-        StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY => {
-            return Err(PkiError::Refused);
-        }
-        other => {
-            ls_service::telemetry::call_refused(peer, call, other.as_u16());
-            return Err(PkiError::Unavailable);
-        }
+/// A `200`'s bytes. The service says with a 400 or a 422 that it refuses what it was asked.
+async fn signed(call: Call) -> Result<Vec<u8>, PkiError> {
+    let answer = call.send().await?;
+    match answer.status() {
+        StatusCode::OK => Ok(answer.read(MAX_ANSWER).await?),
+        StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY => Err(PkiError::Refused),
+        _ => Err(answer.refused().into()),
     }
-    if resp.content_length().is_some_and(|n| n > MAX_ANSWER as u64) {
-        return Err(PkiError::Malformed);
-    }
-    let bytes = resp.bytes().await.map_err(|e| {
-        ls_service::telemetry::call_unanswered(peer, call, ls_http::error_type(&e));
-        PkiError::Unavailable
-    })?;
-    if bytes.len() > MAX_ANSWER {
-        return Err(PkiError::Malformed);
-    }
-    Ok(bytes.to_vec())
 }
 
 /// Asks the core over HTTP with the core service token. No `Debug`/`Clone`: it holds the token.
-pub struct CoreCaKeys {
-    client: reqwest::Client,
-    base: Url,
-    token: SecretString,
-}
+pub struct CoreCaKeys(Peer);
 
 impl CoreCaKeys {
     pub fn new(config: &CoreConfig) -> Result<Self, PkiError> {
-        Ok(Self {
-            // Making an ML-DSA-87 key and signing a root takes milliseconds; the KMS call is what can be slow.
-            client: client(Duration::from_secs(15))?,
-            base: Url::parse(&config.url).map_err(|_| PkiError::Setup)?,
-            token: SecretString::from(config.service_token.expose_secret().to_owned()),
-        })
+        // Making an ML-DSA-87 key and signing a root takes milliseconds; the KMS call is what can be slow.
+        Ok(Self(Peer::core(config, Duration::from_secs(15))?))
     }
 }
 
 impl CaKeySource for CoreCaKeys {
     fn provision(&self, request: ProvisionRequest) -> PkiFuture<'_, ProvisionResponse> {
         Box::pin(async move {
-            let resp = self
-                .client
-                .post(url(&self.base, &["v1", "pki", "ca-keys", "provision"])?)
-                .bearer_auth(self.token.expose_secret())
-                .json(&request)
-                .send()
-                .await
-                .map_err(|e| {
-                    ls_service::telemetry::call_unanswered(
-                        "core",
-                        "ca_key_provision",
-                        ls_http::error_type(&e),
-                    );
-                    PkiError::Unavailable
-                })?;
-            let bytes = body("core", "ca_key_provision", resp).await?;
-            serde_json::from_slice(&bytes).map_err(|_| PkiError::Malformed)
+            let path = ["pki", "ca-keys", "provision"];
+            let call = self.0.post("ca_key_provision", &path)?.json(&request);
+            serde_json::from_slice(&signed(call).await?).map_err(|_| PkiError::Malformed)
         })
     }
 }
 
 /// Asks the gateway over HTTP with the gateway service token. No `Debug`/`Clone`: it holds the token.
-pub struct GatewayCaSigner {
-    client: reqwest::Client,
-    base: Url,
-    token: SecretString,
-}
+pub struct GatewayCaSigner(Peer);
 
 impl GatewayCaSigner {
     /// `url` is the gateway's base URL; `token` the gateway service token.
     pub fn new(url: &str, token: &SecretString) -> Result<Self, PkiError> {
-        Ok(Self {
-            client: client(Duration::from_secs(30))?,
-            base: Url::parse(url).map_err(|_| PkiError::Setup)?,
-            token: SecretString::from(token.expose_secret().to_owned()),
-        })
-    }
-
-    fn sign_url(&self, issuance_id: Uuid) -> Result<Url, PkiError> {
-        url(
-            &self.base,
-            &[
-                "internal",
-                "v1",
-                "pki",
-                "issuances",
-                &issuance_id.to_string(),
-                "sign",
-            ],
-        )
+        Ok(Self(Peer::gateway(url, token, Duration::from_secs(30))?))
     }
 }
 
 impl CaSigner for GatewayCaSigner {
     fn sign(&self, org_id: Uuid, issuance_id: Uuid) -> PkiFuture<'_, Vec<u8>> {
         Box::pin(async move {
-            let resp = self
-                .client
-                .post(self.sign_url(issuance_id)?)
-                .bearer_auth(self.token.expose_secret())
-                .header(ORG_HEADER, org_id.to_string())
-                .send()
-                .await
-                .map_err(|e| {
-                    ls_service::telemetry::call_unanswered(
-                        "gateway",
-                        "certificate_sign",
-                        ls_http::error_type(&e),
-                    );
-                    PkiError::Unavailable
-                })?;
-            let bytes = body("gateway", "certificate_sign", resp).await?;
-            parse_signed(&bytes, issuance_id)
+            let path = ["pki", "issuances", &issuance_id.to_string(), "sign"];
+            let call = self.0.post("certificate_sign", &path)?.org(org_id);
+            parse_signed(&signed(call).await?, issuance_id)
         })
     }
 }
@@ -379,15 +286,13 @@ mod tests {
         assert_eq!(parse_signed(b"nope", id).unwrap_err(), PkiError::Malformed);
     }
 
-    #[test]
-    fn builds_the_sign_url() {
-        for base in ["http://127.0.0.1:8080", "http://127.0.0.1:8080/"] {
-            let g = GatewayCaSigner::new(base, &SecretString::from("t".to_owned())).unwrap();
-            let id = Uuid::from_u128(5);
-            assert_eq!(
-                g.sign_url(id).unwrap().as_str(),
-                format!("http://127.0.0.1:8080/internal/v1/pki/issuances/{id}/sign")
-            );
-        }
+    #[tokio::test]
+    async fn asks_for_the_issuance() {
+        let id = Uuid::from_u128(5);
+        let asked = crate::peer::testing::asked(|url, token| async move {
+            GatewayCaSigner::new(&url, &token)?.sign(ORG, id).await
+        })
+        .await;
+        assert_eq!(asked, format!("POST /internal/v1/pki/issuances/{id}/sign"));
     }
 }

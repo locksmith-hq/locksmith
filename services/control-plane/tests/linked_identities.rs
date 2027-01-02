@@ -4,29 +4,13 @@
 
 mod common;
 
-use std::sync::{Arc, Mutex};
+use common::mail::Outbox;
+use std::sync::Arc;
 
 use axum::http::StatusCode;
 use common::people::World;
-use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
+use ls_control_plane::notify::mailer::Mailer;
 use serde_json::json;
-
-/// A mailer that keeps what it was given.
-#[derive(Default)]
-struct Outbox(Mutex<Vec<OutboundMail>>);
-
-impl Mailer for Outbox {
-    fn kind(&self) -> &'static str {
-        "test"
-    }
-
-    fn send<'a>(&'a self, mail: &'a OutboundMail) -> MailFuture<'a> {
-        Box::pin(async move {
-            self.0.lock().unwrap().push(mail.clone());
-            Ok(())
-        })
-    }
-}
 
 async fn world() -> (World, Arc<Outbox>) {
     let outbox = Arc::new(Outbox::default());

@@ -18,7 +18,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use ls_envelope::{Binding, Purpose, WrappedDek};
@@ -27,6 +27,7 @@ use ls_pki::{CA_KEY_BINDING_VERSION, KeySeed, SigningKey};
 use uuid::Uuid;
 
 use crate::decrypt::{ControlPlane, Internal, Unwrapper};
+use crate::internal_route::{InternalOrg, internal_route};
 
 /// The route, relative to the gateway's root.
 pub const PATH: &str = "/internal/v1/pki/issuances/{issuance_id}/sign";
@@ -43,6 +44,8 @@ pub struct PkiState {
     pub fixed_org: Option<Uuid>,
 }
 
+internal_route!(PkiState);
+
 pub fn router(state: PkiState) -> Router {
     Router::new().route(PATH, post(sign)).with_state(state)
 }
@@ -50,15 +53,8 @@ pub fn router(state: PkiState) -> Router {
 async fn sign(
     State(state): State<PkiState>,
     Path(issuance_id): Path<Uuid>,
-    headers: HeaderMap,
+    InternalOrg(org): InternalOrg,
 ) -> Response {
-    let org = match state
-        .control_plane
-        .admit_internal(state.fixed_org, &headers)
-    {
-        Ok(org) => org,
-        Err(status) => return status.into_response(),
-    };
     match sign_issuance(&state, org, issuance_id).await {
         Ok(der) => {
             tracing::info!(org_id = %org, issuance_id = %issuance_id, "certificate authority signed");
@@ -122,6 +118,7 @@ async fn sign_issuance(
 mod tests {
     use super::*;
     use crate::decrypt::BoxFuture;
+    use crate::decrypt::testkit::{self, TOKEN};
     use axum::body::Body;
     use axum::http::Request;
     use ls_envelope::{SecretKey32, WrapError};
@@ -129,15 +126,12 @@ mod tests {
     use ls_pki::cert::{Certificate, IssuedBy, Profile, Template, issue, verify_chain};
     use ls_pki::name::{AltNames, DnsConstraints, Subject};
     use ls_pki::wire::{CertificateSpec, CrlSpec, IssuingCa, RevokedSpec};
-    use secrecy::SecretString;
     use std::sync::Mutex;
     use std::time::{Duration, SystemTime};
     use tower::ServiceExt;
-    use url::Url;
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    const TOKEN: &str = "test-only-gateway-service-token-0123456789";
     const ORG: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000a1);
     const CA: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000d4);
     const ISSUANCE: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000e5);
@@ -250,15 +244,10 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(body))
             .mount(server)
             .await;
-        let cp = ControlPlane::new(
-            Url::parse(&server.uri()).unwrap(),
-            Uuid::nil(),
-            SecretString::from(TOKEN),
-        )
-        .unwrap();
+        let cp = testkit::control_plane(&server.uri());
         let kms = Arc::new(Kms::default());
         let router = router(PkiState {
-            control_plane: Arc::new(cp),
+            control_plane: cp,
             unwrapper: kms.clone(),
             fixed_org,
         });

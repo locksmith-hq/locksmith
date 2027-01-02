@@ -6,6 +6,18 @@ import { opLabel, specInfo, USAGE_LABEL, type LogRow } from "./kms-live-data";
 
 const DAY = 86_400;
 
+/** The page of one client (an agent, on real data). */
+export const clientHref = (n: string) => `#/app/keys/clients/${encodeURIComponent(n)}`;
+
+/** The columns of a list of clients, whose first one names what they are. */
+export const clientColumns = (name: string) => [
+  { key: "name", label: name },
+  { key: "kind", label: "Kind" },
+  { key: "keys", label: "Keys" },
+  { key: "used", label: "Last used" },
+  { key: "edit", label: "", num: true },
+];
+
 /** The picks of a filter bar, by filter key; a filter with no picks is left out. */
 export type Picks = Record<string, string[]>;
 /** One filter of a filter bar (the kit's `Filter`). */

@@ -5,22 +5,18 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use ls_core::ExitCode;
 use ls_crypto::SecretBytes;
 use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::Fail;
+use crate::fail;
 use crate::server_cmd::{Api, encoded, text};
 use crate::util::plain;
 use crate::workspace::{self, Environment, MAX_VALUE, Secret, Written};
 
 /// The longest name the API takes.
 const MAX_NAME: usize = 200;
-
-fn fail(msg: impl Into<String>) -> Fail {
-    Fail(ExitCode::Failure, msg.into())
-}
 
 /// Where secrets go. The ids are known once the server has it.
 pub struct Place {

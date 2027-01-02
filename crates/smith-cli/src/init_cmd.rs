@@ -5,6 +5,7 @@ use crate::import_cmd::{self, Import};
 use crate::input::{self, Opts};
 use crate::precommit::{self, Change};
 use crate::server_cmd::{self, Api};
+use crate::usage;
 use crate::{Fail, agents, binding, util};
 use ls_core::ExitCode;
 use serde_json::json;
@@ -24,10 +25,6 @@ struct Plan {
     import: Option<(Api, Import)>,
     changes: Vec<Change>,
     notes: Vec<String>,
-}
-
-fn usage(m: impl Into<String>) -> Fail {
-    Fail(ExitCode::Usage, m.into())
 }
 
 fn repo_root() -> Result<PathBuf, Fail> {

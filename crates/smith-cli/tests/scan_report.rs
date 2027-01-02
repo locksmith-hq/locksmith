@@ -2,7 +2,7 @@
 //! not, and when the job passes.
 mod common;
 
-use common::{Home, Repo, github};
+use common::{Home, Repo, err, github};
 use serde_json::{Value, json};
 use std::process::Output;
 use wiremock::matchers::{method, path, query_param};
@@ -101,10 +101,6 @@ fn sha256(bytes: &[u8]) -> String {
 
 fn ok(body: Value) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(body)
-}
-
-fn err(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -10,6 +10,7 @@
 //! (`Metadata-Flavor: Google`, a loopback `Host`), which a web page cannot send.
 
 use crate::Fail;
+use crate::fail;
 use clap::{Args, Subcommand};
 use ls_connector::{GoogleToken, State};
 use ls_core::ExitCode;
@@ -72,10 +73,6 @@ const OTHER_CREDENTIALS: [&str; 9] = [
     "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE",
     "GCE_METADATA_ROOT",
 ];
-
-fn fail(msg: &str) -> Fail {
-    Fail(ExitCode::Failure, msg.to_owned())
-}
 
 fn now() -> u64 {
     SystemTime::now()

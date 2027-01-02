@@ -21,6 +21,8 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("agy", "Antigravity"),
     ("antigravity", "Antigravity"),
     ("Antigravity", "Antigravity"),
+    // Its cloud machines: the agent itself runs elsewhere, and each of its tools is started through this program.
+    ("vsock-ssh-listener", "Antigravity"),
     ("goose", "Goose"),
     ("goosed", "Goose"),
     ("aider", "Aider"),
@@ -44,6 +46,9 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("mastra", "Mastra"),
     ("adk", "Agent Development Kit"),
 ];
+
+/// Programs of [`KNOWN`] that run only in a machine which an agent has to itself, with nobody else's work in it.
+pub const OWN_MACHINE: &[&str] = &["vsock-ssh-listener"];
 
 /// Longest name the Linux part compares, with its end mark.
 pub const NAME_MAX: usize = 32;
@@ -300,5 +305,6 @@ mod tests {
     #[test]
     fn every_known_name_fits_the_linux_table() {
         assert!(KNOWN.iter().all(|k| k.0.len() < NAME_MAX));
+        assert!(OWN_MACHINE.iter().all(|m| KNOWN.iter().any(|k| k.0 == *m)));
     }
 }

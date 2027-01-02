@@ -452,13 +452,13 @@ export const PRICING = {
   title: ["Agents are free.", "You pay for users."],
   lead: "Agents use your credentials without ever seeing them. Every call is checked and logged.",
   stage: "Locksmith Cloud is in development. These plans and their prices start when it opens.",
-  fine: "¹ On your own servers only.",
+  fine: "¹ On your own servers only. ² In Locksmith Cloud only.",
   compare: "Compare plans",
   questions: "Questions about plans",
   notes: [
     {
-      name: "No lockout",
-      text: "Unlock, read and export your secrets on every plan, even with an unpaid invoice.",
+      name: "Your secrets stay readable",
+      text: "Unlock, read and export on every plan, even with an unpaid invoice. In Locksmith Cloud, an unpaid renewal stops changes and agents until you pay.",
     },
     {
       name: "Pay-as-you-go requests",

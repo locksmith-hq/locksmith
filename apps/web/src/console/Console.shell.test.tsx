@@ -2,7 +2,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import * as seed from "./data";
 import { paid, registerPaid } from "./paid";
-import { goTo, openConsole, page, pickAction } from "./test-console";
+import { goTo, openConsole, page, pickAction, rowOf } from "./test-console";
 
 test.each([
   ["#/home", /Acme home/],
@@ -158,6 +158,19 @@ test("the open console has no billing page and no link to one; a build that brin
     cleanup();
     await openConsole("#/upgrade");
     expect(page().getByRole("heading", { name: "The bill" })).toBeInTheDocument();
+  } finally {
+    delete paid.billing;
+  }
+});
+
+test("a user who may not see billing gets the upgrade page, never the bill", async () => {
+  registerPaid({ billing: () => <h1>The bill</h1> });
+  try {
+    const { user } = await openConsole("#/members");
+    await pickAction(user, within(rowOf("lea@")).getByRole("button", { name: /Actions for/ }), "Preview as Lea");
+    await goTo("#/upgrade");
+    expect(await page().findByRole("heading", { name: "Upgrade" })).toBeInTheDocument();
+    expect(page().queryByRole("heading", { name: "The bill" })).toBeNull();
   } finally {
     delete paid.billing;
   }

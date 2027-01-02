@@ -109,7 +109,7 @@ export const PLANS: PlanColumn[] = [
     includes: "Everything in Business, plus",
     features: [
       "Self-hosted deployment",
-      "Linked workspaces",
+      "Linked workspaces²",
       "Automatic agent blocking",
       "Security event webhooks",
       "Dynamic secrets¹",
@@ -201,7 +201,7 @@ export const COMPARE: { name: string; rows: CompareRow[] }[] = [
       row("Secret change approvals", "", false, "1 step", "Up to 5 steps", "Up to 5 steps"),
       row("Break-glass access", "Bypass an approval, always logged", false, false, true, true),
       row("IP allowlist", "Up to 100 ranges", false, true, true, true),
-      row("Linked workspaces", "Central policies for subsidiaries", false, false, false, true),
+      row("Linked workspaces", "Central policies for subsidiaries", false, false, false, "Cloud"),
     ],
   },
   {

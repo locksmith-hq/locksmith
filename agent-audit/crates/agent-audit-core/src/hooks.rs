@@ -375,13 +375,22 @@ fn values(v: &Value, out: &mut Vec<String>) {
 fn words(s: &str, most: usize) -> String {
     let clean = Cleaner::new().text(s.trim());
     match clean.char_indices().nth(most) {
-        // The last word goes whole: the recorder knows secrets that this does not, but not half of one.
+        // The last word goes whole: the recorder knows secrets that this does not. Some languages write no spaces, so a letter
+        // beyond ASCII ends a word too. `Contents::row` looks after a secret that has such an end inside it.
         Some((at, _)) => {
-            let whole = clean[..at].rfind(char::is_whitespace).unwrap_or(0);
+            let whole = ends(&clean[..at]).next_back().unwrap_or(0);
             format!("{}…", clean[..whole].trim_end())
         }
         None => clean,
     }
+}
+
+/// Where a text can be cut, in bytes.
+pub(crate) fn ends(s: &str) -> impl DoubleEndedIterator<Item = usize> {
+    s.char_indices().filter_map(|(i, c)| match c {
+        c if c.is_whitespace() => Some(i),
+        c => (!c.is_ascii()).then(|| i + c.len_utf8()),
+    })
 }
 
 /// Claude Code sends the agent a prompt in tags of its own when something in the background is done.
@@ -612,6 +621,19 @@ mod tests {
             serde_json::json!({ "prompt": format!("{} {}", "a".repeat(200), "b".repeat(200)) });
         let rows = read("codex", "UserPromptSubmit", &input.to_string());
         assert_eq!(rows[0].words().unwrap(), format!("{}…", "a".repeat(200)));
+    }
+
+    #[test]
+    fn a_long_text_without_spaces_is_not_lost() {
+        for (said, kept) in [
+            ("修复登录页面".repeat(100), BEGINS),
+            (format!("直して\n{}", "修".repeat(400)), BEGINS),
+        ] {
+            let input = serde_json::json!({ "prompt": said }).to_string();
+            let rows = read("codex", "UserPromptSubmit", &input);
+            let words = rows[0].words().unwrap();
+            assert_eq!(words.chars().count(), kept + 1, "{words}");
+        }
     }
 
     #[test]

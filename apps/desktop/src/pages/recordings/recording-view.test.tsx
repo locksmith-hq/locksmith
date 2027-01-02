@@ -87,6 +87,13 @@ test("a click anywhere on a prompt or a response opens its activity, and another
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
+test("a response shows its agent as an icon, with the name only for screen readers", async () => {
+  const talk = await open();
+  const names = talk.getAllByText("Claude Code");
+  expect(names).toHaveLength(talk.getAllByRole("article").length);
+  for (const name of names) expect(name).toHaveClass("sr-only");
+});
+
 test("a long text is unfolded in its place, and that does not open the panel", async () => {
   vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(5000);
   const talk = await open();

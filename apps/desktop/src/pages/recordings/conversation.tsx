@@ -140,39 +140,36 @@ const Turn = memo(function Turn({ x, agent, working, on, filter, onOpen }: OfExc
           onClick={openFrom}
         >
           <div className="px-4 pt-2.5 pb-3">
-            <div className="mb-1 flex items-baseline gap-3 text-xs text-muted-foreground">
-              <span className="flex-1">
+            <div className="flex items-baseline gap-4">
+              <div className="min-w-0 flex-1 text-sm">
+                {x.reply ? (
+                  <ClampedText lines={10} dir={readsFrom(x.reply.text)} className="whitespace-pre-wrap text-foreground">
+                    {x.reply.text}
+                  </ClampedText>
+                ) : did.length > 0 ? (
+                  <span className="grid min-w-0 gap-0.5 text-muted-foreground">
+                    {did.map((m) => (
+                      <span key={m.id} className="truncate">
+                        {m.title}
+                      </span>
+                    ))}
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">{working ? "No activity yet" : "No recorded activity"}</span>
+                )}
+              </div>
+              <div className="flex shrink-0 items-baseline gap-3 text-xs text-muted-foreground">
+                {took >= 1 && <span>{span(took)}</span>}
                 <Button
                   type="button"
                   variant="ghost"
-                  className={`${plain} text-sm font-semibold text-foreground`}
+                  className={`${plain} font-mono text-xs font-normal text-muted-foreground`}
                   aria-label="Open the activity of this response"
                   onClick={open}
                 >
-                  {agent}
+                  <time dateTime={new Date(x.until * 1000).toISOString()}>{clock(x.until * 1000)}</time>
                 </Button>
-              </span>
-              {took >= 1 && <span>{span(took)}</span>}
-              <time className="font-mono" dateTime={new Date(x.until * 1000).toISOString()}>
-                {clock(x.until * 1000)}
-              </time>
-            </div>
-            <div className="text-sm">
-              {x.reply ? (
-                <ClampedText lines={10} dir={readsFrom(x.reply.text)} className="whitespace-pre-wrap text-foreground">
-                  {x.reply.text}
-                </ClampedText>
-              ) : did.length > 0 ? (
-                <span className="grid min-w-0 gap-0.5 text-muted-foreground">
-                  {did.map((m) => (
-                    <span key={m.id} className="truncate">
-                      {m.title}
-                    </span>
-                  ))}
-                </span>
-              ) : (
-                <span className="text-muted-foreground">{working ? "No activity yet" : "No recorded activity"}</span>
-              )}
+              </div>
             </div>
             {working && (
               <p className="m-0 mt-2 flex items-center gap-2 text-xs text-muted-foreground" role="status">

@@ -241,6 +241,7 @@ export function clockOf(runs: Run[]): Clock {
 export function tookOf(s: number): string {
   if (s < 0.05) return "<0.1s";
   if (s < 10) return `${s.toFixed(1)}s`;
-  const [h, m] = [Math.floor(s / 3600), Math.floor(s / 60) % 60];
-  return [h && `${h}h`, m && `${m}m`, !h && `${Math.round(s) % 60}s`].filter(Boolean).join(" ");
+  const all = Math.round(s);
+  const [h, m] = [Math.floor(all / 3600), Math.floor(all / 60) % 60];
+  return [h && `${h}h`, m && `${m}m`, !h && `${all % 60}s`].filter(Boolean).join(" ");
 }

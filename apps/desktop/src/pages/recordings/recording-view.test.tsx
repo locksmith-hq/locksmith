@@ -6,6 +6,9 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { mockApp } from "../../app-mock";
 import findings from "../findings/sample";
 import { Item } from ".";
+import { ExecutionTimeline } from "./execution-timeline";
+import type { Run } from "./execution";
+import { RunFacts } from "./picked-facts";
 import sample from "./sample";
 
 const samples: Record<string, unknown> = { ...findings, ...sample };
@@ -30,7 +33,10 @@ afterEach(async () => {
 const go = vi.fn();
 const open = async () => {
   render(<Item item="c24" go={go} />);
-  return within(await screen.findByRole("list", { name: "Conversation" }));
+  const talk = within(await screen.findByRole("list", { name: "Conversation" }));
+  // A long recording is told a part at a time.
+  await talk.findByText(/^The payment webhook fails on staging/);
+  return talk;
 };
 const panel = () => within(screen.getByRole("dialog"));
 const region = (name: string) => within(panel().getByRole("region", { name }));
@@ -79,6 +85,20 @@ test("a click anywhere on a prompt or a response opens its activity, and another
   expect(region("Recording findings").queryByText("oauth_token")).toBeNull();
   await userEvent.click(panel().getByRole("button", { name: /Close/ }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("a long text is unfolded in its place, and that does not open the panel", async () => {
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(5000);
+  const talk = await open();
+  const response = within(talk.getAllByRole("article")[1]!);
+  await userEvent.click(response.getByRole("button", { name: "Show more" }));
+  expect(response.getByRole("button", { name: "Show less" })).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.querySelector("button button")).toBeNull();
+  // The keyboard opens it too.
+  response.getByRole("button", { name: "Open the activity of this response" }).focus();
+  await userEvent.keyboard("{Enter}");
+  expect(screen.getByRole("dialog", { name: "Response activity" })).toBeVisible();
 });
 
 test("the panel goes from one response to the entire session and back", async () => {
@@ -184,4 +204,32 @@ test("a finding leads to its page", async () => {
   await userEvent.click(screen.getByRole("button", { name: /recording findings$/ }));
   await userEvent.click((await panel().findAllByRole("button", { name: "Open the finding of STRIPE_KEY" }))[0]!);
   expect(go).toHaveBeenLastCalledWith("findings/4");
+});
+
+test("a command whose end is not known runs only while the recording goes on", () => {
+  const step = { id: "1", kind: "run", verb: "Ran", what: "make", t: 1, commands: [], effects: [] };
+  const run = {
+    id: "1",
+    command: "1",
+    step,
+    title: "make",
+    t: 1,
+    until: 5,
+    ended: false,
+    hosts: [],
+    marks: [],
+    runs: [],
+  };
+  const both = (working: boolean) => (
+    <>
+      <ExecutionTimeline runs={[run as never as Run]} rows={[]} working={working} onPick={go} />
+      <RunFacts run={run as never as Run} working={working} short={(p) => p} />
+    </>
+  );
+  const { rerender } = render(both(true));
+  expect(screen.getByRole("listitem")).toHaveTextContent(/Running$/);
+  expect(screen.getByRole("region", { name: "Selected item" })).toHaveTextContent("DurationStill running");
+  rerender(both(false));
+  expect(screen.getByRole("listitem")).toHaveTextContent(/–$/);
+  expect(screen.getByRole("region", { name: "Selected item" })).toHaveTextContent("DurationUnknown");
 });

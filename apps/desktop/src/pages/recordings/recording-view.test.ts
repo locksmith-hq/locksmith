@@ -199,6 +199,26 @@ const build = () => {
   return runsOf(steps, [], "Codex");
 };
 
+test("a connection of an installed program is not drawn as a command of the agent", () => {
+  const app = "/Applications/Shop.app/Contents/MacOS/shop";
+  const connects = (host: string) => ({ do: "connect", to: "192.0.2.1:443", proto: "tcp", host });
+  const { steps } = told(
+    ...byTime([
+      ...ran(2, 1, ["cp", "shop", app]),
+      { t: 60e9, pid: 900, do: "picked_up", linked: true, path: app, written_by: 10, program: app, followed: true },
+      { t: 61e9, pid: 900, linked: true, ...connects("shop.test") },
+      ...ran(70, 2, ["curl", "docs.test"], [connects("docs.test")]),
+    ]),
+  );
+  const others = connectionsOf(steps, [], "Codex");
+  expect(others).toEqual([
+    { by: "Shop", started: expect.any(String), program: "Shop", to: "shop.test" },
+    { started: "curl", program: "curl", to: "docs.test" },
+  ]);
+  const { nodes } = pathOf([], others);
+  expect(nodes.filter((n) => n.column === 1).map((n) => n.title)).toEqual(["Not started by the agent", "curl"]);
+});
+
 test("the timeline nests programs under their command, and joins the many short ones", () => {
   const runs = build();
   expect(runs.map((r) => r.title)).toEqual(["ls", "make"]);
@@ -239,5 +259,13 @@ test("a long pause is short on the clock, and every place leads back to its time
 });
 
 test("how long something took is told in few words", () => {
-  expect([0.01, 0.4, 14.2, 72, 3_700].map(tookOf)).toEqual(["<0.1s", "0.4s", "14s", "1m 12s", "1h 1m"]);
+  expect([0.01, 0.4, 14.2, 59.7, 72, 119.6, 3_700].map(tookOf)).toEqual([
+    "<0.1s",
+    "0.4s",
+    "14s",
+    "1m 0s",
+    "1m 12s",
+    "2m 0s",
+    "1h 1m",
+  ]);
 });

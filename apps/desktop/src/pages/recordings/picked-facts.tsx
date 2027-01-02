@@ -93,7 +93,16 @@ export function FindingFacts({ row }: { row: Row }) {
   );
 }
 
-export function RunFacts({ run, short }: { run: Run; short: (path: string) => string }) {
+export function RunFacts({
+  run,
+  working,
+  short,
+}: {
+  run: Run;
+  /** Whether the recording goes on. */
+  working: boolean;
+  short: (path: string) => string;
+}) {
   const deeds = [run, ...allRuns(run.runs)].flatMap((r) => r.of?.deeds ?? []).filter((d) => !d.own);
   const files = (kind: "read" | "file") => [
     ...new Set(deeds.filter((d) => d.kind === kind && !d.listed).map((d) => short(d.what))),
@@ -105,7 +114,7 @@ export function RunFacts({ run, short }: { run: Run; short: (path: string) => st
     <Box kind={run.step.kind === "run" ? "Command" : "Tool call"} title={run.title}>
       <dl className="m-0">
         <Fact label="Started">{clock(run.t * 1000)}</Fact>
-        <Fact label="Duration">{run.ended ? tookOf(run.until - run.t) : "Still running"}</Fact>
+        <Fact label="Duration">{run.ended ? tookOf(run.until - run.t) : working ? "Still running" : "Unknown"}</Fact>
         {run.failed && <Fact label="Result">{run.failed}</Fact>}
         {programs > 0 && <Fact label="Programs">{plural(programs, "program")} started</Fact>}
         {read.length > 0 && <Fact label="Files read">{names(read, 5)}</Fact>}

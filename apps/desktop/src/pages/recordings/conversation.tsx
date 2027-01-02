@@ -1,6 +1,6 @@
 // A recording as a conversation: the user's prompts at the right, the agent's responses at the left, each with what the
 // agent did for it as icons. A click anywhere on one opens its activity in the side panel.
-import { memo, useMemo } from "react";
+import { memo, useMemo, type MouseEvent } from "react";
 import { Button } from "@locksmith-hq/ui/button";
 import { ClampedText } from "@locksmith-hq/ui/clamped-text";
 import { Spinner } from "@locksmith-hq/ui/spinner";
@@ -44,10 +44,7 @@ function FigureIcon({ of, on, onClick }: { of: Figure; on: boolean; onClick: () 
           aria-label={of.label}
           aria-pressed={on}
           className={`h-7 gap-1.5 border px-2 text-xs ${TONE[of.kind] ?? "border-transparent text-muted-foreground"} ${on ? "outline-2 outline-(--brand)" : ""}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            onClick();
-          }}
+          onClick={onClick}
         >
           <Icon className="size-3.5" aria-hidden="true" />
           {shortCount(of.count)}
@@ -96,16 +93,21 @@ const Turn = memo(function Turn({ x, agent, working, on, filter, onOpen }: OfExc
     [x],
   );
   const open = () => onOpen(x.id);
+  // What is inside and does something of its own ("Show more", an icon) does only that, and so does selecting text.
+  const openFrom = (e: MouseEvent) => {
+    if (!(e.target as Element).closest("button") && getSelection()?.isCollapsed !== false) open();
+  };
   const took = x.until - x.t;
-  const plain = "h-auto w-full justify-start p-0! text-left text-sm font-normal whitespace-normal hover:bg-transparent";
+  // For the keyboard and screen readers. Its words stay outside, to be read and selected.
+  const plain = "h-auto rounded-sm p-0! hover:bg-transparent";
   return (
     <li className="grid grid-cols-1 gap-3">
       {x.prompt && (
         <div
           className={`ml-auto max-w-[80%] min-w-0 rounded-2xl rounded-br-sm bg-(--brand-weak) px-4 py-2.5 ${PICKABLE}`}
-          onClick={open}
+          onClick={openFrom}
         >
-          <Button type="button" variant="ghost" className={plain} aria-label="Open the activity of this prompt">
+          <div className="text-sm">
             {x.prompt.text ? (
               <ClampedText lines={6} dir={readsFrom(x.prompt.text)} className="whitespace-pre-wrap text-foreground">
                 {x.prompt.text}
@@ -115,13 +117,18 @@ const Turn = memo(function Turn({ x, agent, working, on, filter, onOpen }: OfExc
                 Prompt{x.prompt.chars ? `, ${x.prompt.chars.toLocaleString("en-US")} characters` : ""}
               </span>
             )}
-          </Button>
-          <time
-            className="mt-1 block text-right font-mono text-[11px] text-muted-foreground"
-            dateTime={new Date(x.prompt.t * 1000).toISOString()}
-          >
-            {clock(x.prompt.t * 1000)}
-          </time>
+          </div>
+          <div className="mt-1 flex justify-end">
+            <Button
+              type="button"
+              variant="ghost"
+              className={`${plain} font-mono text-[11px] font-normal text-muted-foreground`}
+              aria-label="Open the activity of this prompt"
+              onClick={open}
+            >
+              <time dateTime={new Date(x.prompt.t * 1000).toISOString()}>{clock(x.prompt.t * 1000)}</time>
+            </Button>
+          </div>
         </div>
       )}
       <div className="flex min-w-0 items-start gap-3">
@@ -130,17 +137,27 @@ const Turn = memo(function Turn({ x, agent, working, on, filter, onOpen }: OfExc
           className={`min-w-0 flex-1 rounded-xl rounded-tl-sm border border-border bg-card ${PICKABLE} ${on ? "outline-2 outline-(--brand)!" : ""}`}
           aria-label={`Response at ${clock(x.until * 1000)}`}
           aria-current={on || undefined}
-          onClick={open}
+          onClick={openFrom}
         >
           <div className="px-4 pt-2.5 pb-3">
             <div className="mb-1 flex items-baseline gap-3 text-xs text-muted-foreground">
-              <span className="flex-1 text-sm font-semibold text-foreground">{agent}</span>
+              <span className="flex-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className={`${plain} text-sm font-semibold text-foreground`}
+                  aria-label="Open the activity of this response"
+                  onClick={open}
+                >
+                  {agent}
+                </Button>
+              </span>
               {took >= 1 && <span>{span(took)}</span>}
               <time className="font-mono" dateTime={new Date(x.until * 1000).toISOString()}>
                 {clock(x.until * 1000)}
               </time>
             </div>
-            <Button type="button" variant="ghost" className={plain} aria-label="Open the activity of this response">
+            <div className="text-sm">
               {x.reply ? (
                 <ClampedText lines={10} dir={readsFrom(x.reply.text)} className="whitespace-pre-wrap text-foreground">
                   {x.reply.text}
@@ -156,7 +173,7 @@ const Turn = memo(function Turn({ x, agent, working, on, filter, onOpen }: OfExc
               ) : (
                 <span className="text-muted-foreground">{working ? "No activity yet" : "No recorded activity"}</span>
               )}
-            </Button>
+            </div>
             {working && (
               <p className="m-0 mt-2 flex items-center gap-2 text-xs text-muted-foreground" role="status">
                 <Spinner size="sm" aria-hidden="true" />

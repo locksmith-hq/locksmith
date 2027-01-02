@@ -153,3 +153,13 @@ test("only the newest recordings are opened, and the page says so", async () => 
   await userEvent.click(list.getByRole("button", { name: "Show all 10" }));
   expect(list.getAllByRole("listitem")).toHaveLength(10);
 });
+
+test("a read is told although only the block of the same file is in the lines", async () => {
+  recorded = [{ id: "c1", agent: "Codex", secrets: [did("read", ENV, NOW), did("blocked", ENV, NOW)] }];
+  lines = { c1: [{ pid: 1, do: "secret_read", path: ENV, program: "cat", refused: true, by: "Locksmith" }] };
+  const list = await section();
+  expect(list.getAllByRole("listitem").map((l) => l.textContent)).toEqual([
+    expect.stringMatching(/Local/),
+    expect.stringMatching(/Blocked/),
+  ]);
+});

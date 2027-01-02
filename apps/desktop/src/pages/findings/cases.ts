@@ -49,7 +49,9 @@ async function tracesIn(file: string, { recording, agent, named }: Did): Promise
   const left = named.filter(
     (n) =>
       !found.some((t) =>
-        n.kind === "sent" ? t.outcome === "sent" && t.to === n.what : n.kind === "read" || t.outcome === n.kind,
+        n.kind === "sent"
+          ? t.outcome === "sent" && t.to === n.what
+          : t.outcome === n.kind || (n.kind === "read" && (t.outcome === "sent" || t.outcome === "maybe")),
       ),
   );
   return [...found, ...left.map((n) => ({ ...bare(n, agent), file }))];

@@ -1,6 +1,6 @@
 // The Secret path: what of the recording findings stands in which column, and where. React Flow draws it. No React in here.
 import { commandId, programOf, type Trace } from "./traces";
-import { here } from "./recordings-model";
+import { here, otherOf } from "./recordings-model";
 import { commandsIn, nameOf } from "./recordings-moments";
 import { host, type Step } from "./recordings-steps";
 
@@ -52,6 +52,8 @@ const TOP = 34;
 
 /** A site that something connected to without a secret, and what did. */
 export interface Connection {
+  /** An app that the agent did not start. */
+  by?: string;
   started: string;
   program: string;
   to: string;
@@ -68,9 +70,11 @@ export function connectionsOf(steps: Step[], traces: Trace[], agent: string): Co
         if (d.kind !== "network" || ["Looked up", "Listened on"].includes(d.verb) || d.maybe || d.secretsOf) continue;
         if (here(d.what) || went.has(`${commandId(c)} ${host(d.what)}`)) continue;
         const said = s.kind === "run" || s.kind === "program" ? commandsIn(s.what) : [`${s.verb} ${nameOf(s.what)}`];
+        const by = otherOf(c) ?? (c.linked ? "Another program" : undefined);
         const one = {
+          ...(by && { by }),
           started: said.length > 1 ? `${said[0]} and ${said.length - 1} more` : said[0]!,
-          program: programOf(c, agent),
+          program: by ?? programOf(c, agent),
           to: host(d.what),
         };
         all.set(JSON.stringify(one), one);
@@ -92,12 +96,13 @@ const END = {
 } as const;
 
 type Part = Pick<PathNode, "id" | "kind" | "title" | "note"> & Pick<PathNode, "dot" | "severity">;
+const OTHER: Part = { id: "1 other", kind: "app", title: "Not started by the agent", note: "Installed by the agent" };
 
 /** The steps of one way, from the agent on. */
 function partsOf({ trace: t, name, place, dot, severity }: Route): (Part | undefined)[] {
   const startup = !!t.startup;
   const started: Part = t.by
-    ? { id: "1 other", kind: "app", title: "Not started by the agent", note: "Installed by the agent" }
+    ? OTHER
     : startup
       ? { id: "1 every", kind: "shell", title: "Every command", note: "Loaded by the shell" }
       : t.started
@@ -155,12 +160,12 @@ export function pathOf(routes: Route[], others: Connection[]): { nodes: PathNode
   };
   for (const [row, r] of routes.entries()) way(partsOf(r), toneOf(r.trace), row, r.id);
   for (const [i, c] of others.entries()) {
-    const started = `1 ${c.started}`;
+    const started: Part = c.by ? OTHER : { id: `1 ${c.started}`, kind: "command", title: c.started, note: "Command" };
     way(
       [
         { id: "0", kind: "agent", title: routes[0]?.trace.agent || "Agent", note: "Agent" },
-        { id: started, kind: "command", title: c.started, note: "Command" },
-        { id: `2 ${started} ${c.program}`, kind: "program", title: c.program, note: "Program" },
+        started,
+        { id: `2 ${started.id} ${c.program}`, kind: c.by ? "app" : "program", title: c.program, note: "Program" },
         undefined,
         { id: `4 ${c.to}`, kind: "site", title: c.to, note: "No secret" },
       ],

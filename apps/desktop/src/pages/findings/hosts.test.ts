@@ -5,6 +5,7 @@ test("a host is called foreign only when it surely is not one of the key's own s
   for (const [rule, site, is] of [
     ["github-pat", "api.github.com", undefined],
     ["github-pat", "GitHub.com:443", undefined],
+    ["github-pat", "api.githubcopilot.com", undefined],
     ["github-pat", "paste.example", "GitHub"],
     // It ends the same, and is somebody else's.
     ["github-pat", "notgithub.com", "GitHub"],

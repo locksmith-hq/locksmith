@@ -74,6 +74,7 @@ export function Panel({
   steps,
   totals,
   agent,
+  working,
   filter,
   onFilter,
   missing,
@@ -91,6 +92,8 @@ export function Panel({
   /** What the whole recording amounts to, loaded or not. */
   totals: string[];
   agent: string;
+  /** Whether the recording goes on. */
+  working: boolean;
   /** Only what this icon counts. */
   filter?: FactKind;
   onFilter: (filter?: FactKind) => void;
@@ -133,7 +136,7 @@ export function Panel({
             session={session}
             steps={session ? steps : exchange.steps}
             title={exchange && !session ? `${clock(exchange.t * 1000)} to ${clock(exchange.until * 1000)}` : undefined}
-            {...{ agent, filter, onFilter, missing, find, short, go }}
+            {...{ agent, working, filter, onFilter, missing, find, short, go }}
             totals={session ? totals : undefined}
             older={session ? older : undefined}
           />
@@ -151,6 +154,7 @@ function Body({
   title,
   totals,
   agent,
+  working,
   filter,
   onFilter,
   missing,
@@ -164,6 +168,7 @@ function Body({
   title?: string;
   totals?: string[];
   agent: string;
+  working: boolean;
   filter?: FactKind;
   onFilter: (filter?: FactKind) => void;
   missing: Named[];
@@ -208,8 +213,8 @@ function Body({
       return part && <PartFacts part={part} rows={mine} />;
     }
     const run = allRuns(runs).find((r) => r.command === picked.run);
-    return run && <RunFacts run={run} short={short} />;
-  }, [picked, rows, routes, others, runs, short]);
+    return run && <RunFacts run={run} working={working} short={short} />;
+  }, [picked, rows, routes, others, runs, working, short]);
 
   const secrets = filter === "sent" || filter === "read";
   const listed = secrets
@@ -276,7 +281,7 @@ function Body({
           {shown === "path" ? (
             <SecretPath routes={routes} others={others} picked={picked} onPick={pickPart} />
           ) : (
-            <ExecutionTimeline runs={runs} rows={rows} picked={picked} onPick={setPicked} />
+            <ExecutionTimeline runs={runs} rows={rows} working={working} picked={picked} onPick={setPicked} />
           )}
         </section>
       )}

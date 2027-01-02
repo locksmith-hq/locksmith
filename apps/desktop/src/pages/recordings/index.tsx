@@ -610,6 +610,7 @@ function Detail({
         steps={steps}
         totals={Object.values(says).filter((x) => x !== false)}
         agent={agent}
+        working={stateOf(recording) === "recording"}
         filter={opened?.filter}
         onFilter={(filter) => opened && setOpened({ ...opened, filter })}
         missing={missing}

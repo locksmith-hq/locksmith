@@ -1,7 +1,7 @@
 // Where a key of a service belongs. One that went to another host is worth a look; a host of its own service mostly is the
 // key doing its work. Only for services whose hosts are few and well known: a wrong "not a GitHub host" is worse than none.
 const SERVICES: { rule: RegExp; name: string; hosts: string[] }[] = [
-  { rule: /^github-/, name: "GitHub", hosts: ["github.com", "githubusercontent.com", "ghcr.io"] },
+  { rule: /^github-/, name: "GitHub", hosts: ["github.com", "githubusercontent.com", "githubcopilot.com", "ghcr.io"] },
   { rule: /^npm-/, name: "npm", hosts: ["npmjs.org", "npmjs.com"] },
   { rule: /^aws-/, name: "AWS", hosts: ["amazonaws.com", "aws.amazon.com", "amazonaws.com.cn", "api.aws"] },
   { rule: /^stripe-/, name: "Stripe", hosts: ["stripe.com"] },

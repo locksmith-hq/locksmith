@@ -92,11 +92,14 @@ const inside = ([a, b]: View): View => {
 export function ExecutionTimeline({
   runs,
   rows,
+  working,
   picked,
   onPick,
 }: {
   runs: Run[];
   rows: Row[];
+  /** Whether the recording goes on. */
+  working: boolean;
   picked?: Picked;
   onPick: (picked: Picked) => void;
 }) {
@@ -338,6 +341,7 @@ export function ExecutionTimeline({
                   line={lines[v.index]!}
                   top={v.start}
                   on={!!run && lines[v.index]!.run.command === run}
+                  working={working}
                   place={(t) => x(clock.at(t))}
                   onPick={pick}
                   onFold={fold}
@@ -380,6 +384,7 @@ function Bar({
   line: { run, depth, open },
   top,
   on,
+  working,
   place,
   onPick,
   onFold,
@@ -387,6 +392,7 @@ function Bar({
   line: Line;
   top: number;
   on: boolean;
+  working: boolean;
   /** Where a time stands in sight, 0 to 1. */
   place: (t: number) => number;
   onPick: (r: Run) => void;
@@ -489,7 +495,8 @@ function Bar({
         className="flex-none pr-2.5 text-right font-mono text-[11px] text-muted-foreground"
         style={{ width: RIGHT }}
       >
-        {took || "Running"}
+        {/* The end of what was cut off is not known. */}
+        {took || (working ? "Running" : "–")}
       </span>
     </li>
   );

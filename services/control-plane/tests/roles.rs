@@ -6,8 +6,6 @@
 mod common;
 
 use axum::http::StatusCode;
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::http::form;
 use common::people::{World, id};
 use ls_control_plane::agent_token::AgentTokenSigner;
@@ -15,7 +13,6 @@ use ls_control_plane::app::{AgentOAuth, AppState};
 use ls_control_plane::auth::ServiceToken;
 use secrecy::SecretString;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -165,29 +162,7 @@ impl Team {
 
     /// The Connect page's answer when `who` signs in and allows a new MCP client.
     async fn connect_reply(&self, who: &str) -> common::people::Reply {
-        let r = self
-            .w
-            .anonymous()
-            .post(
-                "/v1/oauth/register",
-                json!({ "client_name": "Claude Code", "redirect_uris": [REDIRECT] }),
-            )
-            .await
-            .expect(StatusCode::CREATED);
-        let client_id = r.body["client_id"].as_str().unwrap().to_owned();
-        let verifier = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-        self.w
-            .as_(who)
-            .org(self.org)
-            .post(
-                "/v1/oauth/authorize",
-                json!({
-                    "client_id": client_id, "redirect_uri": REDIRECT,
-                    "code_challenge": challenge, "code_challenge_method": "S256",
-                }),
-            )
-            .await
+        self.w.allow_client(who, self.org).await.2
     }
 
     /// The agents the gateway refuses as blocked, sorted.
@@ -681,33 +656,8 @@ async fn blocking_a_persons_agents_covers_the_ones_they_connect_again() {
 
 /// A client `who` approves in the workspace: its client id, the code, the PKCE verifier and the agent.
 async fn approve(t: &Team, who: &str) -> (String, String, String, Uuid) {
-    let client_id =
-        t.w.anonymous()
-            .post(
-                "/v1/oauth/register",
-                json!({ "client_name": "Claude Code", "redirect_uris": [REDIRECT] }),
-            )
-            .await
-            .expect(StatusCode::CREATED)
-            .body["client_id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-    let verifier = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    let approved =
-        t.w.as_(who)
-            .org(t.org)
-            .post(
-                "/v1/oauth/authorize",
-                json!({
-                    "client_id": client_id, "redirect_uri": REDIRECT,
-                    "code_challenge": challenge, "code_challenge_method": "S256",
-                }),
-            )
-            .await
-            .expect(StatusCode::OK)
-            .body;
+    let (client_id, verifier, approved) = t.w.allow_client(who, t.org).await;
+    let approved = approved.expect(StatusCode::OK).body;
     let back = url::Url::parse(approved["redirect_to"].as_str().unwrap()).unwrap();
     let code = back
         .query_pairs()

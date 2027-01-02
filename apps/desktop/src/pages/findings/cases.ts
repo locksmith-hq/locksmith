@@ -2,7 +2,7 @@
 // The same way in several recordings is one case.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { short, type useActivity } from "../home/overview";
-import { tracesAbout, type Recorded } from "../recordings";
+import { tracesAbout, type Recorded } from "../recordings/list";
 import { bare, worstFirst, type Named, type Trace } from "../recordings/traces";
 
 export interface Case {

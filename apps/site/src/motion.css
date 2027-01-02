@@ -1,0 +1,134 @@
+/* What moves on the landing page, and what the page changes on short or narrow screens. site.css loads it last. */
+@layer components {
+  /* Motion. The hero arrives once on load: the headline word by word out of its masks, then the line, the
+     form and the status with it, while the pictures settle without ever being hidden. */
+  @keyframes site-rise { from { transform: translateY(110%); } }
+  @keyframes site-up { from { opacity: 0; transform: translateY(12px); } }
+  @keyframes site-settle { from { transform: scale(0.98); } }
+  @keyframes site-fade { from { opacity: 0; } }
+  @keyframes site-lift { from { transform: translateY(12px); } }
+  @keyframes site-turn { to { rotate: 360deg; } }
+  @keyframes site-shut { from { translate: 0 -3px; } }
+  @keyframes site-pulse { to { stroke-dashoffset: 0; } }
+  @keyframes fan-stream { to { stroke-dashoffset: -12; } }
+  @keyframes site-ring { 0% { opacity: 0.7; scale: 1; } 70%, 100% { opacity: 0; scale: 2.5; } }
+  @keyframes site-type { from { width: 0; } to { width: calc(var(--n) * 1ch); } }
+  @media (prefers-reduced-motion: no-preference) {
+    .hero[data-enter] h1 .word > span { animation: site-rise 0.7s var(--ease-out) both; animation-delay: calc(var(--i) * 60ms); }
+    .hero[data-enter] .enter { animation: site-up 0.52s var(--ease-out) both; animation-delay: calc(360ms + var(--i, 0) * 60ms); }
+    /* The action never starts invisible: it only rises, so a slow device never shows a first screen without it. */
+    .hero[data-enter] .hero-action { animation-name: site-lift; }
+    .hero[data-enter] .collage { animation: site-settle 0.9s var(--ease-out) both; }
+    .mcp-steps li { animation: site-up 0.4s var(--ease-out) both; animation-delay: calc(var(--i) * 220ms); }
+    .phero[data-enter] .enter { animation: site-lift 0.6s var(--ease-out) both; animation-delay: calc(var(--i, 0) * 90ms); }
+    .phero[data-enter] .phero-art { animation: site-settle 0.9s var(--ease-out) both; }
+    .emblem-turn { animation: site-turn 180s linear infinite; }
+    .emblem-turn[data-back] { animation-duration: 120s; animation-direction: reverse; }
+    .emblem-pulse { animation: site-ring 4.5s var(--ease-out) infinite; }
+    .emblem[data-paused] :is(.emblem-turn, .emblem-pulse) { animation-play-state: paused; }
+    .joined { animation: site-up 0.4s var(--ease-out) both; }
+    .deck-term .typed { animation: site-type 0.7s steps(var(--n)) both; }
+    .fan-pulse { opacity: 0.5; animation: site-pulse 3.2s linear infinite; animation-delay: calc(var(--i, 0) * -0.53s); }
+    .fan-pulse[data-agent], .fan [data-on] .fan-pulse { opacity: 1; animation-duration: 1.4s; }
+    .fan-stream { animation: fan-stream 0.9s linear infinite; }
+    .fan[data-paused] :is(.fan-pulse, .fan-stream) { animation-play-state: paused; }
+    button.sealed[data-tried] svg { animation: site-shut 0.25s var(--ease-out); }
+    .collage-set[data-on] .typed { animation: site-type 0.9s steps(var(--n)) both; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .collage-set { transition: none; }
+    .btn svg { transition: none; }
+  }
+}
+
+/* Outside the layers, so it wins over the kit's utilities: the steps of Ways open with the scroll, at once. */
+.ways [data-slot="accordion-content"] { animation: none; }
+
+/* Between the pages, the header holds still while the page under it changes. */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  .nav { view-transition-name: site-nav; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 200ms; animation-timing-function: var(--ease-out); }
+  /* Dark to light and back: the new theme spreads as a circle from the toggle (appearance.tsx). */
+  :root[data-wipe] .nav { view-transition-name: none; }
+  :root[data-wipe]::view-transition-old(root) { animation: none; }
+  :root[data-wipe]::view-transition-new(root) { animation: site-wipe 0.45s var(--ease-out); }
+}
+@keyframes site-wipe { from { clip-path: circle(0 at var(--wipe-x) var(--wipe-y)); } to { clip-path: circle(150vmax at var(--wipe-x) var(--wipe-y)); } }
+
+@layer components {
+  /* A short desktop screen gives back some of the section padding, so a section still fits one screen. */
+  @media (min-width: 1024px) and (max-height: 899px) { :root { --padt: calc(var(--nav) + 32px); --padb: 40px; } }
+  /* Sections whose content is shorter than the screen hold it in the middle, not over a dead band. */
+  @media (min-width: 640px) {
+    :is(#commands, #client, #workflow, #agents, #security) > .wrap { display: flex; flex-direction: column; justify-content: center; min-height: calc(100svh - var(--padt) - var(--padb)); }
+    #join > .wrap { align-content: center; min-height: calc(100svh - var(--padt) - var(--padb)); }
+  }
+  /* On a tablet or phone the product emblem is smaller, so the first screen holds the words and the action. */
+  @media (max-width: 1023px) { .emblem { width: min(100%, 360px, 100svh - 640px); } }
+
+  /* Platform: one stage that grows with the switch, the words on the left and the picture on the right. */
+  .scale { display: grid; gap: 24px; }
+  .scale-pick { justify-self: start; max-width: 100%; flex-wrap: wrap; height: auto; }
+  .scale-pick [data-slot="tabs-trigger"] { font-size: 15px; }
+  .scale-stage { display: grid; gap: 24px; align-items: center; }
+  .scale-stage[data-state="active"] { animation: scale-in 280ms var(--ease-out) both; }
+  .scale-text { max-width: 44ch; font-size: 20px; line-height: 30px; text-wrap: pretty; }
+  .scale-items { display: grid; gap: 12px; margin-top: 20px; }
+  .scale-items li { display: flex; align-items: center; gap: 10px; font-size: 16px; line-height: 24px; color: var(--ink-soft); }
+  .scale-items svg { flex: none; width: 18px; height: 18px; color: var(--brand-text); }
+  .scale-picture { padding: 24px; min-height: 240px; display: grid; align-content: center; background: var(--background); overflow: hidden; }
+  @keyframes scale-in { from { opacity: 0; transform: translateY(6px); } }
+  @media (prefers-reduced-motion: reduce) { .scale-stage[data-state="active"] { animation: none; } }
+  @media (min-width: 1024px) { .scale-stage { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 48px; } .scale-picture { min-height: 300px; padding: 32px; } }
+
+  /* Secrets: the notes beside the list, each pinned to the part of the list it explains. */
+  .annotated { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .note-pin { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-left: 6px; vertical-align: middle; position: relative; top: -0.08em; border-radius: 999px; background: var(--brand-weak); color: var(--brand-text); }
+  .note-pin svg { width: 12px; height: 12px; }
+  .notes { display: grid; gap: 20px; align-content: center; }
+  .notes li { display: flex; align-items: flex-start; gap: 12px; }
+  .notes .note-pin { flex: none; width: 28px; height: 28px; margin: 0; }
+  .notes .note-pin svg { width: 15px; height: 15px; }
+  .notes p { display: grid; gap: 4px; }
+  .notes strong { font-size: 18px; line-height: 26px; font-weight: 500; }
+  .notes span { color: var(--ink-soft); text-wrap: pretty; }
+  @media (max-width: 639px) { .sheet th .note-pin { display: none; } }
+  /* The canvas pictures: the cipher field under "Who can read your secrets" and the ledger chain over the close.
+     Both fade out at their sides into the page. */
+  :is(.cipher, .ledger-band) { display: block; width: 100%; mask-image: linear-gradient(to right, transparent, #000 14%, #000 86%, transparent); }
+  .cipher { height: clamp(170px, 20vw, 290px); margin-block: -8px 16px; }
+  .ledger-band { height: clamp(150px, 15vw, 220px); }
+  @media (min-width: 1024px) { .annotated { grid-template-columns: minmax(0, 1fr) 320px; gap: 40px; } }
+
+  /* Readers: defense in depth as one band of three chevrons, from before a leak to after. */
+  .depth { display: grid; gap: 16px; margin-top: 40px; }
+  .depth li { display: grid; gap: 12px; align-content: start; }
+  .depth-band { display: grid; gap: 2px; padding: 14px 20px; border-radius: 6px; background: color-mix(in oklab, var(--brand) var(--tint, 10%), transparent); }
+  .depth li:nth-child(2) { --tint: 16%; }
+  .depth li:nth-child(3) { --tint: 24%; }
+  .depth-when { font-size: 13px; line-height: 18px; color: var(--ink-soft); }
+  .depth-band strong { font-size: 20px; line-height: 28px; font-weight: 500; }
+  .depth-text { max-width: 36ch; color: var(--ink-soft); text-wrap: pretty; }
+  @media (min-width: 768px) {
+    .depth { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; }
+    .depth li + li .depth-band { margin-left: -10px; }
+    .depth-band { padding: 16px 32px 16px 24px; border-radius: 0; clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 0 100%, 18px 50%); }
+    .depth li:first-child .depth-band { clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 0 100%); border-radius: 6px 0 0 6px; }
+    .depth li + li .depth-band { padding-left: 36px; }
+    .depth-text { padding-inline: 24px 16px; }
+  }
+
+  /* MCP: the title and lead on the left, the three rules the demo proves on the right. */
+  .mcp-top { display: grid; gap: 24px; margin-bottom: 32px; }
+  .mcp-top .head { margin-bottom: 0; }
+  .mcp-rules { display: grid; gap: 16px; }
+  .mcp-rules li { display: flex; align-items: flex-start; gap: 12px; }
+  .mcp-rules svg { flex: none; width: 20px; height: 20px; margin-top: 3px; color: var(--brand-text); }
+  .mcp-rules p { display: grid; gap: 2px; }
+  .mcp-rules strong { font-weight: 500; }
+  .mcp-rules span { color: var(--ink-soft); font-size: 15px; line-height: 22px; text-wrap: pretty; }
+  @media (min-width: 1024px) { .mcp-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: end; } }
+
+  /* Open: what is open as a ledger, the name in the left column and the terms in the right. */
+}

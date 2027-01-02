@@ -22,7 +22,7 @@ import { paid } from "../paid";
 import { useLocked } from "../plans";
 import { callReason, callResult, cellText, cellTone, filterCalls, toCalls, type ToolCall } from "./mcp-access-data";
 import { can } from "../permissions";
-import { Problem, call, subjectName } from "./mcp-servers";
+import { Problem, call, subjectName } from "./mcp-servers/api";
 import { decisionLabel, expired, ruleLabel, subjectInText } from "./mcp-servers-data";
 import { ServerLogo } from "./mcp-logo";
 

@@ -1,4 +1,4 @@
-import type { Recorded } from "../recordings";
+import type { Recorded } from "../recordings/list";
 import type { Kept } from "./overview";
 
 const ago = (minutes: number) => Date.now() - minutes * 60_000;

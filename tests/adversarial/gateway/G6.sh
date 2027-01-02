@@ -17,7 +17,7 @@
 # is fixed at 15 minutes in the control plane and the signing key is not available to the case.
 # It is covered by `forged_expired_wrong_audience_and_wrong_org_are_refused` in
 # services/gateway/src/auth.rs and, with no decrypt/fetch/upstream call, by
-# `unauthenticated_caller_is_refused_first` in services/gateway/src/relay.rs.
+# `unauthenticated_caller_is_refused_first` in services/gateway/src/relay/tests/grants.rs.
 # Ledger policy (design decision 10): only an authenticated agent's refusal is audited. The
 # revoke replay appends exactly one `relay.denied` and no `relay.attempt`; token failures and
 # internal-route 401s append no ledger event (the caller is unauthenticated).

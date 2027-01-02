@@ -68,7 +68,7 @@ struct ErrorBody {
 
 /// A refusal: an OAuth error code (`invalid_grant`, `invalid_target`, `invalid_request`) and a
 /// static description that says who must act.
-struct Refusal {
+pub(super) struct Refusal {
     error: &'static str,
     description: &'static str,
     /// Static label for the span and the ledger.
@@ -100,7 +100,7 @@ impl Refusal {
     }
 }
 
-enum Failure {
+pub(super) enum Failure {
     Refused(Refusal),
     Api(ApiError),
 }
@@ -147,7 +147,7 @@ fn named_workspace<'a>(oauth: &AgentOAuth, audience: &'a str) -> Option<&'a str>
 }
 
 /// One `wag` registration of the matched workspace.
-struct Registration {
+pub(super) struct Registration {
     id: Uuid,
     conditions: Vec<Condition>,
 }
@@ -390,7 +390,7 @@ async fn registered(state: &AppState, issuer: String) -> Result<Vec<Uuid>, Failu
 }
 
 /// The workspace with this public id.
-async fn org_of(state: &AppState, public_id: String) -> Result<Option<Uuid>, Failure> {
+pub(super) async fn org_of(state: &AppState, public_id: String) -> Result<Option<Uuid>, Failure> {
     Ok(state
         .db()
         .without_org(move |c| {
@@ -430,7 +430,7 @@ async fn workspace(
     }
 }
 
-async fn load(
+pub(super) async fn load(
     state: &AppState,
     org_id: Uuid,
     issuer: String,

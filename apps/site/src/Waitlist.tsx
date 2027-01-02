@@ -8,7 +8,8 @@ import { Label } from "@locksmith-hq/ui/label";
 import { Mark } from "@locksmith-hq/ui/mark";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { ACTION, HERO } from "./content";
-import { join, MESSAGES } from "./join";
+import { join } from "@locksmith/web-parts/waitlist";
+import { MESSAGES } from "./join";
 
 /** Who joined, and whether they still have to confirm from their inbox. */
 /** The mark on the joined note: it mounts locked and opens a frame later, so the bolts are seen drawing back. */
@@ -78,7 +79,7 @@ export function Waitlist({ joined, onJoined, field, layout = "row" }: WaitlistPr
         setBusy(true);
         setError(null);
         setInvalid(false);
-        const result = await join(email, trap);
+        const result = await join(email, "site", trap, import.meta.env.VITE_WAITLIST_URL);
         setBusy(false);
         if (result === "joined" || result === "check") onJoined({ email: email.trim(), check: result === "check" });
         else {

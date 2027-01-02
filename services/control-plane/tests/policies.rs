@@ -5,21 +5,16 @@
 mod common;
 
 use axum::http::StatusCode;
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::people::{World, id, sorted};
 use ls_control_plane::agent_token::AgentTokenSigner;
 use ls_control_plane::app::{AgentOAuth, AppState};
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 const CONSOLE: &str = "https://console.example.test";
-const REDIRECT: &str = "http://localhost:53682/callback";
-
 fn configure(s: AppState) -> AppState {
     let signer = AgentTokenSigner::from_seed(Zeroizing::new([0x5b; 32])).unwrap();
     s.with_agent_signer(signer)
@@ -146,32 +141,7 @@ impl Team {
 
     /// Connect an MCP client as `who` (sign in + Allow) and return its agent.
     async fn connect(&self, who: &str) -> Uuid {
-        let r = self
-            .w
-            .anonymous()
-            .post(
-                "/v1/oauth/register",
-                json!({ "client_name": "Claude Code", "redirect_uris": [REDIRECT] }),
-            )
-            .await
-            .expect(StatusCode::CREATED);
-        let client_id = r.body["client_id"].as_str().unwrap().to_owned();
-        let verifier = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-        let r = self
-            .w
-            .as_(who)
-            .org(self.org)
-            .post(
-                "/v1/oauth/authorize",
-                json!({
-                    "client_id": client_id, "redirect_uri": REDIRECT,
-                    "code_challenge": challenge, "code_challenge_method": "S256",
-                }),
-            )
-            .await
-            .expect(StatusCode::OK);
-        id(&r.body["agent"])
+        self.w.connect(who, self.org).await
     }
 
     /// The secrets an agent holds grants for, read through the API (which brings a person's

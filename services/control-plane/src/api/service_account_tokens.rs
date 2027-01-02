@@ -263,7 +263,7 @@ fn fingerprint(public_key: &str) -> Result<String, ApiError> {
 }
 
 /// Why a sign-in failed: on the span and in the audit log, never in the answer.
-enum Refusal {
+pub(super) enum Refusal {
     NotConfigured,
     /// The handle did not parse.
     Malformed,
@@ -323,7 +323,7 @@ impl Refusal {
 }
 
 /// The stored trust, as a sign-in needs it.
-struct Trust {
+pub(super) struct Trust {
     id: Uuid,
     account: Uuid,
     issuer: String,
@@ -405,7 +405,7 @@ async fn run(
     Ok((minted, first))
 }
 
-async fn load(state: &AppState, org_id: Uuid, id: Uuid) -> Result<Trust, Refusal> {
+pub(super) async fn load(state: &AppState, org_id: Uuid, id: Uuid) -> Result<Trust, Refusal> {
     let row = state
         .db()
         .with_org(org_id, move |c| {

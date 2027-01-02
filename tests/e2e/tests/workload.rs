@@ -11,12 +11,12 @@
 //! the policy is refused at exchange, and after the grant is revoked a relay is refused and the
 //! upstream sees nothing more. `just leak-scan` then covers Postgres, Loki and Tempo.
 
-use ls_e2e::{api, id_of, mint_canary, root, uniq, wiremock};
+use ls_e2e::{api, cp, id_of, mint_canary, root, start_gateway, uniq, wiremock};
 use std::env;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -28,7 +28,6 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
-const SERVICE_TOKEN: &str = "dev-only-gateway-service-token-0123456789";
 const AUDIENCE: &str = "locksmith-workload-smoke";
 const REPO: &str = "acme/api";
 const RUNNER_BEARER: &str = "stub-runner-request-token";
@@ -64,66 +63,6 @@ async fn cp_status(
     let v: Value = r.json().await.unwrap_or(Value::Null);
     assert_eq!(status, expected, "{method} {path}");
     v
-}
-
-async fn cp(c: &Client, path: &str, org: Option<&str>, body: Value) -> Value {
-    cp_status(c, "POST", path, org, Some(body), StatusCode::CREATED).await
-}
-
-struct Gateway {
-    child: Child,
-    base: String,
-}
-
-impl Drop for Gateway {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-async fn start_gateway(c: &Client, bindings: &str) -> Gateway {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let dir = env::temp_dir().join(uniq("workload-e2e"));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("bindings.toml");
-    std::fs::write(&path, bindings).unwrap();
-
-    let bin = env::var("LOCKSMITH_GATEWAY_BIN")
-        .unwrap_or_else(|_| format!("{}/target/debug/locksmith-gateway", root()));
-    let child = Command::new(bin)
-        .env("LOCKSMITH_GATEWAY_BIND", format!("127.0.0.1:{port}"))
-        .env(
-            "DATABASE_URL",
-            "postgres://locksmith_app:locksmith-app-dev-only@127.0.0.1:5432/locksmith",
-        )
-        .env("LOCKSMITH_GATEWAY_SERVICE_TOKEN", SERVICE_TOKEN)
-        .env("LOCKSMITH_CONTROL_PLANE_URL", api())
-        .env("OPENBAO_ADDR", "http://127.0.0.1:8200")
-        .env("OPENBAO_GATEWAY_TOKEN", "dev-only-gateway")
-        .env("LOCKSMITH_GATEWAY_BINDINGS", &path)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("start locksmith-gateway (run `just workload-smoke` to build it)");
-    let gw = Gateway {
-        child,
-        base: format!("http://127.0.0.1:{port}"),
-    };
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Ok(r) = c.get(format!("{}/readyz", gw.base)).send().await
-            && r.status().is_success()
-        {
-            return gw;
-        }
-        assert!(Instant::now() < deadline, "gateway did not become ready");
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
 }
 
 /// Run `smith` as the workload: isolated home, no ambient credentials.
@@ -414,7 +353,7 @@ async fn workload_logs_in_with_oidc_and_never_holds_a_secret() {
         "org_id = \"{org}\"\n[[binding]]\nsecret_id = \"{sid}\"\norigin = \"{origin}\"\nheader = \"Authorization\"\ntemplate = \"Bearer {{secret}}\"\nallow_private_hosts = true\n",
         origin = wiremock()
     );
-    let gw = start_gateway(&c, &bindings).await;
+    let gw = start_gateway(&c, &bindings, |_| {}).await;
     let url = format!("{}{path}", wiremock());
 
     // The runner hands out a token for the matching ref.

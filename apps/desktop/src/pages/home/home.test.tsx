@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { mockApp, tell } from "../../app-mock";
-import type { Recorded } from "../recordings";
+import type { Recorded } from "../recordings/list";
 import type { Agent } from "../agents/computer";
 import type { Finding } from "../findings/store";
 import * as home from ".";

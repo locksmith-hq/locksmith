@@ -330,7 +330,10 @@ pub async fn get_one(
 }
 
 /// The bound org's row, read inside its own tenant transaction.
-async fn load(state: &AppState, scope: impl Into<crate::db::Scope>) -> Result<Org, ApiError> {
+pub(super) async fn load(
+    state: &AppState,
+    scope: impl Into<crate::db::Scope>,
+) -> Result<Org, ApiError> {
     let scope = scope.into();
     let org_id = scope.org_id;
     state

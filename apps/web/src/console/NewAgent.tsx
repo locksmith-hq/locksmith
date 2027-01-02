@@ -18,7 +18,7 @@ import { AgentLogo } from "@locksmith-hq/ui/agent-logo";
 import { KeyRound } from "lucide-react";
 import { SMITH_RELEASES, agentAddresses, agentLoginCommand } from "./agentLogin";
 import { agentScopeGrants, projects, type Agent, type Secret } from "./data";
-import { LASTS, LASTS_AGENT, Picked } from "./Grants";
+import { LASTS, LASTS_AGENT, Picked } from "./GiveAccess";
 import { TargetPicker, TargetRow, describe, targetFrom, type Target } from "./TargetPicker";
 import { DAY, NOW } from "./kit";
 import { agentIdOf, send } from "./live";

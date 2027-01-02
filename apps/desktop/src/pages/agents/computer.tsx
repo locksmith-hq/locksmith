@@ -6,7 +6,8 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle }
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { call, on } from "../../lib/bridge";
 import { useRead, type Read } from "../../lib/read";
-import { called, OfAgent } from "../recordings";
+import { OfAgent } from "../recordings/opened";
+import { called } from "../recordings/list";
 import { stateOf } from "../recordings/recordings-state";
 
 export interface Agent {

@@ -16,6 +16,7 @@
   "dependencies": {
     "@locksmith-hq/ui": "*",
     "@locksmith/sdk": "*",
+    "@locksmith/web-parts": "*",
     "@tanstack/react-virtual": "^3.15.7",
     "@tauri-apps/api": "^2.0.0",
     "@xyflow/react": "^13.1.0",

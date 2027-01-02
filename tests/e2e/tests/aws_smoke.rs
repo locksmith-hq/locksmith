@@ -13,77 +13,21 @@
 //! Skips (passes with a note) when `aws` or Floci is missing; `E2E_REQUIRE_AWS=1` makes either a
 //! failure. All credentials are Floci fakes and are never printed.
 
-use ls_e2e::{api, bin, cp, files, floci, id_of, uniq};
+use ls_e2e::{api, bin, cp, files, floci, id_of, start_gateway, uniq};
 use std::env;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::{Command, Stdio};
 
 use reqwest::Client;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 
-const SERVICE_TOKEN: &str = "dev-only-gateway-service-token-0123456789";
 /// Floci's fixed account id.
 const ACCOUNT: &str = "000000000000";
 const REGION: &str = "us-east-1";
 /// Fake base key (Floci accepts any key without IAM enforcement). Never in any agent-visible place.
 const BASE_KEY_ID: &str = "AKIALOCKSMITHSMOKE01";
 const BASE_SECRET: &str = "locksmith-smoke-fake-base-secret-not-real-9Zq";
-
-struct Gateway {
-    child: Child,
-    base: String,
-}
-
-impl Drop for Gateway {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-async fn start_gateway(c: &Client, bindings: &str, sts: &str) -> Gateway {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let dir = env::temp_dir().join(uniq("aws-smoke-gw"));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("bindings.toml");
-    std::fs::write(&path, bindings).unwrap();
-    let child = Command::new(bin("locksmith-gateway", "LOCKSMITH_GATEWAY_BIN"))
-        .env("LOCKSMITH_GATEWAY_BIND", format!("127.0.0.1:{port}"))
-        .env(
-            "DATABASE_URL",
-            "postgres://locksmith_app:locksmith-app-dev-only@127.0.0.1:5432/locksmith",
-        )
-        .env("LOCKSMITH_GATEWAY_SERVICE_TOKEN", SERVICE_TOKEN)
-        .env("LOCKSMITH_CONTROL_PLANE_URL", api())
-        .env("OPENBAO_ADDR", "http://127.0.0.1:8200")
-        .env("OPENBAO_GATEWAY_TOKEN", "dev-only-gateway")
-        .env("LOCKSMITH_GATEWAY_BINDINGS", &path)
-        .env("LOCKSMITH_GATEWAY_AWS_STS_ENDPOINT", sts)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("start locksmith-gateway (run `just aws-vend-smoke` to build it)");
-    let gw = Gateway {
-        child,
-        base: format!("http://127.0.0.1:{port}"),
-    };
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Ok(r) = c.get(format!("{}/readyz", gw.base)).send().await
-            && r.status().is_success()
-        {
-            return gw;
-        }
-        assert!(Instant::now() < deadline, "gateway did not become ready");
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-}
 
 /// A command run as the agent: isolated HOME, no ambient AWS credentials or config.
 fn agent_cmd(program: &str, home: &Path, gw: &str) -> Command {
@@ -214,7 +158,10 @@ async fn real_aws_cli_gets_scoped_keyless_credentials() {
         .status()
         .expect("run aws iam create-role");
     assert!(made.success(), "aws iam create-role on Floci failed");
-    let gw = start_gateway(&c, &bindings, &floci()).await;
+    let gw = start_gateway(&c, &bindings, |gw| {
+        gw.env("LOCKSMITH_GATEWAY_AWS_STS_ENDPOINT", floci());
+    })
+    .await;
 
     let home = env::temp_dir().join(uniq("aws-smoke-home"));
     std::fs::create_dir_all(&home).unwrap();

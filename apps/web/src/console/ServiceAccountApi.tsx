@@ -10,19 +10,8 @@ import { Input } from "@locksmith-hq/ui/input";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { TagsInput } from "@locksmith-hq/ui/tags-input";
 import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
-import {
-  accessOf,
-  accessText,
-  Expires,
-  Failed,
-  KeyMade,
-  KeyTable,
-  Levels,
-  More,
-  messageOf,
-  Places,
-  placesText,
-} from "./ApiKeys";
+import { Failed, More } from "./ApiKeys";
+import { accessOf, accessText, Expires, KeyMade, KeyTable, Levels, messageOf, Places, placesText } from "./ApiKeyParts";
 import { FormSteps } from "./FormSteps";
 import { Empty, Icon, warn } from "./kit";
 import {

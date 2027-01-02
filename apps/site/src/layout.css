@@ -1,0 +1,188 @@
+/* The edges, the screens, the navigation bar and what several sections share. */
+@layer components {
+  /* The edges and the grid */
+  .wrap { width: min(100% - 2 * var(--gut), 1280px); margin-inline: auto; }
+  .cols { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; row-gap: 32px; align-items: start; }
+  .cols > * { grid-column: 1 / -1; min-width: 0; }
+  @media (min-width: 1024px) {
+    .cols > .side { grid-column: span 5; }
+    .cols > .main { grid-column: span 7; }
+  }
+
+  .skip { position: fixed; left: 16px; top: -64px; z-index: 60; padding: 8px 14px; border-radius: var(--radius-lg); background: var(--primary); color: var(--primary-foreground); font-weight: 600; }
+  .skip:focus { top: 12px; }
+
+  /* The screens */
+  main > section, .closing { position: relative; min-height: calc(var(--h, 1) * 100svh); padding-block: var(--padt) var(--padb); }
+  .ground-surface { background: var(--card); }
+  h2 { font-size: clamp(30px, 1.9vw + 23px, 48px); line-height: 1.1; font-weight: 500; letter-spacing: -0.02em; text-wrap: balance; }
+  .head { margin-bottom: 32px; }
+  /* A page of its own opens with its h1 where a section has its h2. */
+  .head h1 { font-size: 36px; line-height: 1.08; font-weight: 500; letter-spacing: -0.025em; text-wrap: balance; }
+  @media (min-width: 1024px) { .head h1 { font-size: 64px; line-height: 1.04; } }
+  /* A legal page: one readable column of sections. */
+  .legal { display: grid; gap: 40px; max-width: 72ch; }
+  .legal h2 { font-size: 24px; line-height: 32px; margin-bottom: 12px; }
+  .legal p + p, .legal ul + p, .legal p + ul { margin-top: 12px; }
+  .legal p, .legal li { color: var(--ink-soft); text-wrap: pretty; }
+  .legal-list { display: grid; gap: 8px; list-style: disc; padding-left: 1.25em; }
+  .legal-date { margin-top: 12px; color: var(--ink-soft); }
+  .legal-draft { margin-top: 12px; padding: 10px 14px; border: 1px solid var(--border); border-left: 3px solid var(--brand); border-radius: 8px; background: var(--card); color: var(--foreground); }
+  .legal-more { padding-top: 32px; border-top: 1px solid var(--border); }
+  /* A legal table scrolls inside its own box on a phone, never the page. */
+  .legal-table { overflow-x: auto; }
+  .legal-table table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 20px; }
+  .legal-table th, .legal-table td { padding: 10px 12px 10px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
+  .legal-table td { color: var(--ink-soft); }
+  .legal-table thead th { font-weight: 600; }
+  .hero-agents { display: grid; gap: 20px; justify-items: start; }
+  .rust { display: flex; align-items: center; gap: 10px; font-size: 14px; line-height: 20px; color: var(--ink-soft); text-wrap: pretty; }
+  .rust strong { font-weight: 600; color: var(--foreground); }
+  .rust img { flex: none; width: 42px; height: 28px; transform-origin: 50% 80%; }
+  @media (prefers-reduced-motion: no-preference) {
+    .rust:hover img { animation: rust-step 0.4s var(--ease-out); }
+    @keyframes rust-step { 40% { translate: 3px 0; } }
+  }
+  /* MCP: the agents over one server, and an agent's calls with Locksmith's answers. */
+  .mcp { display: grid; padding: 0; overflow: hidden; }
+  @media (min-width: 1024px) {
+    .mcp { grid-template-columns: 5fr 7fr; }
+    .mcp-side { border-left: 1px solid var(--border); }
+  }
+  @media (max-width: 1023px) { .mcp-side { border-top: 1px solid var(--border); } }
+  /* The picture: the agent, the vault and the tools on one grid, with the lines drawn behind them (Mcp.tsx).
+     A tool's mark sits on a paper tile in both themes, since the marks are drawn for a light ground. */
+  .fan { position: relative; display: grid; grid-template-columns: 24% 32% 44%; align-items: center; justify-items: center; min-height: 100%; padding-block: 16px; }
+  .fan > svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-linecap: round; }
+  .fan-rail { stroke: var(--input); stroke-width: 1.5; }
+  .fan-end { fill: var(--input); stroke: none; }
+  .fan [data-on] .fan-end { fill: var(--brand); }
+  .fan [data-no] .fan-end { fill: var(--destructive-border, var(--destructive)); }
+  .fan-pulse { stroke: var(--muted-foreground); stroke-width: 2; stroke-dasharray: 7 93; stroke-dashoffset: 100; opacity: 0; }
+  .fan-pulse[data-agent] { stroke: var(--agent); }
+  .fan [data-on] .fan-rail { stroke: var(--brand-border, var(--brand)); }
+  .fan [data-on] .fan-pulse { stroke: var(--brand); stroke-width: 2.5; }
+  .fan [data-no] .fan-rail { stroke: var(--destructive-border, var(--destructive)); stroke-dasharray: 2 6; }
+  .fan-agent, .fan-vault { position: relative; display: grid; place-items: center; border: 1.5px solid var(--input); background: var(--card); }
+  .fan-agent { gap: 12px; padding: 14px; border-color: color-mix(in oklab, var(--agent) 55%, var(--input)); border-radius: var(--radius-lg); }
+  .fan-agent svg, .fan-agent img { width: 26px; height: 26px; }
+  .fan-vault { width: 96px; height: 96px; border: 2px solid var(--brand); border-radius: 50%; transition: background-color var(--duration-slow, 0.4s) var(--ease-out); }
+  /* The stream: calls as small round beads, flowing along the agent's line and the picked tool's line. */
+  .fan-stream { stroke: var(--brand); stroke-width: 3; stroke-dasharray: 0 12; }
+  .fan-stream[data-agent] { stroke: var(--agent); }
+  /* Without Smith MCP: the vault steps out and the lines glide back to the agent, which holds every key. */
+  .mcp-picture { position: relative; display: grid; }
+  .mcp-mode { position: absolute; z-index: 2; top: 16px; left: 16px; }
+  .fan :is(.fan-rail, .fan-pulse, .fan-stream) { transition: d 0.6s var(--ease-out), stroke 0.3s, opacity 0.3s; }
+  .fan-vault { transition: opacity 0.35s var(--ease-out), scale 0.35s var(--ease-out), background-color 0.4s; }
+  .fan[data-bare] .fan-vault { opacity: 0; scale: 0.7; }
+  .fan[data-bare] .fan-in { opacity: 0; }
+  .fan[data-bare] .fan-rail { stroke: color-mix(in oklab, var(--destructive) 40%, var(--input)); }
+  .fan[data-bare] .fan-stream { stroke: var(--destructive); }
+  .fan[data-bare] .fan-agent { border-color: var(--destructive-border, var(--destructive)); }
+  .fan-keys { position: absolute; top: calc(100% + 10px); left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; font-weight: 600; white-space: nowrap; color: var(--destructive-text, var(--destructive)); opacity: 0; transition: opacity 0.3s; }
+  .fan-keys svg { width: 14px; height: 14px; }
+  .fan[data-bare] .fan-keys { opacity: 1; }
+  .mcp-nopolicy { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--destructive-text, var(--destructive)); }
+  .mcp-nopolicy svg { width: 16px; height: 16px; }
+  /* The name hangs under the vault, so the vault stays on the line. */
+  .fan-vault strong { position: absolute; top: calc(100% + 24px); left: 50%; translate: -50% 0; font-size: 13px; line-height: 18px; font-weight: 600; white-space: nowrap; color: var(--foreground); }
+  .fan-vault[data-open] { background: color-mix(in oklab, var(--brand) 14%, var(--card)); }
+  .fan-tools { position: relative; justify-self: stretch; padding-left: 6px; }
+  .fan-tools button { display: flex; align-items: center; gap: 12px; width: 100%; height: 54px; padding-right: 12px; font-size: 15px; line-height: 20px; color: var(--ink-soft); cursor: pointer; transition: color var(--duration-fast) var(--ease-out); }
+  .fan-tools img { box-sizing: content-box; flex: none; width: 24px; height: 24px; padding: 7px; border: 1.5px solid var(--input); border-radius: var(--radius-md); background: #f1eee8; object-fit: contain; transition: border-color var(--duration-fast) var(--ease-out), translate var(--duration-fast) var(--ease-out); }
+  .fan-tools button:hover, .fan-tools button[aria-pressed="true"] { color: var(--foreground); }
+  .fan-tools button:hover img { translate: 2px 0; }
+  .fan-tools button[aria-pressed="true"] { font-weight: 600; }
+  .fan-tools button[aria-pressed="true"] img { border-color: var(--brand); }
+  .fan-tools button[data-no] img { border-color: var(--destructive-border, var(--destructive)); opacity: 0.55; }
+  .fan-tools button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; border-radius: var(--radius-md); }
+  /* What happens to one call: what is asked and the switch, three steps on one line, the raw call under them. */
+  .mcp-side { display: grid; grid-template-rows: auto 1fr auto; }
+  .mcp-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 18px 24px; border-bottom: 1px solid var(--border); }
+  .mcp-ask img { box-sizing: content-box; flex: none; width: 24px; height: 24px; padding: 6px; border: 1.5px solid var(--input); border-radius: var(--radius-md); background: #f1eee8; object-fit: contain; }
+  .mcp-ask strong { margin-right: auto; font-size: 20px; line-height: 26px; font-weight: 500; }
+  .mcp-ask [data-slot="label"] { font-size: 14px; color: var(--ink-soft); }
+  .mcp-steps { display: grid; gap: 20px; align-content: center; padding: 24px; }
+  .mcp-steps li { position: relative; display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; align-content: start; }
+  .mcp-step-icon { grid-row: span 2; display: grid; place-items: center; width: 40px; height: 40px; border: 1.5px solid var(--brand); border-radius: 50%; background: color-mix(in oklab, var(--brand) 12%, var(--background)); color: var(--brand-text); }
+  .mcp-step-icon svg { width: 18px; height: 18px; }
+  .mcp-steps li:first-child .mcp-step-icon { border-color: color-mix(in oklab, var(--agent) 55%, var(--input)); background: color-mix(in oklab, var(--agent) 10%, var(--background)); color: var(--agent-text); }
+  .mcp-steps li[data-no] .mcp-step-icon { border-color: var(--destructive-border, var(--destructive)); background: var(--destructive-weak); color: var(--destructive-text); }
+  .mcp-steps strong { align-self: end; font-size: 17px; line-height: 22px; font-weight: 600; }
+  .mcp-steps li > span:last-child { font-size: 14px; line-height: 20px; color: var(--ink-soft); text-wrap: pretty; }
+  .mcp-steps li[data-no] strong { color: var(--destructive-text); }
+  .mcp-raw { display: grid; gap: 2px; padding: 12px 24px; border-top: 1px solid var(--border); background: color-mix(in oklab, var(--foreground) 3%, transparent); font-size: 12px; line-height: 20px; }
+  .mcp-raw code { font-family: var(--font-mono); overflow-wrap: anywhere; color: var(--ink-soft); }
+  .mcp-side[data-allowed="false"] .mcp-raw code + code { color: var(--destructive-text); }
+  @media (min-width: 1024px) {
+    /* On a desktop the steps stand side by side, joined by one line. */
+    .mcp-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+    .mcp-steps li { grid-template-columns: 1fr; gap: 6px; }
+    .mcp-step-icon { grid-row: auto; margin-bottom: 8px; }
+    .mcp-steps li + li::before { content: ""; position: absolute; right: calc(100% - 0px); top: 20px; width: calc(100% - 40px + 24px); height: 1.5px; margin-right: 0; background: var(--input); translate: 0 -50%; }
+  }
+  /* Why: the pictures sit centred in frames of one height, and the people list keeps each person on one line. */
+  #why .tier-picture { display: grid; align-content: center; min-height: 200px; }
+  /* The empty access log: a header, three blank rows drawn as faint bars, and the verdict over them. */
+  .why-log { display: grid; gap: 10px; font-size: 13px; line-height: 20px; }
+  .why-log-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--foreground); font-weight: 500; }
+  .why-log-head code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-soft); }
+  .why-log-cols, .why-log-rows p { display: grid; grid-template-columns: 1fr 1.2fr 0.8fr; gap: 12px; }
+  .why-log-cols { padding-bottom: 8px; border-bottom: 1px solid var(--border); color: var(--ink-soft); }
+  .why-log-rows { position: relative; display: grid; gap: 14px; padding-top: 6px; }
+  .why-log-rows p span { height: 8px; border-radius: 4px; background: color-mix(in oklab, var(--foreground) 7%, transparent); }
+  .why-log-rows strong { position: absolute; inset: 0; width: fit-content; height: fit-content; margin: auto; padding: 2px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--background); color: var(--warning-text); font-weight: 500; }
+  .why-people .prod-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; min-height: 46px; padding-block: 8px; }
+  .why-people .prod-row:first-child { border-top: 0; }
+  .why-people .agent-name { min-width: 0; white-space: nowrap; }
+  .why-people .agent-name .tier-dim { overflow: hidden; text-overflow: ellipsis; }
+  .why-people .chips { flex-wrap: nowrap; padding-top: 0; }
+  @media (min-width: 1200px) {
+    #why > .wrap { display: flex; flex-direction: column; min-height: calc(100svh - var(--padt) - var(--padb)); }
+    #why .tiers { margin-block: auto; }
+  }
+  .more { margin-top: 32px; }
+  /* A two-line title: the claim, then its stake on a quieter line. */
+  .head h2 .stake { display: block; color: var(--ink-soft); }
+  .head p { max-width: 62ch; margin-top: 12px; font-size: 18px; line-height: 28px; color: var(--ink-soft); text-wrap: pretty; }
+  @media (min-width: 1024px) {
+    h2 { line-height: 1.08; }
+    .head { margin-bottom: 40px; }
+    .head p { font-size: 20px; line-height: 30px; }
+  }
+
+  /* A panel that holds a picture of the product, and the control that rests it */
+  .panel { position: relative; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+
+  /* A short list of points: a name and one sentence each */
+  .points { display: grid; gap: 28px; }
+  .points dt { font-size: 22px; line-height: 28px; font-weight: 500; }
+  .points dd { margin-top: 6px; color: var(--ink-soft); text-wrap: pretty; }
+
+  /* Nav: one fixed, opaque bar on the edges */
+  .nav { position: fixed; inset: 0 0 auto; z-index: 50; height: var(--nav); border-bottom: 1px solid var(--border); background: var(--background); }
+  .nav-row { display: flex; align-items: center; gap: 20px; height: 100%; }
+  .nav-logo { display: inline-flex; align-items: center; min-height: 44px; color: inherit; text-decoration: none; }
+  .nav-links { display: none; gap: 2px; margin-inline: auto; }
+  .nav-links a[aria-current] { color: var(--brand-text); box-shadow: inset 0 -2px 0 var(--brand); }
+  .nav-end { display: flex; align-items: center; gap: 12px; margin-left: auto; }
+  .nav-menu { order: 3; min-width: 44px; min-height: 44px; }
+  .nav-sheet nav { display: grid; padding: 0 16px 24px; }
+  /* The Products menu: each product is its name over one line. */
+  .nav-product strong { font-size: 15px; line-height: 20px; font-weight: 600; }
+  .nav-product span { font-size: 13px; line-height: 18px; color: var(--ink-soft); white-space: normal; }
+  .nav-sheet .nav-sheet-products { grid-template-columns: 1fr 1fr; column-gap: 16px; padding-top: 0; }
+  .nav-sheet .nav-sheet-products a { min-height: 44px; border: 0; font-size: 15px; color: var(--ink-soft); }
+  .nav-sheet-theme { margin: 0 16px 24px; }
+  .nav-sheet .nav-sheet-action { margin: 0 16px 16px; min-height: 48px; justify-content: space-between; border: 0; font-size: 16px; color: var(--primary-foreground); }
+  .nav-sheet-label { padding: 0 16px 4px; font: 600 13px/18px var(--font-sans); color: var(--ink-soft); }
+  @media (max-width: 379px) { .nav-row { gap: 8px; } .nav-end { gap: 8px; } .nav-appearance { display: none; } }
+  .nav-sheet a { display: flex; align-items: center; min-height: 52px; border-bottom: 1px solid var(--border); font-size: 20px; color: inherit; text-decoration: none; }
+  /* On a phone the bar holds the name and the theme; the action is the hero's own form, on the same screen. */
+  @media (max-width: 559px) { .nav-appearance button { min-width: 48px; min-height: 44px; } }
+  @media (min-width: 1280px) { .nav-links { display: flex; } .nav-end { margin-left: 0; } }
+  /* The arrow of a button steps forward under the pointer. */
+  .btn svg { transition: transform var(--duration-fast) var(--ease-out); }
+  .btn:hover svg { transform: translateX(3px); }
+}

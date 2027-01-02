@@ -189,29 +189,6 @@ impl Api {
         c.close().await.unwrap();
         rows
     }
-
-    /// The whole database as text, for a canary search (every table, every column).
-    async fn dump_text(&self) -> String {
-        let mut c = self.pg.admin().await;
-        let mut out = String::new();
-        for table in [
-            "orgs",
-            "projects",
-            "environments",
-            "secrets",
-            "secret_versions",
-        ] {
-            let rows: Vec<String> = query_scalar(sqlx_core::sql_str::AssertSqlSafe(format!(
-                "SELECT t::text FROM {table} t"
-            )))
-            .fetch_all(&mut c)
-            .await
-            .unwrap();
-            out.push_str(&rows.join("\n"));
-        }
-        c.close().await.unwrap();
-        out
-    }
 }
 
 /// Every encoding of the canary a response or dump could plausibly contain.
@@ -379,7 +356,7 @@ async fn create_version_returns_metadata_only_and_counts() {
     }
     assert_eq!(rows[0].3.len(), 48 + CANARY.len());
     assert_ne!(rows[0].3[20..32], rows[1].3[20..32], "nonces differ");
-    assert_no_canary(&api.dump_text().await, "database");
+    assert_no_canary(&api.pg.dump_text().await, "database");
 
     // The creation and each written version are in the audit ledger, targeting the secret (gap H-7).
     let mut c = api.pg.admin().await;
@@ -538,7 +515,7 @@ async fn value_field_misuse_is_rejected_without_echo() {
 
     assert_eq!(kms.calls.load(Ordering::SeqCst), 1);
     assert_eq!(api.rows().await.len(), 1);
-    assert_no_canary(&api.dump_text().await, "database");
+    assert_no_canary(&api.pg.dump_text().await, "database");
 }
 
 /// Without a KMS, or when the KMS fails, nothing is stored and the reply is a problem.
@@ -645,5 +622,5 @@ async fn live_kms_write_then_gateway_decrypts_and_control_plane_cannot() {
     let dek = DataKey::from_parts(Header::parse(ct).unwrap().key_id, key);
     let pt = open_version(&dek, &binding(Purpose::SecretPayload), ct).unwrap();
     assert!(pt.expose() == CANARY.as_bytes(), "plaintext mismatch");
-    assert_no_canary(&api.dump_text().await, "database");
+    assert_no_canary(&api.pg.dump_text().await, "database");
 }

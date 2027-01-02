@@ -10,7 +10,7 @@ import { api, call, messageOf, session, signOut } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
 import { KeepRecording } from "../recordings/after-quit";
 import { AgentHooks } from "../agents/hooks";
-import { usePlanKeeps } from "../recordings";
+import { usePlanKeeps } from "../recordings/opened";
 import { Plan } from "./Plan";
 import { AgentSandbox } from "./Sandbox";
 

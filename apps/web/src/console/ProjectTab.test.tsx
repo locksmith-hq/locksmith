@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { ProjectTab } from "./Console";
+import { ProjectTab } from "./ProjectTab";
 import type { Agent, Secret } from "./data";
 import type { PageProps } from "./kit";
 import { paid } from "./paid";

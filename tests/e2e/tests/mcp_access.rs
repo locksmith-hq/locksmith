@@ -28,10 +28,10 @@
 //! Skips (passes with a note) without the stack; `E2E_REQUIRE_MCP_ACCESS=1` makes that a failure. The key is a fake
 //! and is never printed.
 
-use ls_e2e::{agent_cmd, api, bin, files, id_of, uniq};
+use ls_e2e::{Gateway, agent_cmd, api, bin, files, id_of, start_gateway_on, uniq};
 use std::env;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -42,20 +42,10 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
-const SERVICE_TOKEN: &str = "dev-only-gateway-service-token-0123456789";
 /// Fake upstream key; it must reach the upstream only.
 const UPSTREAM_KEY: &str = "ls-mcp-access-fake-upstream-key-Hn4Tq8VxR2";
 /// Rule caches (decisions, catalogue, the org's document) live 10 s; every change is awaited up to this.
 const SETTLE: Duration = Duration::from_secs(40);
-
-struct Proc(Child);
-
-impl Drop for Proc {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Control plane
@@ -265,54 +255,34 @@ async fn start_upstream(cert_pem: &str, key_pem: &str, seen: Seen) -> String {
 // The gateway and the agent
 
 /// A gateway that serves every org by the agent's token, as `locksmith serve` runs it on a single-workspace install.
-async fn start_gateway(c: &Client, ca_dir: &Path) -> (Proc, String) {
+async fn start_gateway(c: &Client, ca_dir: &Path) -> Gateway {
     // On the port `just api` calls the gateway at (`LOCKSMITH_GATEWAY_URL`): connecting a server asks this gateway
     // to reach it first.
     let port = env::var("LOCKSMITH_GATEWAY_URL")
         .ok()
         .and_then(|u| u.rsplit(':').next()?.trim_end_matches('/').parse().ok())
         .unwrap_or(8090_u16);
-    let child = Command::new(bin("locksmith-gateway", "LOCKSMITH_GATEWAY_BIN"))
-        .env_clear()
-        .env("PATH", env::var("PATH").unwrap_or_default())
-        .env("LOCKSMITH_GATEWAY_BIND", format!("127.0.0.1:{port}"))
-        .env("LOCKSMITH_GATEWAY_ORG_MODE", "token")
-        .env("LOCKSMITH_INSTALL", "single")
-        .env("LOCKSMITH_GATEWAY_INTERNAL_HOSTS", "127.0.0.1")
-        .env("SSL_CERT_FILE", public_roots())
-        .env("SSL_CERT_DIR", ca_dir)
-        .env(
-            "DATABASE_URL",
-            "postgres://locksmith_app:locksmith-app-dev-only@127.0.0.1:5432/locksmith",
-        )
-        .env("LOCKSMITH_GATEWAY_SERVICE_TOKEN", SERVICE_TOKEN)
-        .env("LOCKSMITH_CONTROL_PLANE_URL", api())
-        .env("OPENBAO_ADDR", "http://127.0.0.1:8200")
-        .env("OPENBAO_GATEWAY_TOKEN", "dev-only-gateway")
-        .env(
-            "RUST_LOG",
-            env::var("E2E_GATEWAY_LOG").unwrap_or_else(|_| "warn".into()),
-        )
-        .stdout(Stdio::null())
-        .stderr(if env::var("E2E_GATEWAY_LOG").is_ok() {
-            Stdio::inherit()
-        } else {
-            Stdio::null()
-        })
-        .spawn()
-        .expect("start locksmith-gateway (`cargo build -p ls-gateway --bin locksmith-gateway`)");
-    let gw = Proc(child);
-    let base = format!("http://127.0.0.1:{port}");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Ok(r) = c.get(format!("{base}/readyz")).send().await
-            && r.status().is_success()
-        {
-            return (gw, base);
+    start_gateway_on(c, port, |gw| {
+        // Of this test's own environment only what runs a program: the rest are the stack's settings.
+        for (name, _) in env::vars_os().filter(|(n, _)| n != "PATH") {
+            if !gw.get_envs().any(|(set, _)| set == name) {
+                gw.env_remove(name);
+            }
         }
-        assert!(Instant::now() < deadline, "gateway did not become ready");
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
+        gw.env("LOCKSMITH_GATEWAY_ORG_MODE", "token")
+            .env("LOCKSMITH_INSTALL", "single")
+            .env("LOCKSMITH_GATEWAY_INTERNAL_HOSTS", "127.0.0.1")
+            .env("SSL_CERT_FILE", public_roots())
+            .env("SSL_CERT_DIR", ca_dir)
+            .env(
+                "RUST_LOG",
+                env::var("E2E_GATEWAY_LOG").unwrap_or_else(|_| "warn".into()),
+            );
+        if env::var("E2E_GATEWAY_LOG").is_ok() {
+            gw.stderr(Stdio::inherit());
+        }
+    })
+    .await
 }
 
 /// The agent: its HOME and the gateway it uses.
@@ -454,7 +424,8 @@ async fn org_mcp_server_rules_decide_what_an_agent_reaches() {
     let (ca_dir, cert, key) = certificates(&dir);
     let seen: Seen = Arc::default();
     let up_url = start_upstream(&cert, &key, seen.clone()).await;
-    let (_gw, gw_url) = start_gateway(&c, &ca_dir).await;
+    let gw = start_gateway(&c, &ca_dir).await;
+    let gw_url = gw.base.clone();
 
     // The org, the server's key as a secret, and the server connected with it as a Bearer header.
     let org = id_of(

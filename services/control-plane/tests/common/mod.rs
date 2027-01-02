@@ -9,6 +9,7 @@ pub mod jwt;
 pub mod mail;
 pub mod mcp;
 pub mod people;
+pub mod seal;
 
 use std::io;
 use std::ops::Deref;
@@ -35,6 +36,30 @@ impl Pg {
     /// Start the container and wait until TCP logins work. Not migrated.
     pub async fn start() -> Self {
         Self(ls_pg_test::Pg::start().await)
+    }
+
+    /// Every row of every table as text, read as the superuser (bypasses RLS).
+    pub async fn dump_text(&self) -> String {
+        let mut c = self.admin().await;
+        let tables: Vec<String> = ls_control_plane::db::sql::query_scalar(
+            "SELECT tablename::text FROM pg_tables WHERE schemaname = 'public' ORDER BY 1",
+        )
+        .fetch_all(&mut c)
+        .await
+        .unwrap();
+        let mut out = String::new();
+        for table in tables {
+            let rows: Vec<String> = ls_control_plane::db::sql::query_scalar(
+                sqlx_core::sql_str::AssertSqlSafe(format!("SELECT t::text FROM {table} t")),
+            )
+            .fetch_all(&mut c)
+            .await
+            .unwrap();
+            out.push_str(&rows.join("\n"));
+            out.push('\n');
+        }
+        sqlx_core::connection::Connection::close(c).await.unwrap();
+        out
     }
 
     /// Fresh database: migrate as the bootstrap superuser, as on a first `just up`.

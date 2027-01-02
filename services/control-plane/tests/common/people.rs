@@ -23,6 +23,7 @@ use ls_control_plane::db::sql::{self, PgRow, Row as _};
 use ls_control_plane::readiness::ReadyFlag;
 use p256::pkcs8::EncodePrivateKey as _;
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use sqlx_core::sql_str::AssertSqlSafe;
 use tower::ServiceExt as _;
 use uuid::Uuid;
@@ -36,6 +37,9 @@ pub const ORG: &str = "x-locksmith-org";
 pub const DEV_ORG: &str = "x-locksmith-dev-org";
 /// A test-only marker: [`Call::org`] names the org by uuid, and the call sends its public id as [`ORG`].
 const ORG_BY_UUID: &str = "x-test-org-uuid";
+
+/// Where a client on the user's computer waits for the answer of the sign-in.
+pub const REDIRECT: &str = "http://localhost:53682/callback";
 
 /// The app with dev auth on, a mock issuer and a migrated database.
 pub struct World {
@@ -317,6 +321,40 @@ impl World {
         };
         assert_eq!(shown(&paged), shown(&all), "page by page");
         all
+    }
+
+    /// An MCP client that `who` signs in with and allows in the workspace: its client id, its PKCE verifier and the
+    /// answer of the Connect page.
+    pub async fn allow_client(&self, who: &str, org: Uuid) -> (String, String, Reply) {
+        let r = self
+            .anonymous()
+            .post(
+                "/v1/oauth/register",
+                json!({ "client_name": "Claude Code", "redirect_uris": [REDIRECT] }),
+            )
+            .await
+            .expect(StatusCode::CREATED);
+        let client_id = r.body["client_id"].as_str().unwrap().to_owned();
+        let verifier = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+        let answer = self
+            .as_(who)
+            .org(org)
+            .post(
+                "/v1/oauth/authorize",
+                json!({
+                    "client_id": client_id, "redirect_uri": REDIRECT,
+                    "code_challenge": challenge, "code_challenge_method": "S256",
+                }),
+            )
+            .await;
+        (client_id, verifier, answer)
+    }
+
+    /// Connects an MCP client as `who` (sign in + Allow) and returns its agent.
+    pub async fn connect(&self, who: &str, org: Uuid) -> Uuid {
+        let (_, _, r) = self.allow_client(who, org).await;
+        id(&r.expect(StatusCode::OK).body["agent"])
     }
 
     /// The role of `user` in `org`, if they are a member.

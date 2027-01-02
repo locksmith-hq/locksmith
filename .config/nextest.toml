@@ -19,7 +19,7 @@ default-filter = """
 not (
   package(ls-e2e)
   | (package(/^(ls-control-plane|ls-core-service|ls-server|ls-audit|locksmith-audit)$/) & kind(test))
-  | (package(ls-gateway) & test(/^relay::tests::(relay_events_land_in_the_ledger|outcome_resend_is_idempotent|mcp_short_lived::mcp_short_lived_issue_lands_in_the_ledger_without_value_or_credential)$/))
+  | (package(ls-gateway) & test(/^relay::tests::(ledger::relay_events_land_in_the_ledger|ledger::outcome_resend_is_idempotent|mcp_short_lived::mcp_short_lived_issue_lands_in_the_ledger_without_value_or_credential)$/))
   | (package(ls-gateway) & test(/^mcp_upstream::audit::tests::upstream_calls_land_in_the_ledger_as_pairs_and_denials$/))
   | (package(ls-gateway) & test(/^pg::client::tests::(statements_answer_rows_or_a_code|a_login_made_with_a_verifier_signs_in_with_its_password|only_allowed_addresses_and_the_asked_tls_are_used)$/))
   | (package(ls-gateway) & test(/^pg::(query::tests::a_(query|read|write)_|tool::tests::(an_agent_queries|taking_access_away)_|account_check::tests::it_says_)/))

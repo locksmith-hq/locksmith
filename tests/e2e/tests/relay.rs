@@ -8,72 +8,10 @@
 //! response the caller gets does not contain it in any encoding the test checks, and a response
 //! to a disallowed host is refused. `just leak-scan` then covers Postgres, Loki and Tempo.
 
-use ls_e2e::{api, cp, cp_status, mint_canary, root, uniq, wiremock};
-use std::env;
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use ls_e2e::{cp, cp_status, mint_canary, start_gateway, uniq, wiremock};
 
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
-
-const SERVICE_TOKEN: &str = "dev-only-gateway-service-token-0123456789";
-
-struct Gateway {
-    child: Child,
-    base: String,
-}
-
-impl Drop for Gateway {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// Start the built gateway binary with a bindings file, wait for `/readyz`.
-async fn start_gateway(c: &Client, bindings: &str) -> Gateway {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let dir = std::env::temp_dir().join(uniq("relay-e2e"));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("bindings.toml");
-    std::fs::write(&path, bindings).unwrap();
-
-    let bin = env::var("LOCKSMITH_GATEWAY_BIN")
-        .unwrap_or_else(|_| format!("{}/target/debug/locksmith-gateway", root()));
-    let child = Command::new(bin)
-        .env("LOCKSMITH_GATEWAY_BIND", format!("127.0.0.1:{port}"))
-        .env(
-            "DATABASE_URL",
-            "postgres://locksmith_app:locksmith-app-dev-only@127.0.0.1:5432/locksmith",
-        )
-        .env("LOCKSMITH_GATEWAY_SERVICE_TOKEN", SERVICE_TOKEN)
-        .env("LOCKSMITH_CONTROL_PLANE_URL", api())
-        .env("OPENBAO_ADDR", "http://127.0.0.1:8200")
-        .env("OPENBAO_GATEWAY_TOKEN", "dev-only-gateway")
-        .env("LOCKSMITH_GATEWAY_BINDINGS", &path)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("start locksmith-gateway (run `just relay-smoke` to build it)");
-    let gw = Gateway {
-        child,
-        base: format!("http://127.0.0.1:{port}"),
-    };
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Ok(r) = c.get(format!("{}/readyz", gw.base)).send().await
-            && r.status().is_success()
-        {
-            return gw;
-        }
-        assert!(Instant::now() < deadline, "gateway did not become ready");
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-}
 
 #[tokio::test]
 async fn relay_injects_secret_upstream_and_never_returns_it() {
@@ -154,7 +92,7 @@ async fn relay_injects_secret_upstream_and_never_returns_it() {
         "org_id = \"{org}\"\n[[binding]]\nsecret_id = \"{sid}\"\norigin = \"{origin}\"\nheader = \"Authorization\"\ntemplate = \"Bearer {{secret}}\"\nallow_private_hosts = true\n",
         origin = wiremock()
     );
-    let gw = start_gateway(&c, &bindings).await;
+    let gw = start_gateway(&c, &bindings, |_| {}).await;
 
     let resp = c
         .post(format!("{}/v1/relay", gw.base))

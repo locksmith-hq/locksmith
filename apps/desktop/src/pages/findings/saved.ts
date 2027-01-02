@@ -2,7 +2,7 @@
 // (`src-tauri/src/recordings/temporary.rs`). Never a value.
 import { call } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
-import { called } from "../recordings";
+import { called } from "../recordings/list";
 import { home, nameOf } from "../recordings/recordings-moments";
 import { plain } from "../recordings/recordings-model";
 import { agentOf, brief } from "../recordings/recordings-table";

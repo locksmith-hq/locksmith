@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { Agents } from "./Console";
+import { Agents } from "./Agents";
 import { setPermissions } from "./permissions";
 
 // Only what the Agents list reads when there is no agent.

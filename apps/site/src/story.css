@@ -1,0 +1,292 @@
+/* The first screens: the hero, the same call twice, the product at work and the three ways. */
+@layer components {
+  /* Hero */
+  .hero { padding-bottom: 24px; overflow-x: clip; }
+  /* Dust drifts across the whole hero, under its words and its mark. */
+  .hero { position: relative; isolation: isolate; }
+  .hero-dust { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; pointer-events: none; }
+  .hero-grid { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 24px; min-height: calc(100svh - var(--padt) - 24px); }
+  .hero-words { display: grid; justify-items: start; gap: 16px; }
+  .hero h1 { font-size: 36px; line-height: 1.06; font-weight: 500; letter-spacing: -0.025em; }
+  .hero h1 .word { display: inline-block; overflow: clip; overflow-clip-margin: 0.14em; vertical-align: top; }
+  .hero h1 .word > span { display: inline-block; }
+  .hero-lead { max-width: 46ch; font-size: 18px; line-height: 28px; color: var(--ink-soft); text-wrap: pretty; }
+  @media (min-width: 1280px) { .hero-lead { font-size: 20px; line-height: 30px; } }
+  .hero-action { max-width: 520px; }
+  @media (min-width: 640px) {
+    .hero { padding-bottom: 64px; }
+    .hero-grid { gap: 32px; min-height: calc(100svh - var(--padt) - 64px); }
+    .hero h1 { font-size: 52px; line-height: 1.04; }
+    .hero-lead { font-size: 18px; line-height: 28px; }
+  }
+  /* Two halves: the words with the action under them, and the dial. */
+  @media (min-width: 1024px) {
+    .hero-grid { grid-template-columns: repeat(12, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr) auto auto minmax(0, 1fr) auto; column-gap: 24px; row-gap: 0; }
+    .hero-words { grid-column: 1 / span 5; grid-row: 2; padding-bottom: 32px; }
+    .hero-action { grid-column: 1 / span 5; grid-row: 3; }
+    .hero-agents { grid-column: 1 / span 5; grid-row: 5; }
+    .collage { grid-column: 6 / span 7; grid-row: 1 / -1; }
+  }
+
+  @media (min-width: 1280px) { .hero h1 { font-size: 64px; line-height: 1.02; } }
+
+  /* The agents with a plugin, by their own marks: a quiet row under the action. */
+  .agents { display: grid; gap: 12px; }
+  .agents-label { font: 600 13px/18px var(--font-sans); color: var(--ink-soft); }
+  .agents ul { display: flex; flex-wrap: wrap; gap: 8px; }
+  .agents li { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); transition: border-color var(--duration-fast) var(--ease-out) }
+  .agent-img, .agent-ink { width: 22px; height: 22px; object-fit: contain; }
+  /* Kiro's mark is white with dark eyes: on the light ground it stands on a dark chip, or only its eyes show. */
+  [data-theme="light"] .agent-img[src$="/kiro.svg"] { padding: 2px; border-radius: 5px; background: var(--foreground); }
+  /* An agent's name with its mark in front, in the product pictures. */
+  .agent-name { display: inline-flex; align-items: center; gap: 8px; }
+  .agent-name > .agent-img, .agent-name > .agent-ink { flex: none; width: 16px; height: 16px; }
+  .agent-ink { display: block; background: var(--foreground); mask: var(--src) center / contain no-repeat; }
+
+  /* The waiting list form */
+  .waitlist { display: grid; gap: 8px; }
+  .waitlist-row { display: flex; flex-direction: column; gap: 8px; }
+  .waitlist .btn { height: 48px; padding-inline: 20px; justify-content: space-between; font-size: 16px; }
+  .waitlist-trap { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
+  .waitlist-note { font-size: 14px; line-height: 20px; color: var(--ink-soft); }
+  .waitlist-note[data-error] { color: var(--destructive-text); }
+  /* The field's edge holds 3:1 against the page in both themes (the kit's --input is fainter). */
+  .waitlist input[data-slot="input"] { border-color: color-mix(in oklab, var(--foreground) 45%, var(--background)); }
+  :is(.faq dt, .points dt, .starts strong, .track strong, .readers strong, .pq-points dt) { text-wrap: balance; }
+  @media (min-width: 640px) {
+    .waitlist[data-layout="row"] .waitlist-row { flex-direction: row; }
+    .waitlist[data-layout="row"] .waitlist-row > input { height: 48px; }
+    .waitlist[data-layout="row"] .btn { gap: 16px; }
+    .waitlist[data-layout="stack"] .btn { height: 64px; font-size: 20px; }
+  }
+  .joined { display: flex; align-items: center; gap: 14px; padding: 16px; border: 1px solid var(--live-border); border-radius: 8px; background: var(--live-weak); }
+  .joined p { display: grid; gap: 2px; }
+  .joined span { font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+
+  /* The hero's picture: the vault dial, with one call's terminal and ledger entry at its corners. */
+  .collage { position: relative; display: grid; justify-items: center; align-content: center; gap: 20px; min-width: 0; }
+  .collage-vault { position: relative; display: grid; place-items: center; width: min(100%, 420px); aspect-ratio: 1; color: var(--foreground); }
+  .collage-vault::before { content: ""; position: absolute; inset: -18%; z-index: -1; border-radius: 50%; background: radial-gradient(closest-side, var(--brand-weak), transparent); }
+  /* The points cover the whole hero, under its words; the mark itself forms in the vault's box. */
+  .vault-dots { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; pointer-events: none; }
+  .collage-set { position: relative; }
+  .typed { display: inline-block; overflow: hidden; vertical-align: bottom; white-space: nowrap; }
+  /* A set off stage is hidden outright, not only clear, so its words are never read through the dial. */
+  .collage-set { grid-area: 2 / 1; display: grid; gap: 12px; width: 100%; min-width: 0; opacity: 0; visibility: hidden; transition: opacity 0.2s var(--ease-out), visibility 0s 0.2s; }
+  /* The set leaving goes first, so two sets are never read through each other. */
+  .collage-set[data-on] { opacity: 1; visibility: visible; transition: opacity 0.45s var(--ease-out) 0.2s; }
+  .piece { min-width: 0; box-shadow: var(--shadow-md); }
+  .piece-term { border: 1px solid var(--input); border-radius: 6px; background: var(--card); font: 13px/22px var(--font-mono); }
+  .piece-term p { display: flex; justify-content: space-between; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--border); color: var(--ink-soft); }
+  .piece-term b { font-weight: 500; color: var(--agent-text); }
+  @media (max-width: 639px) { .piece-term { font-size: 11.5px; line-height: 20px; } }
+  .piece-term pre { margin: 0; padding: 12px 14px; overflow: hidden; font: inherit; white-space: pre; }
+  @media (min-width: 640px) and (max-width: 1279px) {
+    .collage-set { grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+  }
+  /* On a desktop the dial is as large as the screen allows, its numbers and its mark clear, and the two pieces
+     stand in a row under it on the columns of the page: the call on the left, the record it leaves on the right. */
+  @media (min-width: 1024px) {
+    .collage { align-self: stretch; gap: 28px; }
+    .collage-vault { width: min(100%, 100svh - 300px); }
+    .piece-term { font-size: 12px; line-height: 21px; }
+  }
+  @media (min-width: 1280px) and (min-height: 860px) {
+    .collage-vault { width: min(84%, 100svh - 470px); }
+    .collage-set { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+    .piece-ledger { align-content: center; }
+  }
+  .collage .ls-muted, .app .ls-muted { color: var(--ink-soft); }
+
+  /* Why: the same call twice, side by side across the page */
+  .leak { display: grid; gap: 24px; }
+  .leak-side { display: grid; grid-template-rows: auto 1fr; gap: 24px; }
+  .leak-term { overflow: hidden; border: 1px solid var(--input); border-radius: 8px; background: var(--background); box-shadow: var(--shadow-md); font: 14px/24px var(--font-mono); }
+  .leak-term-head { display: flex; justify-content: space-between; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--border); color: var(--ink-soft); font-size: 13px; }
+  .leak-term-head span:first-child { color: var(--foreground); font-weight: 500; }
+  .leak-term pre { margin: 0; padding: 20px; overflow-x: auto; font: inherit; color: var(--ink-soft); }
+  .leak-line { display: block; min-height: 1lh; white-space: pre; }
+  /* A live shell: lines wait unseen (keeping their room), commands type behind a block cursor with noise ahead
+     of it, output decodes out of noise, and a key line glitches once as it lands. */
+  .leak-line[data-wait] { visibility: hidden; }
+  .leak-noise { color: var(--destructive-text); opacity: 0.75; }
+  .leak-side[data-safe] .leak-noise { color: var(--live-text); }
+  .leak-cursor { display: inline-block; width: 0.6em; height: 1.15em; margin-left: 1px; vertical-align: -0.22em; background: var(--foreground); }
+  @media (prefers-reduced-motion: no-preference) {
+    .leak-term pre [data-key][data-landed] { animation: leak-glitch 0.5s steps(1) 1; }
+  }
+  @keyframes leak-glitch {
+    0% { clip-path: inset(15% -12px 55% -12px); translate: -4px 0; text-shadow: 2px 0 var(--destructive-text), -2px 0 var(--brand-text); }
+    20% { clip-path: inset(60% -12px 8% -12px); translate: 4px 0; }
+    40% { clip-path: inset(0 -12px 70% -12px); translate: -2px 0; text-shadow: -2px 0 var(--destructive-text), 2px 0 var(--brand-text); }
+    60% { clip-path: inset(35% -12px 30% -12px); translate: 3px 0; }
+    80% { clip-path: inset(0 -12px); translate: -1px 0; text-shadow: 1px 0 var(--destructive-text), -1px 0 var(--brand-text); }
+    100% { clip-path: none; translate: 0 0; text-shadow: none; }
+  }
+  /* The count: one large figure, red where the key leaked and green where it did not. */
+  .leak-count { display: inline-flex; align-items: baseline; gap: 10px; padding-top: 6px; font: 500 40px/1 var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; color: var(--destructive-text); }
+  .leak-count span { font-size: 15px; font-weight: 400; letter-spacing: 0; color: var(--ink-soft); }
+  .leak-side[data-safe] .leak-count { color: var(--live-text); }
+  /* The two terminals stand in the middle of the screen under the heading. */
+  @media (min-width: 1200px) {
+    #proof > .wrap { display: flex; flex-direction: column; min-height: calc(100svh - var(--padt) - var(--padb)); }
+    #proof .leak { margin-block: auto; }
+  }
+  .leak-replay svg { transition: rotate var(--duration-normal, 0.3s) var(--ease-out); }
+  .leak-replay:hover svg { rotate: -180deg; }
+  .leak-term pre [data-key] { display: inline-block; margin-inline: -10px; padding-inline: 10px; border-radius: 4px; color: var(--foreground); }
+  .leak-side:not([data-safe]) [data-key] { background: var(--destructive-weak); color: var(--destructive-text); }
+  .leak-side[data-safe] [data-key] { background: var(--live-weak); color: var(--live-text); }
+  .leak-side[data-safe] .leak-term { border-color: var(--brand-border); }
+  @media (max-width: 639px) {
+    /* The longest line (44 characters) fits a phone's width without scrolling sideways. */
+    .leak-term { font-size: 11.5px; line-height: 22px; }
+    .leak-term pre { padding: 16px; }
+    .leak-term-head { padding-inline: 16px; }
+  }
+  .leak-facts { display: grid; gap: 12px; font-size: 18px; line-height: 26px; }
+  .leak-facts li { display: flex; align-items: center; gap: 12px; }
+  .leak-facts svg { flex: none; width: 20px; height: 20px; color: var(--destructive-text); }
+  .leak-side[data-safe] .leak-facts svg { color: var(--live-text); }
+  @media (min-width: 1200px) {
+    .leak { grid-template-columns: 1fr 1fr; }
+    .leak-term { font-size: 17px; line-height: 32px; }
+    .leak-term pre { padding: 28px; }
+    .leak-facts { font-size: 20px; line-height: 28px; }
+  }
+
+  /* The app window */
+  .app-corners { position: relative; }
+  .app { overflow: hidden; border: 1px solid var(--input); border-radius: 8px; background: var(--card); box-shadow: var(--shadow-md); font-size: 14px; line-height: 20px; }
+  .app-in { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .app-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; height: 44px; padding-inline: 16px; border-bottom: 1px solid var(--border); background: var(--sidebar); font-weight: 600; }
+  .app-side, .app-list { display: none; }
+  .app-side { padding: 16px 8px; border-right: 1px solid var(--border); background: var(--sidebar); }
+  .app-side > [data-slot="wordmark-lockup"] { padding-inline: 8px; }
+  .app-side .app-space { margin-block: 14px 12px; padding: 7px 10px; border: 1px solid var(--input); border-radius: var(--radius-lg); }
+  .app-side li { display: flex; align-items: center; gap: 10px; height: 36px; padding-inline: 10px; border: 1px solid transparent; border-radius: var(--radius-lg); }
+  .app-side li[data-on] { border-color: var(--border); background: var(--card); font-weight: 600; }
+  .app-side li span { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--ink-soft); }
+  .app-side svg { width: 16px; height: 16px; }
+  .app-title { font-size: 16px; font-weight: 600; }
+  .app-list { align-content: start; gap: 8px; padding: 24px 16px; }
+  .app-list .app-title { margin-bottom: 8px; font-size: 20px; line-height: 28px; }
+  .app-list > button { width: 100%; }
+  /* Revoking: the window answers with one short red flash along its edge. */
+  .app { transition: border-color 0.5s var(--ease-out), box-shadow 0.5s var(--ease-out); }
+  .app[data-revoked] { border-color: var(--destructive-border); }
+  @media (prefers-reduced-motion: no-preference) {
+    .app[data-revoked] { animation: app-revoke 0.9s var(--ease-out); }
+  }
+  @keyframes app-revoke { 0% { box-shadow: 0 0 0 0 var(--destructive-weak), var(--shadow-md); } 30% { box-shadow: 0 0 0 10px var(--destructive-weak), var(--shadow-md); } 100% { box-shadow: 0 0 0 0 transparent, var(--shadow-md); } }
+  .app-open { display: grid; align-content: start; gap: 12px; padding: 20px; }
+  /* The product: the list of what people do, beside the console page of the line that is pressed (Walkthrough.tsx). */
+  .walk { display: grid; gap: 24px; }
+  .walk-list { display: grid; align-content: start; border-top: 1px solid var(--border); }
+  .walk-list li { border-bottom: 1px solid var(--border); }
+  .walk-list button { display: block; width: 100%; min-height: 52px; padding: 14px 0; color: var(--ink-soft); text-align: left; cursor: pointer; transition: color var(--duration-fast) var(--ease-out); }
+  .walk-list button:hover { color: var(--foreground); }
+  .walk-list button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+  .walk-list strong { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 18px; line-height: 24px; font-weight: 500; }
+  .walk-list [aria-pressed="true"] strong { color: var(--brand-text); }
+  .walk-text { display: none; margin-top: 8px; font-size: 16px; line-height: 24px; text-wrap: pretty; }
+  .walk-list [aria-pressed="true"] .walk-text { display: block; }
+  .walk-view { order: -1; min-width: 0; }
+  .walk-window { position: relative; overflow: hidden; height: 440px; border: 1px solid var(--input); border-radius: 8px; background: var(--background); box-shadow: var(--shadow-md); }
+  .walk-shot { position: absolute; inset: 0; opacity: 0; transition: opacity 0.2s var(--ease-out); }
+  .walk-shot[data-shown] { opacity: 1; }
+  .walk-shot iframe { display: block; border: 0; transform-origin: 0 0; pointer-events: none; }
+  .walk-note { margin-top: 12px; font-size: 14px; line-height: 20px; color: var(--ink-soft); }
+  @media (prefers-reduced-motion: reduce) { .walk-shot { transition: none; } }
+  @media (min-width: 1024px) {
+    .walk { grid-template-columns: minmax(0, 4fr) minmax(0, 9fr); gap: 40px; }
+    .walk-view { order: 0; }
+    .walk-window { height: clamp(460px, 100svh - 330px, 600px); }
+  }
+  @media (min-width: 1024px) { #product .head { margin-bottom: 24px; } #product .head p { margin-top: 8px; } }
+  .app-open-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+  .app-open > * { min-width: 0; }
+  @media (min-width: 640px) {
+    .app-in { grid-template-columns: 280px minmax(0, 1fr); }
+    .app-list { display: grid; }
+    .app-open { padding: 24px 28px; }
+  }
+  @media (min-width: 1024px) {
+    .app-in { grid-template-columns: 200px 320px minmax(0, 1fr); }
+    .app-side { display: block; }
+    .app-bar { display: none; }
+  }
+
+  /* Ways: three ways and one stage */
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; }
+  /* The three ways, in a row: each a press target with a bar that fills as the page moves through it. */
+  .ways-pick { display: grid; gap: 8px; margin-bottom: 24px; }
+  .ways-pick button { display: grid; gap: 8px; width: 100%; padding: 18px 0 16px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .ways-bar { position: relative; display: block; height: 2px; margin-bottom: 10px; border-radius: 1px; background: var(--border); overflow: hidden; }
+  .ways-bar::after { content: ""; position: absolute; inset: 0; background: var(--brand); transform-origin: left; transform: scaleX(0); transition: transform var(--duration-slow, 0.4s) var(--ease-out); }
+  .ways-pick li[data-on] .ways-bar::after { transform: none; }
+  .ways-pick strong { font-size: 20px; line-height: 26px; font-weight: 500; transition: color var(--duration-fast) var(--ease-out); }
+  .ways-text { font-size: 16px; line-height: 24px; color: var(--ink-soft); text-wrap: pretty; }
+  .ways-pick li:not([data-on]) strong { color: var(--ink-soft); }
+  .ways-pick li:not([data-on]) button:hover strong { color: var(--foreground); }
+  .ways-pick button:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; border-radius: var(--radius-sm); }
+  /* On a phone and a tablet only the chosen way shows its words; the others are their names. */
+  @media (max-width: 1023px) {
+    .ways-pick { gap: 0; }
+    .ways-pick button { padding-block: 12px; }
+    .ways-pick li:not([data-on]) .ways-text, .ways-pick li:not([data-on]) .chips { display: none; }
+  }
+  /* The stage: the relay as large as the screen leaves room for, the facts along its foot. */
+  .ways-stage { display: grid; gap: 20px; padding: 20px; }
+  .ways-stage .ways-path { max-width: none; margin-inline: auto; }
+  /* The call through the gate: the agent and the service as cards, Locksmith's mark between them as the gate,
+     and the calls as pills on two rails that slip into the keyhole and out of it. The two sides are tinted, and
+     the gate's disc carries the same split so it sits in the picture without an edge. */
+  .flow { --tint: linear-gradient(90deg, color-mix(in oklab, var(--agent) 7%, var(--card)) 50%, color-mix(in oklab, var(--brand) 8%, var(--card)) 50%); position: relative; width: 100%; height: 280px; margin: 0; border-radius: 10px; background: var(--tint); overflow: hidden; }
+  .flow::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; border-left: 1px dashed color-mix(in oklab, var(--brand) 55%, transparent); }
+  .flow-zone { position: absolute; top: 14px; left: 16px; font: 600 10px/1 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--agent-text); }
+  .flow-zone.flow-keyed { left: auto; right: 16px; color: var(--brand-text); }
+  .flow-rail { position: absolute; left: 13%; right: 13%; top: calc(50% - 18px); border-top: 1px dashed color-mix(in oklab, var(--foreground) 22%, transparent); }
+  .flow-rail.flow-back { top: calc(50% + 18px); }
+  .flow-pill { position: absolute; top: calc(50% - 18px); left: 13%; translate: 0 0; display: flex; gap: 10px; padding: 4px 12px 4px 22px; border: 1px solid; border-radius: 999px; font: 500 12px/18px var(--font-mono); white-space: nowrap; opacity: 0; transform: translate(-50%, -50%); }
+  .flow-pill[data-back] { top: calc(50% + 18px); }
+  .flow-pill::before { content: ""; position: absolute; left: 10px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: currentColor; }
+  .flow-pill b { font-weight: 500; }
+  .flow-more { opacity: 0.8; }
+  .flow-pill[data-tone="agent"] { color: var(--agent-text); border-color: color-mix(in oklab, var(--agent) 70%, transparent); background: color-mix(in oklab, var(--agent) 16%, var(--background)); }
+  .flow-pill[data-tone="key"] { color: var(--brand-text); border-color: color-mix(in oklab, var(--brand) 70%, transparent); background: color-mix(in oklab, var(--brand) 14%, var(--background)); }
+  .flow-pill[data-tone="plain"] { color: var(--foreground); border-color: color-mix(in oklab, var(--foreground) 45%, transparent); background: var(--background); }
+  .flow-node { position: absolute; z-index: 2; top: 50%; left: 13%; translate: -50% -50%; display: grid; justify-items: center; align-content: center; gap: 8px; width: 116px; height: 96px; border: 1px solid var(--input); border-radius: 12px; background: var(--card); box-shadow: inset 0 -2px 0 var(--input); font: 600 13px/1.2 var(--font-sans); text-align: center; color: var(--foreground); }
+  .flow-node svg { width: 30px; height: 30px; color: var(--muted-foreground); }
+  .flow-agent { border-color: color-mix(in oklab, var(--agent) 55%, var(--input)); }
+  .flow-agent svg { color: var(--agent-text); }
+  .flow-service { left: 87%; }
+  .flow-hit { position: absolute; inset: -7px; border: 1.5px solid var(--brand); border-radius: 17px; opacity: 0; pointer-events: none; }
+  .flow-agent .flow-hit { border-color: var(--agent); }
+  .flow-gate { --g: 136px; position: absolute; z-index: 2; top: 50%; left: 50%; width: var(--g); height: var(--g); translate: -50% -50%; border-radius: 50%; background: var(--tint); }
+  .flow-mark { position: relative; width: 100%; height: 100%; }
+  .flow-halo { position: absolute; inset: -30%; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in oklab, var(--brand) 30%, transparent), transparent); opacity: 0; }
+  .flow-name { position: absolute; top: calc(100% + 6px); left: 50%; translate: -50% 0; font: 600 12px/1 var(--font-sans); white-space: nowrap; color: var(--foreground); }
+  .flow-lit { opacity: 0; }
+  @media (max-width: 639px) {
+    .flow { height: 260px; }
+    .flow-node { left: 15%; width: 84px; height: 78px; font-size: 12px; }
+    .flow-node svg { width: 24px; height: 24px; }
+    .flow-service { left: 85%; }
+    .flow-rail { left: 15%; right: 15%; }
+    .flow-gate { --g: 92px; }
+    .flow-mark { width: 92px; height: 92px; }
+    .flow-more { display: none; }
+    .flow-zone { max-width: 40%; line-height: 1.3; }
+  }
+  .ways-foot { display: flex; align-items: end; justify-content: space-between; gap: 16px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 14px; }
+  @media (prefers-reduced-motion: no-preference) {
+    .ways-stage .ways-path { animation: site-fade 0.5s var(--ease-out); }
+  }
+  @media (min-width: 1024px) {
+    .ways-pick { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 24px; }
+    #ways > .wrap { display: flex; flex-direction: column; min-height: max(600px, 100svh - var(--padt) - var(--padb)); }
+    .ways-stage { flex: 1; min-height: 0; grid-template-rows: minmax(320px, 1fr) auto; padding: 24px 28px 20px; }
+    .ways-stage .ways-path { height: 100%; }
+  }
+}

@@ -156,7 +156,7 @@ type Row = (
 );
 
 /// The caller's row for `track`, or the defaults.
-async fn load(
+pub(super) async fn load(
     c: &mut PgConnection,
     org_id: Uuid,
     user: Uuid,

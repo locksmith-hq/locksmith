@@ -1,0 +1,30 @@
+{
+  "private": true,
+  "name": "@locksmith/web-parts",
+  "version": "0.0.1",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./brands": "./src/brands.tsx",
+    "./waitlist": "./src/waitlist.ts",
+    "./test-setup": "./src/test-setup.ts"
+  },
+  "scripts": {
+    "lint": "oxlint -c ../../.oxlintrc.json .",
+    "test": "vitest run --coverage",
+    "typecheck": "tsc --noEmit -p .",
+    "format:check": "oxfmt --check -c ../../.oxfmtrc.json ."
+  },
+  "peerDependencies": {
+    "react": ">=19"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "jsdom": "^31.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.7.0",
+    "vitest": "^5.1.0"
+  }
+}

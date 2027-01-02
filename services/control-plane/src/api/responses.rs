@@ -8,406 +8,136 @@ use utoipa::IntoResponses;
 
 use crate::problem::Problem;
 
-/// `GET` of one resource.
-#[derive(Debug, IntoResponses)]
-#[allow(dead_code)] // OpenAPI description only; never constructed.
-pub enum ReadErrors {
-    #[response(
-        status = 401,
-        description = "Missing or invalid org binding",
-        content_type = "application/problem+json"
-    )]
-    Unauthenticated(Problem),
-    #[response(
-        status = 403,
-        description = "Email verification required",
-        content_type = "application/problem+json"
-    )]
-    EmailNotVerified(Problem),
-    #[response(
-        status = 404,
-        description = "Not found",
-        content_type = "application/problem+json"
-    )]
-    NotFound(Problem),
-    #[response(
-        status = 503,
-        description = "Service unavailable",
-        content_type = "application/problem+json"
-    )]
-    Unavailable(Problem),
+/// The problem answers of one kind of route, for the OpenAPI description: a status, what it says and a name each.
+macro_rules! problems {
+    ($(#[$doc:meta])* pub enum $name:ident { $($status:literal $says:literal $variant:ident,)+ }) => {
+        $(#[$doc])*
+        #[derive(Debug, IntoResponses)]
+        #[allow(dead_code)] // OpenAPI description only; never constructed.
+        pub enum $name {
+            $(
+                #[response(status = $status, description = $says, content_type = "application/problem+json")]
+                $variant(Problem),
+            )+
+        }
+    };
 }
 
-/// `GET` of a collection (paging parameters, optional parent).
-#[derive(Debug, IntoResponses)]
-#[allow(dead_code)] // OpenAPI description only; never constructed.
-pub enum ListErrors {
-    #[response(
-        status = 400,
-        description = "Invalid request",
-        content_type = "application/problem+json"
-    )]
-    Invalid(Problem),
-    #[response(
-        status = 401,
-        description = "Missing or invalid org binding",
-        content_type = "application/problem+json"
-    )]
-    Unauthenticated(Problem),
-    #[response(
-        status = 403,
-        description = "Email verification required",
-        content_type = "application/problem+json"
-    )]
-    EmailNotVerified(Problem),
-    #[response(
-        status = 404,
-        description = "Not found",
-        content_type = "application/problem+json"
-    )]
-    NotFound(Problem),
-    #[response(
-        status = 503,
-        description = "Service unavailable",
-        content_type = "application/problem+json"
-    )]
-    Unavailable(Problem),
+problems! {
+    /// `GET` of one resource.
+    pub enum ReadErrors {
+        401 "Missing or invalid org binding" Unauthenticated,
+        403 "Email verification required" EmailNotVerified,
+        404 "Not found" NotFound,
+        503 "Service unavailable" Unavailable,
+    }
 }
 
-/// `POST` of a top-level resource: no parent to look up, but names can conflict.
-#[derive(Debug, IntoResponses)]
-#[allow(dead_code)] // OpenAPI description only; never constructed.
-pub enum CreateErrors {
-    #[response(
-        status = 400,
-        description = "Invalid request",
-        content_type = "application/problem+json"
-    )]
-    Invalid(Problem),
-    #[response(
-        status = 401,
-        description = "Missing or invalid org binding",
-        content_type = "application/problem+json"
-    )]
-    Unauthenticated(Problem),
-    #[response(
-        status = 403,
-        description = "Email verification required",
-        content_type = "application/problem+json"
-    )]
-    EmailNotVerified(Problem),
-    #[response(
-        status = 409,
-        description = "Conflict",
-        content_type = "application/problem+json"
-    )]
-    Conflict(Problem),
-    #[response(
-        status = 503,
-        description = "Service unavailable",
-        content_type = "application/problem+json"
-    )]
-    Unavailable(Problem),
-    #[response(
-        status = 423,
-        description = "A workspace hold stops this change; the detail says why",
-        content_type = "application/problem+json"
-    )]
-    Held(Problem),
+problems! {
+    /// `GET` of a collection (paging parameters, optional parent).
+    pub enum ListErrors {
+        400 "Invalid request" Invalid,
+        401 "Missing or invalid org binding" Unauthenticated,
+        403 "Email verification required" EmailNotVerified,
+        404 "Not found" NotFound,
+        503 "Service unavailable" Unavailable,
+    }
 }
 
-/// `POST` under a parent, and `PATCH`: the target or parent can be missing and names can conflict.
-#[derive(Debug, IntoResponses)]
-#[allow(dead_code)] // OpenAPI description only; never constructed.
-pub enum WriteErrors {
-    #[response(
-        status = 400,
-        description = "Invalid request",
-        content_type = "application/problem+json"
-    )]
-    Invalid(Problem),
-    #[response(
-        status = 401,
-        description = "Missing or invalid org binding",
-        content_type = "application/problem+json"
-    )]
-    Unauthenticated(Problem),
-    #[response(
-        status = 403,
-        description = "Email verification required",
-        content_type = "application/problem+json"
-    )]
-    EmailNotVerified(Problem),
-    #[response(
-        status = 404,
-        description = "Not found",
-        content_type = "application/problem+json"
-    )]
-    NotFound(Problem),
-    #[response(
-        status = 409,
-        description = "Conflict",
-        content_type = "application/problem+json"
-    )]
-    Conflict(Problem),
-    #[response(
-        status = 503,
-        description = "Service unavailable",
-        content_type = "application/problem+json"
-    )]
-    Unavailable(Problem),
-    #[response(
-        status = 423,
-        description = "A workspace hold stops this change; the detail says why",
-        content_type = "application/problem+json"
-    )]
-    Held(Problem),
+problems! {
+    /// `POST` of a top-level resource: no parent to look up, but names can conflict.
+    pub enum CreateErrors {
+        400 "Invalid request" Invalid,
+        401 "Missing or invalid org binding" Unauthenticated,
+        403 "Email verification required" EmailNotVerified,
+        409 "Conflict" Conflict,
+        503 "Service unavailable" Unavailable,
+        423 "A workspace hold stops this change; the detail says why" Held,
+    }
 }
 
-/// `DELETE`: `409` while children still reference the resource.
-#[derive(Debug, IntoResponses)]
-#[allow(dead_code)] // OpenAPI description only; never constructed.
-pub enum DeleteErrors {
-    #[response(
-        status = 401,
-        description = "Missing or invalid org binding",
-        content_type = "application/problem+json"
-    )]
-    Unauthenticated(Problem),
-    #[response(
-        status = 403,
-        description = "Email verification required",
-        content_type = "application/problem+json"
-    )]
-    EmailNotVerified(Problem),
-    #[response(
-        status = 404,
-        description = "Not found",
-        content_type = "application/problem+json"
-    )]
-    NotFound(Problem),
-    #[response(
-        status = 409,
-        description = "Conflict",
-        content_type = "application/problem+json"
-    )]
-    Conflict(Problem),
-    #[response(
-        status = 503,
-        description = "Service unavailable",
-        content_type = "application/problem+json"
-    )]
-    Unavailable(Problem),
-    #[response(
-        status = 423,
-        description = "A workspace hold stops this change; the detail says why",
-        content_type = "application/problem+json"
-    )]
-    Held(Problem),
+problems! {
+    /// `POST` under a parent, and `PATCH`: the target or parent can be missing and names can conflict.
+    pub enum WriteErrors {
+        400 "Invalid request" Invalid,
+        401 "Missing or invalid org binding" Unauthenticated,
+        403 "Email verification required" EmailNotVerified,
+        404 "Not found" NotFound,
+        409 "Conflict" Conflict,
+        503 "Service unavailable" Unavailable,
+        423 "A workspace hold stops this change; the detail says why" Held,
+    }
 }
 
-/// Dev-only org create: there is no org yet, so no `404`, and names are not unique.
-#[derive(Debug, IntoResponses)]
-#[allow(dead_code)] // OpenAPI description only; never constructed.
-pub enum DevCreateErrors {
-    #[response(
-        status = 400,
-        description = "Invalid request",
-        content_type = "application/problem+json"
-    )]
-    Invalid(Problem),
-    #[response(
-        status = 401,
-        description = "Missing or invalid org binding",
-        content_type = "application/problem+json"
-    )]
-    Unauthenticated(Problem),
-    #[response(
-        status = 403,
-        description = "Email verification required",
-        content_type = "application/problem+json"
-    )]
-    EmailNotVerified(Problem),
-    #[response(
-        status = 503,
-        description = "Service unavailable",
-        content_type = "application/problem+json"
-    )]
-    Unavailable(Problem),
+problems! {
+    /// `DELETE`: `409` while children still reference the resource.
+    pub enum DeleteErrors {
+        401 "Missing or invalid org binding" Unauthenticated,
+        403 "Email verification required" EmailNotVerified,
+        404 "Not found" NotFound,
+        409 "Conflict" Conflict,
+        503 "Service unavailable" Unavailable,
+        423 "A workspace hold stops this change; the detail says why" Held,
+    }
 }
 
-/// `POST` of a secret version: a raw value body that is size and media-type checked, and a key
-/// service that can be down.
-#[derive(Debug, IntoResponses)]
-#[allow(dead_code)] // OpenAPI description only; never constructed.
-pub enum VersionWriteErrors {
-    #[response(
-        status = 400,
-        description = "Invalid request",
-        content_type = "application/problem+json"
-    )]
-    Invalid(Problem),
-    #[response(
-        status = 401,
-        description = "Missing or invalid org binding",
-        content_type = "application/problem+json"
-    )]
-    Unauthenticated(Problem),
-    #[response(
-        status = 403,
-        description = "Email verification required",
-        content_type = "application/problem+json"
-    )]
-    EmailNotVerified(Problem),
-    #[response(
-        status = 404,
-        description = "Not found",
-        content_type = "application/problem+json"
-    )]
-    NotFound(Problem),
-    #[response(
-        status = 413,
-        description = "Request body too large",
-        content_type = "application/problem+json"
-    )]
-    TooLarge(Problem),
-    #[response(
-        status = 415,
-        description = "Unsupported media type",
-        content_type = "application/problem+json"
-    )]
-    UnsupportedMediaType(Problem),
-    #[response(
-        status = 503,
-        description = "Service or key service unavailable",
-        content_type = "application/problem+json"
-    )]
-    Unavailable(Problem),
-    #[response(
-        status = 423,
-        description = "A workspace hold stops this change; the detail says why",
-        content_type = "application/problem+json"
-    )]
-    Held(Problem),
+problems! {
+    /// Dev-only org create: there is no org yet, so no `404`, and names are not unique.
+    pub enum DevCreateErrors {
+        400 "Invalid request" Invalid,
+        401 "Missing or invalid org binding" Unauthenticated,
+        403 "Email verification required" EmailNotVerified,
+        503 "Service unavailable" Unavailable,
+    }
 }
 
-/// Internal (service-token) `GET` of one resource.
-#[derive(Debug, IntoResponses)]
-#[allow(dead_code)] // OpenAPI description only; never constructed.
-pub enum InternalReadErrors {
-    #[response(
-        status = 401,
-        description = "Missing or invalid service token or org header",
-        content_type = "application/problem+json"
-    )]
-    Unauthenticated(Problem),
-    #[response(
-        status = 403,
-        description = "Email verification required",
-        content_type = "application/problem+json"
-    )]
-    EmailNotVerified(Problem),
-    #[response(
-        status = 404,
-        description = "Not found (including another org's secret)",
-        content_type = "application/problem+json"
-    )]
-    NotFound(Problem),
-    #[response(
-        status = 503,
-        description = "Service unavailable",
-        content_type = "application/problem+json"
-    )]
-    Unavailable(Problem),
+problems! {
+    /// `POST` of a secret version: a raw value body that is size and media-type checked, and a key
+    /// service that can be down.
+    pub enum VersionWriteErrors {
+        400 "Invalid request" Invalid,
+        401 "Missing or invalid org binding" Unauthenticated,
+        403 "Email verification required" EmailNotVerified,
+        404 "Not found" NotFound,
+        413 "Request body too large" TooLarge,
+        415 "Unsupported media type" UnsupportedMediaType,
+        503 "Service or key service unavailable" Unavailable,
+        423 "A workspace hold stops this change; the detail says why" Held,
+    }
 }
 
-/// Internal (service-token) `POST` of a JSON body.
-#[derive(Debug, IntoResponses)]
-#[allow(dead_code)] // OpenAPI description only; never constructed.
-pub enum InternalWriteErrors {
-    #[response(
-        status = 400,
-        description = "Invalid request",
-        content_type = "application/problem+json"
-    )]
-    Invalid(Problem),
-    #[response(
-        status = 401,
-        description = "Missing or invalid service token or org header",
-        content_type = "application/problem+json"
-    )]
-    Unauthenticated(Problem),
-    #[response(
-        status = 403,
-        description = "Email verification required",
-        content_type = "application/problem+json"
-    )]
-    EmailNotVerified(Problem),
-    #[response(
-        status = 413,
-        description = "Request body too large",
-        content_type = "application/problem+json"
-    )]
-    TooLarge(Problem),
-    #[response(
-        status = 415,
-        description = "Unsupported media type",
-        content_type = "application/problem+json"
-    )]
-    UnsupportedMediaType(Problem),
-    #[response(
-        status = 503,
-        description = "Service unavailable",
-        content_type = "application/problem+json"
-    )]
-    Unavailable(Problem),
-    #[response(
-        status = 423,
-        description = "A workspace hold stops this change; the detail says why",
-        content_type = "application/problem+json"
-    )]
-    Held(Problem),
+problems! {
+    /// Internal (service-token) `GET` of one resource.
+    pub enum InternalReadErrors {
+        401 "Missing or invalid service token or org header" Unauthenticated,
+        403 "Email verification required" EmailNotVerified,
+        404 "Not found (including another org's secret)" NotFound,
+        503 "Service unavailable" Unavailable,
+    }
 }
 
-/// `POST /v1/agent-tokens`: a credential in the body, so `401` for any bad, unknown or replaced
-/// enrollment secret, and `503` when no signing key is configured.
-#[derive(Debug, IntoResponses)]
-#[allow(dead_code)] // OpenAPI description only; never constructed.
-pub enum TokenErrors {
-    #[response(
-        status = 400,
-        description = "Invalid request",
-        content_type = "application/problem+json"
-    )]
-    Invalid(Problem),
-    #[response(
-        status = 401,
-        description = "Invalid, unknown or replaced enrollment secret",
-        content_type = "application/problem+json"
-    )]
-    Unauthenticated(Problem),
-    #[response(
-        status = 403,
-        description = "Email verification required",
-        content_type = "application/problem+json"
-    )]
-    EmailNotVerified(Problem),
-    #[response(
-        status = 413,
-        description = "Request body too large",
-        content_type = "application/problem+json"
-    )]
-    TooLarge(Problem),
-    #[response(
-        status = 415,
-        description = "Unsupported media type",
-        content_type = "application/problem+json"
-    )]
-    UnsupportedMediaType(Problem),
-    #[response(
-        status = 503,
-        description = "Service unavailable or token signing not configured",
-        content_type = "application/problem+json"
-    )]
-    Unavailable(Problem),
+problems! {
+    /// Internal (service-token) `POST` of a JSON body.
+    pub enum InternalWriteErrors {
+        400 "Invalid request" Invalid,
+        401 "Missing or invalid service token or org header" Unauthenticated,
+        403 "Email verification required" EmailNotVerified,
+        413 "Request body too large" TooLarge,
+        415 "Unsupported media type" UnsupportedMediaType,
+        503 "Service unavailable" Unavailable,
+        423 "A workspace hold stops this change; the detail says why" Held,
+    }
+}
+
+problems! {
+    /// `POST /v1/agent-tokens`: a credential in the body, so `401` for any bad, unknown or replaced
+    /// enrollment secret, and `503` when no signing key is configured.
+    pub enum TokenErrors {
+        400 "Invalid request" Invalid,
+        401 "Invalid, unknown or replaced enrollment secret" Unauthenticated,
+        403 "Email verification required" EmailNotVerified,
+        413 "Request body too large" TooLarge,
+        415 "Unsupported media type" UnsupportedMediaType,
+        503 "Service unavailable or token signing not configured" Unavailable,
+    }
 }

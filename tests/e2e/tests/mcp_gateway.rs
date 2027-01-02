@@ -14,28 +14,18 @@
 //! Skips (passes with a note) without the stack or `python3`; `E2E_REQUIRE_MCP_GATEWAY=1` makes
 //! that a failure. The key is a fake and is never printed.
 
-use ls_e2e::{agent_cmd, api, bin, files, id_of, root, uniq};
+use ls_e2e::{Proc, agent_cmd, api, bin, files, id_of, root, start_gateway, uniq};
 use std::env;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 
-const SERVICE_TOKEN: &str = "dev-only-gateway-service-token-0123456789";
 /// Fake upstream key; it must reach the upstream only.
 const UPSTREAM_KEY: &str = "ls-mcp-smoke-fake-upstream-key-Qw7Zr2LmN8";
-
-struct Proc(Child);
-
-impl Drop for Proc {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 
 async fn cp(
     c: &Client,
@@ -98,43 +88,6 @@ fn start_upstream(dir: &Path) -> Option<(Proc, u16, PathBuf)> {
         std::thread::sleep(Duration::from_millis(50));
     }
     None
-}
-
-async fn start_gateway(c: &Client, dir: &Path, bindings: &str) -> (Proc, String) {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let path = dir.join("bindings.toml");
-    std::fs::write(&path, bindings).unwrap();
-    let child = Command::new(bin("locksmith-gateway", "LOCKSMITH_GATEWAY_BIN"))
-        .env("LOCKSMITH_GATEWAY_BIND", format!("127.0.0.1:{port}"))
-        .env(
-            "DATABASE_URL",
-            "postgres://locksmith_app:locksmith-app-dev-only@127.0.0.1:5432/locksmith",
-        )
-        .env("LOCKSMITH_GATEWAY_SERVICE_TOKEN", SERVICE_TOKEN)
-        .env("LOCKSMITH_CONTROL_PLANE_URL", api())
-        .env("OPENBAO_ADDR", "http://127.0.0.1:8200")
-        .env("OPENBAO_GATEWAY_TOKEN", "dev-only-gateway")
-        .env("LOCKSMITH_GATEWAY_BINDINGS", &path)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("start locksmith-gateway (run `just mcp-gateway-smoke` to build it)");
-    let gw = Proc(child);
-    let base = format!("http://127.0.0.1:{port}");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Ok(r) = c.get(format!("{base}/readyz")).send().await
-            && r.status().is_success()
-        {
-            return (gw, base);
-        }
-        assert!(Instant::now() < deadline, "gateway did not become ready");
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
 }
 
 /// Run `smith mcp bridge github` with `lines` on stdin; the JSON-RPC replies by id.
@@ -230,7 +183,8 @@ async fn agent_uses_an_upstream_mcp_server_without_holding_its_key() {
     let bindings = format!(
         "org_id = \"{org}\"\n[[mcp_upstream]]\nname = \"github\"\nurl = \"http://127.0.0.1:{up_port}/mcp\"\nsecret_id = \"{sid}\"\nheader = \"Authorization\"\ntemplate = \"Bearer {{secret}}\"\nallow_private_hosts = true\ndefault = \"hide\"\n[mcp_upstream.tools]\nlist_issues = \"allow\"\ncreate_issue = \"hold\"\ndelete_repository = \"deny\"\necho = \"hide\"\n"
     );
-    let (_gw, gw_url) = start_gateway(&c, &dir, &bindings).await;
+    let gw = start_gateway(&c, &bindings, |_| {}).await;
+    let gw_url = gw.base.clone();
 
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();

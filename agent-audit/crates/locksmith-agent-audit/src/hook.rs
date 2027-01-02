@@ -55,7 +55,10 @@ fn write(place: &Place, agent: &str, event: &str, input: &str) -> Result<(), Fai
     let acts = hooks::read(agent, event, input);
     let session = match acts.first() {
         Some(
-            Act::Call { session, .. } | Act::Answer { session, .. } | Act::Prompt { session, .. },
+            Act::Call { session, .. }
+            | Act::Answer { session, .. }
+            | Act::Prompt { session, .. }
+            | Act::Reply { session, .. },
         ) => session.clone(),
         _ => return Ok(()),
     };

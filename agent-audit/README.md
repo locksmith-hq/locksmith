@@ -227,6 +227,11 @@ Codex and Claude Code also write down when they begin to work on what the user a
 (`turn`), so an agent that thinks or waits for a long command is told apart from one that waits for its user. Of the others
 only their tool calls say that they work.
 
+So that a recording can be read as the conversation it was, hooks also keep how each prompt begins (300 characters, `prompt`)
+and the agent's last answer to it (2,000 characters, `reply`; Claude Code, Codex, Gemini CLI and Cursor tell it). Secrets are taken
+out first. These words stay on the computer: no server gets them, and a server from before it took parts gets a recording only up to
+the first of them.
+
 A tie to a call is never a guess. It is one of these, in this order:
 
 1. **The call's id**, which Codex gives to each program it starts, and OpenCode with our plugin.

@@ -1,10 +1,13 @@
 //! What an agent says about its own tool calls, through its hooks. Every agent names things its own way; the
 //! names are looked for in all the ways the nine supported agents use, so an agent that changes from one to another
 //! keeps working. Only what a call asks for is kept (commands, paths, addresses), never file contents or output.
+//! Of the conversation: how each prompt begins and what the agent answers at the end, without secrets.
+use crate::clean::Cleaner;
 use crate::row::Act;
 use serde_json::Value;
 
-/// The agents with a hook, and the events the recorder registers for: before a tool, after it, and a prompt.
+/// The agents with a hook, and the events the recorder registers for: before a tool, after it, a prompt, and
+/// where the agent tells it, the answer at the end.
 pub const AGENTS: &[(&str, &[&str])] = &[
     (
         "claude-code",
@@ -13,10 +16,17 @@ pub const AGENTS: &[(&str, &[&str])] = &[
             "PostToolUse",
             "PostToolUseFailure",
             "UserPromptSubmit",
+            "Stop",
         ],
     ),
-    ("codex", &["PreToolUse", "PostToolUse", "UserPromptSubmit"]),
-    ("gemini-cli", &["BeforeTool", "AfterTool", "BeforeAgent"]),
+    (
+        "codex",
+        &["PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop"],
+    ),
+    (
+        "gemini-cli",
+        &["BeforeTool", "AfterTool", "BeforeAgent", "AfterAgent"],
+    ),
     (
         "cursor",
         &[
@@ -24,6 +34,7 @@ pub const AGENTS: &[(&str, &[&str])] = &[
             "postToolUse",
             "postToolUseFailure",
             "beforeSubmitPrompt",
+            "afterAgentResponse",
         ],
     ),
     (
@@ -64,6 +75,9 @@ const ASKS: &[&str] = &[
     "include",
 ];
 const MOST: usize = 4000;
+/// How much of a prompt is kept, and of an answer.
+const BEGINS: usize = 300;
+const ANSWER: usize = 2000;
 
 /// The first of these keys that holds something, looked for at the top and one level down.
 fn find<'a>(v: &'a Value, keys: &[&str]) -> Option<&'a Value> {
@@ -94,11 +108,14 @@ enum When {
     Before,
     After,
     Prompt,
+    Reply,
 }
 
 fn when(event: &str) -> Option<When> {
     let e = event.to_ascii_lowercase();
-    if e.contains("prompt") || e == "beforeagent" {
+    if matches!(e.as_str(), "stop" | "afteragent" | "afteragentresponse") {
+        Some(When::Reply)
+    } else if e.contains("prompt") || e == "beforeagent" {
         Some(When::Prompt)
     } else if e.starts_with("pre") || e.contains("before") {
         Some(When::Before)
@@ -150,13 +167,25 @@ pub fn read(agent: &str, event: &str, input: &str) -> Vec<Act> {
         ),
     );
     if let When::Prompt = when {
-        let chars = text(&v, &["prompt", "userPrompt", "user_prompt", "message"])
-            .chars()
-            .count() as u64;
+        let asked = text(&v, &["prompt", "userPrompt", "user_prompt", "message"]);
         return vec![Act::Prompt {
             agent,
             session,
-            chars,
+            chars: asked.chars().count() as u64,
+            automatic: automatic(&asked),
+            text: words(&asked, BEGINS),
+        }];
+    }
+    if let When::Reply = when {
+        let said = text(&v, &["last_assistant_message", "prompt_response", "text"]);
+        let text = words(&said, ANSWER);
+        if text.is_empty() {
+            return vec![];
+        }
+        return vec![Act::Reply {
+            agent,
+            session,
+            text,
         }];
     }
     let mut tool = text(&v, &["tool_name", "toolName", "tool", "name"]);
@@ -342,6 +371,26 @@ fn values(v: &Value, out: &mut Vec<String>) {
     }
 }
 
+/// How a text of the conversation begins. Secrets go first: half of one would not be known for what it is.
+fn words(s: &str, most: usize) -> String {
+    let clean = Cleaner::new().text(s.trim());
+    match clean.char_indices().nth(most) {
+        // The last word goes whole: the recorder knows secrets that this does not, but not half of one.
+        Some((at, _)) => {
+            let whole = clean[..at].rfind(char::is_whitespace).unwrap_or(0);
+            format!("{}…", clean[..whole].trim_end())
+        }
+        None => clean,
+    }
+}
+
+/// Claude Code sends the agent a prompt in tags of its own when something in the background is done.
+fn automatic(prompt: &str) -> bool {
+    ["<task-notification>", "<system-reminder>"]
+        .iter()
+        .any(|t| prompt.trim_start().starts_with(t))
+}
+
 fn cut(s: &str) -> String {
     match s.char_indices().nth(MOST) {
         Some((at, _)) => format!("{}… ({} more bytes)", &s[..at], s.len() - at),
@@ -491,9 +540,90 @@ mod tests {
             [Act::Prompt {
                 agent: "claude-code".into(),
                 session: "s".into(),
-                chars: 7
+                chars: 7,
+                text: "private".into(),
+                automatic: false,
             }]
         );
+    }
+
+    #[test]
+    fn the_last_answer_is_kept_in_every_agents_words() {
+        for (agent, event, input) in [
+            (
+                "claude-code",
+                "Stop",
+                r#"{"session_id":"s","stop_hook_active":false,"last_assistant_message":"Done."}"#,
+            ),
+            (
+                "codex",
+                "Stop",
+                r#"{"session_id":"s","last_assistant_message":"Done."}"#,
+            ),
+            (
+                "gemini-cli",
+                "AfterAgent",
+                r#"{"session_id":"s","prompt":"private","prompt_response":"Done."}"#,
+            ),
+            (
+                "cursor",
+                "afterAgentResponse",
+                r#"{"conversation_id":"s","text":"Done."}"#,
+            ),
+        ] {
+            assert_eq!(
+                read(agent, event, input),
+                [Act::Reply {
+                    agent: agent.into(),
+                    session: "s".into(),
+                    text: "Done.".into()
+                }],
+                "{agent}"
+            );
+            let all = AGENTS.iter().find(|a| a.0 == agent).unwrap().1;
+            assert!(all.contains(&event), "{agent}");
+        }
+        // Codex says `null` when the model wrote nothing.
+        let none = r#"{"session_id":"s","last_assistant_message":null}"#;
+        assert!(read("codex", "Stop", none).is_empty());
+    }
+
+    #[test]
+    fn no_secret_is_left_in_the_words_nor_half_of_one_where_they_are_cut() {
+        let key = format!("ghp_{}", "a1B2".repeat(9));
+        for (event, name, most) in [
+            ("UserPromptSubmit", "prompt", BEGINS),
+            ("Stop", "last_assistant_message", ANSWER),
+        ] {
+            for before in [0, most - 10] {
+                let said = format!("{} {key} {}", "é".repeat(before), "z ".repeat(most));
+                let input = serde_json::json!({ "session_id": "s", name: said }).to_string();
+                let rows = read("claude-code", event, &input);
+                let words = rows[0].words().unwrap();
+                assert!(!words.contains("ghp_") && words.ends_with('…'), "{words}");
+                assert!(words.chars().count() <= most + 1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_word_is_kept_whole_or_not_at_all() {
+        let input =
+            serde_json::json!({ "prompt": format!("{} {}", "a".repeat(200), "b".repeat(200)) });
+        let rows = read("codex", "UserPromptSubmit", &input.to_string());
+        assert_eq!(rows[0].words().unwrap(), format!("{}…", "a".repeat(200)));
+    }
+
+    #[test]
+    fn a_prompt_of_the_agents_own_program_is_told_from_the_persons() {
+        for (prompt, own) in [
+            ("<task-notification>\\n<task-id>a</task-id>", true),
+            ("What does <task-notification> mean?", false),
+        ] {
+            let input = format!(r#"{{"session_id":"s","prompt":"{prompt}"}}"#);
+            let rows = read("claude-code", "UserPromptSubmit", &input);
+            assert!(matches!(&rows[..], [Act::Prompt { automatic, .. }] if *automatic == own));
+        }
     }
 
     #[test]
@@ -624,7 +754,8 @@ mod tests {
     fn every_registered_event_gives_a_row() {
         for (agent, events) in AGENTS {
             for e in *events {
-                assert_eq!(read(agent, e, "{}").len(), 1, "{agent} {e}");
+                let said = r#"{"last_assistant_message":"a","prompt_response":"a","text":"a"}"#;
+                assert_eq!(read(agent, e, said).len(), 1, "{agent} {e}");
             }
         }
     }

@@ -12,6 +12,7 @@
 //! which brings the computer's trusted certificates and no TLS code of ours.
 use crate::place::Place;
 use crate::{Fail, record::is_admin, safe, service};
+use agent_audit_core::Row;
 use agent_audit_core::exposed::{Picker, STAYS, counted, stands_for};
 use agent_audit_core::names::{SENT, names_of};
 use agent_audit_core::store::{finished, left, still_running};
@@ -1230,7 +1231,14 @@ pub fn deleting(file: &Path) -> std::io::Result<()> {
         .write_all(format!("\n{now} {name}\n").as_bytes())
 }
 
-/// The next whole lines of a file, or [`GONE`] when it is shorter than what was sent.
+/// Whether a line has what the person and the agent wrote to each other, which stays on this computer.
+fn has_words(line: &str) -> bool {
+    (line.contains("\"do\":\"prompt\"") || line.contains("\"do\":\"reply\""))
+        && serde_json::from_str::<Row>(line).map_or(true, |r| r.act.words().is_some())
+}
+
+/// The next whole lines of a file, or [`GONE`] when it is shorter than what was sent. For a server that takes no parts: it
+/// gets a recording up to the first words of a conversation, and the rest once it takes parts.
 fn next(path: &Path, far: &mut Far, most: u64) -> std::io::Result<String> {
     let mut f = BufReader::new(safe::open(path)?);
     let size = f.get_ref().metadata()?.len();
@@ -1261,7 +1269,16 @@ fn next(path: &Path, far: &mut Far, most: u64) -> std::io::Result<String> {
     }
     // The end of a line that is still being written waits.
     part.truncate(part.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1));
-    Ok(String::from_utf8(part).unwrap_or_else(|_| GONE.into()))
+    let Ok(mut part) = String::from_utf8(part) else {
+        return Ok(GONE.into());
+    };
+    let before: usize = part
+        .split_inclusive('\n')
+        .take_while(|l| !has_words(l))
+        .map(str::len)
+        .sum();
+    part.truncate(before);
+    Ok(part)
 }
 
 /// How the sending goes.
@@ -2819,6 +2836,35 @@ mod tests {
         assert_eq!(round(&mut s, &mut f).unwrap(), 0);
         // The whole recording is only here, so it does not go before the others when there is no more room.
         assert_eq!(names(&ARRIVED)[d.path()][NAME].1, Copy::None);
+    }
+
+    #[test]
+    fn what_was_written_to_the_agent_reaches_no_server_old_or_new() {
+        let talk = |kind: &str| serde_json::json!({ "pid": 2, "do": kind, "agent": "codex", "session": "a", "chars": 9, "text": "our words" });
+        let mut rows = acts(serde_json::json!([
+            { "pid": 1, "do": "recording", "agent": "codex", "platform": "linux", "version": "1" },
+            { "pid": 1, "do": "prompt", "agent": "codex", "session": "a", "chars": 9 },
+            { "pid": 1, "do": "secret_read", "path": "/p/.env", "program": "cat" },
+            talk("prompt"),
+            talk("reply"),
+        ]));
+        rows.extend(work().into_iter().skip(1));
+        for (parts, kept) in [(false, 3), (true, 2)] {
+            let d = tempfile::tempdir().unwrap();
+            let (_, text) = recorded(&d.path().join(NAME), &rows, true);
+            let (mut s, mut f) = (all(d.path().into()), Fake::default());
+            f.parts = parts;
+            assert!(round(&mut s, &mut f).unwrap() >= kept);
+            assert!(text.contains("our words") && !f.kept[NAME].contains("our words"));
+            // Once the server takes parts, what came after the words goes too.
+            (f.parts, s.asked) = (true, false);
+            f.kept.clear();
+            round(&mut s, &mut f).unwrap();
+            let all = &f.kept[NAME];
+            assert!(
+                all.contains("cat") && all.contains("\"summary\"") && !all.contains("our words")
+            );
+        }
     }
 
     #[test]

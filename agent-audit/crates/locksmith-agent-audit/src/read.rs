@@ -80,7 +80,7 @@ fn calls(folder: &Path) -> Vec<Row> {
 fn said(act: &Act) -> bool {
     matches!(
         act,
-        Act::Call { .. } | Act::Answer { .. } | Act::Prompt { .. }
+        Act::Call { .. } | Act::Answer { .. } | Act::Prompt { .. } | Act::Reply { .. }
     )
 }
 

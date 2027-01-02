@@ -397,7 +397,11 @@ impl Contents {
         // that a text is of, and the text itself was cleaned of all when the row was made.
         let names = !matches!(
             act,
-            Act::Args { .. } | Act::Call { .. } | Act::Answer { .. }
+            Act::Args { .. }
+                | Act::Call { .. }
+                | Act::Answer { .. }
+                | Act::Prompt { .. }
+                | Act::Reply { .. }
         );
         each_text(act, &mut |s| self.known(s, names));
     }

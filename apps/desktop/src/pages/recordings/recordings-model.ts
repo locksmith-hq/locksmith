@@ -100,6 +100,21 @@ export interface Command {
   routine: number;
 }
 
+/** What the user wrote or the agent answered: how it begins, secrets already taken out on the computer. */
+export interface Word {
+  /** In seconds. */
+  t: number;
+  by: "user" | "agent";
+  /** Empty in recordings from before the recorder kept it. */
+  text: string;
+  /** How long all of a prompt was, in characters. */
+  chars?: number;
+  /** The agent's own program wrote this prompt, to tell of work that ended for instance. */
+  automatic?: boolean;
+  /** The conversation, by the agent's own id. */
+  session: string;
+}
+
 export interface Story {
   agent: string;
   platform: string;
@@ -119,6 +134,8 @@ export interface Story {
   sources: Source[];
   /** Which conversation the agent worked on from when on, by the agent's own id. In seconds. */
   conversations: { t: number; id: string }[];
+  /** Prompts and final answers, in order. */
+  talk: Word[];
   /** Actions that were too fast to be written down. */
   lost: number;
   /** Lines that only the computer has: a server gets the ones about a secret. */
@@ -946,6 +963,7 @@ const nothing = (since: number): Known => ({
     hooked: false,
     sources: [],
     conversations: [],
+    talk: [],
     lost: 0,
     elsewhere: 0,
     unread: 0,
@@ -980,7 +998,7 @@ function again(k: Known): Known {
   const [named, last] = [new Set<string>(), new Map<string, Deed>()];
   return {
     ...k,
-    story: { ...k.story, commands, conversations: [...k.story.conversations] },
+    story: { ...k.story, commands, conversations: [...k.story.conversations], talk: [...k.story.talk] },
     at: new Map([...k.at].map(([pid, x]) => [pid, { ...x, command: now(x.command) }])),
     calls: [...calls.values()],
     open: new Set([...k.open].map((c) => calls.get(c)!)),
@@ -1003,6 +1021,9 @@ function again(k: Known): Known {
     hooks: new Set([...k.hooks].map(now)),
   };
 }
+
+/** Two hooks tell of one prompt within this time, in seconds. */
+const TWICE = 2;
 
 /** Adds what the next lines say. They are in order, and none is from before those that `k` knows. */
 function learn(k: Known, rows: Row[]) {
@@ -1163,8 +1184,30 @@ function learn(k: Known, rows: Row[]) {
         break;
       }
       case "prompt":
+      case "reply": {
         caller(r);
+        const word: Word = {
+          t: r.t / 1e9,
+          by: r.do === "prompt" ? "user" : "agent",
+          text: str(r.text),
+          ...(num(r.chars) > 0 && { chars: num(r.chars) }),
+          ...(r.automatic === true && { automatic: true }),
+          session: str(r.session),
+        };
+        // An agent with two hooks (the computer's and the person's own) says everything twice.
+        const twice = story.talk
+          .slice(-4)
+          .some(
+            (w) =>
+              word.t - w.t < TWICE &&
+              w.by === word.by &&
+              w.text === word.text &&
+              w.chars === word.chars &&
+              w.session === word.session,
+          );
+        if (!twice) story.talk.push(word);
         break;
+      }
       case "session":
         if (str(r.session)) story.conversations.push({ t: r.t / 1e9, id: str(r.session) });
         break;
@@ -1273,6 +1316,7 @@ function finished({ story, calls, hooks, since }: Known): Story {
     for (const c of story.commands) if (c.agent) c.deeds = c.deeds.filter(kept);
     story.from = Math.min(since, story.to);
     delete story.asked;
+    story.talk = story.talk.filter((w) => w.t >= since);
   }
   return story;
 }

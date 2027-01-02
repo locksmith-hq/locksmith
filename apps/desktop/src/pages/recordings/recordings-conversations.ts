@@ -194,7 +194,8 @@ function within(l: Loaded, part: Pick<Part, "conversation" | "began_at" | "last_
     c.deeds = c.deeds.filter((d) => then(d.t));
     return [c];
   });
-  const story = { ...s, commands };
+  const talk = s.talk.filter((w) => (known.has(w.session) ? w.session === id : then(w.t)));
+  const story = { ...s, commands, talk };
   story.from = Math.max(s.from, from);
   story.to = Math.min(s.to, to);
   if (!then(s.from)) delete story.asked;
@@ -391,6 +392,7 @@ function* parts(had: Read, runs: Part[]): Generator<void, Told> {
     hooked: all.some((s) => s.hooked),
     sources: [...new Set(all.flatMap((s) => s.sources))],
     conversations: all.flatMap((s) => s.conversations),
+    talk: all.flatMap((s) => s.talk),
     lost: all.reduce((n, s) => n + s.lost, 0),
     elsewhere: all.reduce((n, s) => n + s.elsewhere, 0),
     unread: all.reduce((n, s) => n + s.unread, 0),

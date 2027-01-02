@@ -29,6 +29,9 @@ pub(crate) const KNOWN_TOOLS: &[&str] = &[
     "list_dir",
     "grep_search",
     "find_by_name",
+    "send_command_input",
+    "view_file_outline",
+    "view_code_item",
 ];
 
 fn is_mcp(name: &str) -> bool {
@@ -84,7 +87,7 @@ pub(crate) fn mcp(event: &str, v: &Value) -> Option<(String, Value)> {
 pub(crate) fn shell_keys(name: &str) -> &'static [&'static str] {
     match name {
         "run_command" => &["CommandLine"],
-        "manage_task" => &["Input"],
+        "manage_task" | "send_command_input" => &["Input"],
         _ => &[],
     }
 }
@@ -94,6 +97,8 @@ pub(crate) fn content_keys(name: &str) -> &'static [&'static str] {
     match name {
         "run_command" => &["Cwd", "toolSummary", "toolAction"],
         "manage_task" => &["Action", "TaskId"],
+        "send_command_input" => &["CommandId"],
+        "view_code_item" => &["NodePath", "NodePaths"],
         "write_file" | "write_to_file" => &["Content", "CodeContent", "Summary", "Description"],
         "edit_file" | "replace_file_content" | "multi_replace_file_content" => &[
             "Target",

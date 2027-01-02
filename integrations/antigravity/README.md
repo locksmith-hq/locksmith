@@ -25,5 +25,6 @@ Gaps, stated honestly:
 - **Remote Agents (Antigravity's cloud) are not protected by this.** Others report that no hook runs there, because the
   agent works from outside the machine.
 - A hook that does not answer within 10 seconds lets the tool run. `smith hook` decides before that.
+- What is written into a file is not checked, only which file it is.
 - A workflow kept in a file is not read: only its path is judged, as for any script that an agent starts.
 - No remote Hub MCP entry (`smith doctor` prints `hub.mcp: unsupported`).

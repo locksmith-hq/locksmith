@@ -173,6 +173,13 @@ fn build(
             ));
         }
         let f = agents::config_path(a, root);
+        if agents::switched_off(a, root) {
+            p.notes.push(format!(
+                "{}: the Locksmith hooks in {} are switched off; take `enabled` out of their set, or they do not run",
+                a.id(),
+                f.display()
+            ));
+        }
         let before = read(&f);
         let mut after = agents::merge_hooks(a, before.as_deref())
             .map_err(|e| usage(format!("{}: {e}", f.display())))?;

@@ -45,6 +45,15 @@ fn agent_outcome_with(a: Agent, protection: Protection, repo: &Path) -> Outcome 
             "no hook available for this agent; protection: {label}"
         ));
     }
+    if agents::installed(a, repo) && agents::switched_off(a, repo) {
+        return Outcome::warn(
+            "Locksmith hooks are installed but switched off (`\"enabled\": false`)",
+            format!(
+                "take `enabled` out of the `locksmith` set in {}",
+                agents::config_path(a, Path::new("")).display()
+            ),
+        );
+    }
     if agents::installed(a, repo) {
         let note = if protection == Protection::Unknown {
             "; the hook can be switched off from the repo config or never loaded"
@@ -296,6 +305,30 @@ mod tests {
     const NOT_USED: &str = "not used in this project";
     const MISSING: &str = "agent detected but Locksmith hooks are missing";
     const INSTALLED: &str = "Locksmith hooks installed; protection: prevention (blocking hook)";
+
+    #[test]
+    fn antigravity_hooks_that_are_switched_off_do_not_count() {
+        let t = Tmp::new("agy-off");
+        let cfg = agents::config_path(Agent::Antigravity, &t.0);
+        std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+        let on = agents::merge_hooks(Agent::Antigravity, None).unwrap();
+        std::fs::write(&cfg, &on).unwrap();
+        expect(
+            &agent_outcome(Agent::Antigravity, &t.0),
+            Status::Ok,
+            INSTALLED,
+            None,
+        );
+        let mut off: serde_json::Value = serde_json::from_str(&on).unwrap();
+        off["locksmith"]["enabled"] = false.into();
+        std::fs::write(&cfg, off.to_string()).unwrap();
+        expect(
+            &agent_outcome(Agent::Antigravity, &t.0),
+            Status::Warn,
+            "Locksmith hooks are installed but switched off (`\"enabled\": false`)",
+            Some("take `enabled` out of the `locksmith` set in .agents/hooks.json"),
+        );
+    }
 
     #[test]
     fn agent_hooks_branches() {

@@ -41,6 +41,15 @@ pub fn installed(a: Agent, repo: &Path) -> bool {
         .is_ok_and(|t| a.events().iter().all(|e| t.contains(&marker(a, e))))
 }
 
+/// The repository's file has our hooks, in a set that is switched off: the agent does not run them.
+pub fn switched_off(a: Agent, repo: &Path) -> bool {
+    a == Agent::Antigravity
+        && std::fs::read_to_string(config_path(a, repo))
+            .ok()
+            .and_then(|t| parse_json(Some(&t)).ok())
+            .is_some_and(|v| v[a.spec().hooks.under]["enabled"] == false)
+}
+
 /// A user-level config that also applies to this agent but lives outside the repo, which
 /// `smith init` never edits.
 pub fn user_level_hint(a: Agent) -> Option<&'static str> {

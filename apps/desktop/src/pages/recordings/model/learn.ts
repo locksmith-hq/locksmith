@@ -14,6 +14,7 @@ import {
   under,
 } from "./under";
 import { because, calledBy } from "./outcomes";
+import { nameSubAgents, saidOfSubAgents } from "./sub-agents";
 import {
   HELD,
   each,
@@ -58,6 +59,8 @@ export interface Known {
   /** The command a process belongs to now, and whether it only came with the process that started it. */
   at: Map<number, { command: Command; inherited: boolean }>;
   calls: Call[];
+  /** What the other sources of the same agent say of them. */
+  others: Call[];
   /** The ones without an answer yet, and what names each call. */
   open: Set<Call>;
   named: { has: (name: string) => boolean; add: (name: string) => unknown };
@@ -94,6 +97,7 @@ export const nothing = (since: number): Known => ({
   before: since > 0,
   at: new Map(),
   calls: [],
+  others: [],
   open: new Set(),
   named: new Set(),
   from: new Map(),
@@ -122,6 +126,7 @@ export function again(k: Known): Known {
     story: { ...k.story, commands, conversations: [...k.story.conversations], talk: [...k.story.talk] },
     at: new Map([...k.at].map(([pid, x]) => [pid, { ...x, command: now(x.command) }])),
     calls: [...calls.values()],
+    others: k.others.map((c) => ({ ...c })),
     open: new Set([...k.open].map((c) => calls.get(c)!)),
     // These two are long, and few of them are asked for.
     named: { has: (name) => named.has(name) || k.named.has(name), add: (name) => named.add(name) },
@@ -279,13 +284,18 @@ export function learn(k: Known, rows: Row[]) {
         break;
       }
       case "call": {
-        if (from.get(str(r.agent)) !== source(r)) break;
-        const [id, session, asked] = [str(r.id), str(r.session), caller(r)];
+        const [id, session, tool] = [str(r.id), str(r.session), str(r.tool)];
+        const told = saidOfSubAgents(r);
+        if (from.get(str(r.agent)) !== source(r)) {
+          k.others.push({ id, session, tool, asks: list(r.asks), t: r.t / 1e9, until: Infinity, ...told });
+          break;
+        }
+        const asked = caller(r);
         // An agent with two hooks (the computer's and the person's own) says everything twice.
         const name = JSON.stringify([id, session]);
         if (id && named.has(name)) break;
         named.add(name);
-        const call = { id, session, ...asked, tool: str(r.tool), asks: list(r.asks), until: Infinity };
+        const call = { id, session, ...asked, tool, asks: list(r.asks), until: Infinity, ...told };
         calls.push(call);
         open.add(call);
         break;
@@ -427,7 +437,8 @@ export function learn(k: Known, rows: Row[]) {
 }
 
 /** The story, once all lines are told. It changes what is known, so nothing can be told after it. */
-export function finished({ story, calls, hooks, since }: Known): Story {
+export function finished({ story, calls, others, hooks, since }: Known): Story {
+  nameSubAgents(calls, others);
   under(story, calls, hooks);
   startups(story);
   if (since > 0) {

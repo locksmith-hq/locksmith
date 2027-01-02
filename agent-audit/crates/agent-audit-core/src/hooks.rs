@@ -3,7 +3,8 @@
 //! keeps working. Only what a call asks for is kept (commands, paths, addresses), never file contents or output.
 //! Of the conversation: how each prompt begins and what the agent answers at the end, without secrets.
 use crate::clean::Cleaner;
-use crate::row::Act;
+use crate::row::{Act, Sub};
+use crate::sub;
 use serde_json::Value;
 
 /// The agents with a hook, and the events the recorder registers for: before a tool, after it, a prompt, and
@@ -216,9 +217,13 @@ pub fn read(agent: &str, event: &str, input: &str) -> Vec<Act> {
             agent,
             session,
             id,
-            tool,
             asks: asks(&body),
             source: crate::Source::Hook,
+            sub: Sub {
+                starts: sub::starts(&tool, Some(&body)),
+                ..sub::of_hook(&v)
+            },
+            tool,
         }];
     }
     let answer = find(
@@ -517,6 +522,38 @@ mod tests {
                 "{agent}"
             );
             assert_ne!(tool, "unknown", "{agent}");
+        }
+    }
+
+    #[test]
+    fn a_call_names_the_sub_agent_and_never_what_it_was_told_to_do() {
+        let of = |agent, event, input| match read(agent, event, input).remove(0) {
+            Act::Call { session, sub, .. } => {
+                (session, serde_json::to_string(&sub).unwrap_or_default())
+            }
+            a => panic!("{a:?}"),
+        };
+        let start = r#"{"session_id":"s","tool_name":"Agent","tool_input":{"subagent_type":"Explore","description":"Find the key","prompt":"Look for it"}}"#;
+        let work = r#"{"session_id":"s","agent_id":"a1","agent_type":"Explore","tool_name":"Bash","tool_input":{"command":"ls"}}"#;
+        let cline = r#"{"taskId":"t","sessionContext":{"rootSessionId":"s"},"agent_id":"b","parent_agent_id":"a","tool_call":{"id":"1","name":"run_commands","input":{"commands":["ls"]}}}"#;
+        for (agent, event, input, sub) in [
+            (
+                "claude-code",
+                "PreToolUse",
+                start,
+                r#"{"starts":"Explore"}"#,
+            ),
+            (
+                "codex",
+                "PreToolUse",
+                work,
+                r#"{"id":"a1","kind":"Explore"}"#,
+            ),
+            ("cline", "PreToolUse", cline, r#"{"id":"b"}"#),
+        ] {
+            assert_eq!(of(agent, event, input), ("s".into(), sub.into()));
+            let row = serde_json::to_string(&read(agent, event, input)).unwrap();
+            assert!(!row.contains("Find") && !row.contains("Look"), "{row}");
         }
     }
 

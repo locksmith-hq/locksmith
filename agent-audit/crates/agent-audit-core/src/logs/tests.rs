@@ -279,6 +279,7 @@ fn call(id: &str, tool: &str, asks: &[&str]) -> Act {
         tool: tool.into(),
         asks: asks.iter().map(|a| (*a).into()).collect(),
         source: Source::Log,
+        sub: Default::default(),
     }
 }
 
@@ -727,6 +728,7 @@ fn the_answer_to_a_call_is_of_the_conversation_of_the_call() {
     let ask = || What::Call {
         tool: "B".into(),
         asks: vec![],
+        starts: String::new(),
     };
     log.is_of("a");
     log.tell(vec![found("1", ask())], T);
@@ -751,7 +753,8 @@ fn the_answer_to_a_call_is_of_the_conversation_of_the_call() {
                 id: "2".into(),
                 tool: "B".into(),
                 asks: vec![],
-                source: Source::Model
+                source: Source::Model,
+                sub: Default::default(),
             },
         ]
     );
@@ -768,4 +771,98 @@ fn a_helper_works_on_the_conversation_it_was_begun_from() {
         ["a", "a", "z"]
     );
     log.main("l");
+}
+
+/// Of each call: its conversation, its id, the sub-agent that made it and the one that it starts.
+fn by(rows: Vec<(u64, Act)>) -> Vec<[String; 5]> {
+    let of = |(_, a)| match a {
+        Act::Call {
+            session, id, sub, ..
+        } => Some([session, id, sub.id, sub.kind, sub.starts]),
+        _ => None,
+    };
+    rows.into_iter().filter_map(of).collect()
+}
+
+#[test]
+fn a_call_says_which_sub_agent_made_it_and_which_one_it_starts() {
+    let used = |id: &str, name: &str, input: &str| {
+        format!(
+            r#""message":{{"content":[{{"type":"tool_use","id":"{id}","name":"{name}","input":{input}}}]}}"#
+        )
+    };
+    let at = r#""timestamp":"2026-12-28T09:22:22Z""#;
+    // Claude Code: a file for each sub-agent, and in older versions all of them in that of the conversation.
+    let start = used(
+        "1",
+        "Agent",
+        r#"{"subagent_type":"Explore","prompt":"Count"}"#,
+    );
+    let claude = [
+        format!(r#"{{"sessionId":"s","isSidechain":false,{at},{start}}}"#),
+        format!(
+            r#"{{"sessionId":"s","isSidechain":true,"agentId":"a1",{at},{}}}"#,
+            used("2", "Bash", "{}")
+        ),
+        format!(
+            r#"{{"sessionId":"s","isSidechain":false,{at},{}}}"#,
+            used("3", "Bash", "{}")
+        ),
+    ];
+    assert_eq!(
+        by(told(&claude.join("\n"))),
+        [
+            ["s", "1", "", "", "Explore"],
+            ["s", "2", "a1", "", ""],
+            ["s", "3", "", "", ""]
+        ]
+    );
+
+    // Codex: what it copies from the conversation comes after its own first line.
+    let codex = [
+        r#"{"type":"session_meta","payload":{"session_id":"s","id":"sub","parent_thread_id":"s","timestamp":"2026-12-28T09:22:21Z","source":{"subagent":{"thread_spawn":{"parent_thread_id":"s","agent_path":"/root/count_products","agent_nickname":"Arendt","agent_role":null}}}}}"#,
+        r#"{"type":"session_meta","payload":{"session_id":"s","id":"s","timestamp":"2026-12-28T09:22:20Z","source":"exec"}}"#,
+        r#"{"type":"event_msg","payload":{"type":"task_started","started_at":1798449742}}"#,
+        r#"{"type":"response_item","payload":{"type":"function_call","name":"sh","call_id":"1","arguments":"{}"}}"#,
+        r#"{"type":"response_item","payload":{"type":"function_call","name":"spawn_agent","call_id":"2","arguments":"{\"task_name\":\"look\"}"}}"#,
+    ];
+    assert_eq!(
+        by(told(&codex.join("\n"))),
+        [
+            ["s", "1", "sub", "count_products", ""],
+            ["s", "2", "sub", "count_products", "look"]
+        ]
+    );
+
+    // Cline: the file has an id of its own, which begins with that of the conversation.
+    let cline = r#"{"agent":"subagent","sessionId":"17_a__agent_1","origin":{"mode":"subagent","subagent":"agent_1"},"messages":[{"content":[{"type":"tool_use","id":"1","name":"run_commands","input":{"commands":["ls"]}}],"ts":1798449742000}]}"#;
+    assert_eq!(by(told(cline)), [["17_a", "1", "agent_1", "", ""]]);
+}
+
+#[test]
+fn a_sub_agent_of_gemini_works_on_the_conversation_that_its_folder_is_called_after() {
+    let lines = r#"{"sessionId":"own","projectHash":"x","kind":"subagent"}
+{"id":"m","timestamp":"2026-12-28T09:22:22Z","type":"gemini","toolCalls":[{"id":"1","name":"run_shell_command","args":{"command":"ls"}}]}
+{"$set":{"summary":"Count the products"}}"#;
+    for (folder, session) in [("main", "main"), ("no id", "own"), ("chats", "own")] {
+        let mut log = Log::new("gemini-cli", "f", T, Source::Log);
+        log.is_in(folder);
+        assert_eq!(by(log.json(lines, T)), [[session, "1", "own", "", ""]]);
+        assert_eq!(names(&log).is_empty(), folder == "main");
+    }
+}
+
+#[test]
+fn a_sub_agent_of_opencode_has_a_session_of_its_own() {
+    let mut log = Log::new("OpenCode", "f", T, Source::Log);
+    let db = include_bytes!("../../tests/sqlite/opencode-sub.db");
+    let rows = log.database(Cursor::new(&db[..]), None::<Cursor<&[u8]>>, T);
+    assert_eq!(
+        by(rows),
+        [
+            ["ses_1", "1", "", "", "general"],
+            ["ses_2", "2", "ses_2", "general", ""]
+        ]
+    );
+    assert_eq!(log.main("ses_2"), "ses_1");
 }

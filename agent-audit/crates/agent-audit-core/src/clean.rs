@@ -207,8 +207,12 @@ pub(crate) fn each_text(act: &mut Act, fix: &mut dyn FnMut(&mut String)) {
             id,
             asks,
             tool,
+            sub,
             ..
         } => {
+            fix(&mut sub.id);
+            fix(&mut sub.kind);
+            fix(&mut sub.starts);
             fix(agent);
             fix(session);
             fix(id);
@@ -455,6 +459,7 @@ mod tests {
                 tool: s(),
                 asks: vec![s()],
                 source: crate::Source::Hook,
+                sub: Default::default(),
             },
             Act::Answer {
                 agent: s(),

@@ -33,6 +33,7 @@ import {
 } from "./execution";
 import { GraphTools, mostHigh } from "./graph-tools";
 import { ICONS } from "./moment-item";
+import { SubAgentName } from "./sub-agent-name";
 import { headOf, names } from "./recordings-moments";
 import type { Picked } from "./picked";
 import type { Row } from "./recording-findings";
@@ -417,6 +418,7 @@ function Bar({
         )}`
       : run.title,
     `${timeOf(run.t * 1000)}${took && `, ${took}`}`,
+    run.step.sub && `Sub-agent ${run.step.sub.name}`,
     run.failed,
     run.hosts.length > 0 && `Connected to ${names(run.hosts)}`,
     ...new Set(marks.map((m) => m.label)),
@@ -463,6 +465,7 @@ function Bar({
           )}
           <span className="truncate">{run.title}</span>
         </Button>
+        {depth === 0 && run.step.sub && <SubAgentName of={run.step.sub} className="max-w-28 flex-none" />}
         {run.hosts.length > 0 && (
           <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">{names(run.hosts, 1)}</span>
         )}

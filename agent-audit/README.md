@@ -208,6 +208,17 @@ row of the recording (`session`), written when a program of the agent starts to 
 on the server, also when it goes on in another run, and a run in which the user starts a new one is two. When nothing said the
 id, the run stays on its own: it is not put together with another by its time or folder.
 
+A call also says which sub-agent made it, and the call that starts one says which (`sub`, with the agent's own id for it and its
+name). It is never what the sub-agent was told to do. The work of a sub-agent is a part of the conversation that it was started
+from, also where the agent keeps it in a file of its own. How much an agent tells differs:
+
+| | Started a sub-agent | Which calls are its own |
+|---|---|---|
+| Claude Code, Codex, Cline | yes | yes, by the hook and by the session file |
+| Copilot | yes | yes, by the hook, as its documentation says |
+| Gemini CLI, OpenCode | yes | yes, by the session file |
+| Cursor, Kiro, Windsurf | by the name of the tool | no: their documentation names nothing that says it |
+
 A conversation has the name that the agent wrote down for it, or the user gave it. It is a row too (`title`), once for each new
 name. Secrets are taken out of it like of everything else, and so are long random words:
 

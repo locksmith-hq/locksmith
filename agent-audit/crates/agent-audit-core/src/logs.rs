@@ -2,8 +2,9 @@
 //! themselves: nobody has to set anything up. Which agent it is, or in which folder it does that, does not matter here: a
 //! call is known by the shape that the model's API gives it, which agents keep.
 use crate::hooks::{AGENTS, asks};
-use crate::row::{Act, Source};
+use crate::row::{Act, Source, Sub};
 use crate::sqlite;
+use crate::sub::{self, Whose};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -95,8 +96,16 @@ pub struct Found {
 
 #[derive(Debug, PartialEq)]
 pub enum What {
-    Call { tool: String, asks: Vec<String> },
-    Answer { ok: Option<bool>, bytes: u64 },
+    Call {
+        tool: String,
+        asks: Vec<String>,
+        /// The name of the sub-agent that it starts.
+        starts: String,
+    },
+    Answer {
+        ok: Option<bool>,
+        bytes: u64,
+    },
 }
 
 /// The calls that one file told of. That Cursor gives a call no id and no time, that a session of Codex can begin with a
@@ -108,6 +117,12 @@ pub struct Log {
     known: bool,
     /// The conversations that others were begun from, for a helper of the agent.
     parents: HashMap<String, String>,
+    /// The sub-agent whose work this is, or nothing for the agent itself.
+    sub: Sub,
+    /// The same by conversation, where one file has many of them.
+    subs: HashMap<String, Sub>,
+    /// The name of the folder that the file is in.
+    folder: String,
     /// What is older was in another recording.
     since: u64,
     source: Source,
@@ -162,6 +177,9 @@ impl Log {
             session: session.into(),
             known: false,
             parents: HashMap::new(),
+            sub: Sub::default(),
+            subs: HashMap::new(),
+            folder: String::new(),
             since,
             source,
             said: HashSet::new(),
@@ -178,6 +196,11 @@ impl Log {
             earlier: None,
             names: HashMap::new(),
         }
+    }
+
+    /// The file is in a folder with this name. Gemini CLI calls it after the conversation that a sub-agent was started from.
+    pub fn is_in(&mut self, folder: &str) {
+        folder.clone_into(&mut self.folder);
     }
 
     /// The program ran before the recorder did, from this moment on: what it was in the middle of is told too.
@@ -403,7 +426,12 @@ impl Log {
             out.push((
                 t,
                 match f.what {
-                    What::Call { tool, asks } => {
+                    What::Call { tool, asks, starts } => {
+                        let sub = self.subs.get(&session).unwrap_or(&self.sub);
+                        let sub = Sub {
+                            starts,
+                            ..sub.clone()
+                        };
                         self.tools.push((id.clone(), tool.clone(), session.clone()));
                         Act::Call {
                             agent,
@@ -412,6 +440,7 @@ impl Log {
                             tool,
                             asks,
                             source,
+                            sub,
                         }
                     }
                     What::Answer { ok, bytes } => {
@@ -470,13 +499,14 @@ impl Log {
                 None => whole.take(),
             };
             let Some(v) = v else { continue };
+            let of = self.whose(&v);
             if self.copy(&v) {
                 continue;
             }
             // Copilot has it inside, when a session begins or goes on.
             let begins = matches!(v["type"].as_str(), Some("session.start" | "session.resume"));
             let inside = v.get("data").filter(|_| begins).and_then(named);
-            if let Some(id) = named(&v).or(inside) {
+            if let Some(id) = of.as_deref().or(named(&v)).or(inside) {
                 self.is_of(id);
             }
             if !self.helper {
@@ -491,6 +521,26 @@ impl Log {
         }
         out.extend(self.caught_up());
         out
+    }
+
+    /// Notes whose work it is, as this line says it. Gives the conversation that a sub-agent was started from, where its file
+    /// has another id of its own.
+    fn whose(&mut self, v: &Value) -> Option<String> {
+        match sub::of_line(v)? {
+            Whose::Main => self.sub = Sub::default(),
+            // What comes after the first line of Codex can be copied from the one that started it.
+            Whose::Sub { .. } if self.copied.is_some() => {}
+            Whose::Sub { sub, of } => {
+                // "chats" is where Gemini CLI has all of them: then nothing says who started this one.
+                let own = named(v) == Some(&sub.id) && self.folder != "chats";
+                let of = of.or_else(|| (own && is_id(&self.folder)).then(|| self.folder.clone()));
+                // Its turns and its name are not those of the conversation.
+                self.helper |= of.is_some();
+                self.sub = sub;
+                return of;
+            }
+        }
+        None
     }
 
     /// Whether the agent works on a message or waits for one, for a recording that goes on from here.
@@ -607,6 +657,7 @@ impl Log {
         }
         if let Some(columns) = sqlite::columns(&mut db, wal.as_mut(), "session") {
             let at = |name| columns.iter().position(|c| c == name);
+            let (parent, kind) = (at("parent_id"), at("agent"));
             if let (Some(id), Some(title)) = (at("id"), at("title")) {
                 let mut left = NEWEST;
                 sqlite::newest(&mut db, wal.as_mut(), "session", |row| {
@@ -614,6 +665,18 @@ impl Log {
                         (row.get(id), row.get(title))
                     {
                         self.called(id, title, true);
+                        let text = |at: Option<usize>| match row.get(at?) {
+                            Some(sqlite::Value::Text(s)) if is_id(s) => Some(s.clone()),
+                            _ => None,
+                        };
+                        if text(parent).is_some() {
+                            let sub = Sub {
+                                id: id.clone(),
+                                kind: text(kind).unwrap_or_default(),
+                                ..Sub::default()
+                            };
+                            self.subs.insert(id.clone(), sub);
+                        }
                     }
                     left -= 1;
                     left > 0

@@ -147,6 +147,16 @@ test("the panel goes from one response to the entire session and back", async ()
   expect(region("Recording findings").getAllByRole("listitem")).toHaveLength(2);
 });
 
+test("the panel says how long the response took, as the conversation does, and not that of a session", async () => {
+  const talk = await open();
+  const response = talk.getAllByRole("article")[0]!;
+  const took = /(\d+[hms] ?)+/.exec(within(response).getByText(/^(\d+[hms] ?)+$/).textContent!)![0];
+  await userEvent.click(within(response).getByRole("button", { name: "Open the activity of this response" }));
+  expect(panel().getByText(/^Response time/)).toHaveTextContent(`Response time ${took}`);
+  await userEvent.click(panel().getByRole("radio", { name: "Entire session" }));
+  expect(panel().queryByText(/^Response time/)).toBeNull();
+});
+
 test("an icon opens the panel with only what it counts", async () => {
   const talk = await open();
   const icon = (at: number, name: string) => within(talk.getAllByRole("article")[at]!).getByRole("button", { name });
@@ -299,4 +309,23 @@ test("a command whose end is not known runs only while the recording goes on", (
   rerender(both(false));
   expect(screen.getByRole("listitem")).toHaveTextContent(/–$/);
   expect(screen.getByRole("region", { name: "Selected item" })).toHaveTextContent("DurationUnknown");
+});
+
+test("a response counts its sub-agents, and each thing that one did has its name", async () => {
+  const talk = await open();
+  const icon = talk.getByRole("button", { name: "2 sub-agents" });
+  await userEvent.hover(icon);
+  const card = await screen.findByRole("tooltip");
+  expect(card).toHaveTextContent(/Explore 1.*2 secrets accessed.*Explore 2/);
+  await userEvent.click(icon);
+  const lines = within(await panel().findByRole("list", { name: "What the agent did" }));
+  expect(lines.getByText("Started 2 sub-agents")).toBeInTheDocument();
+  expect(lines.getAllByText("Explore 1").length).toBeGreaterThan(0);
+  expect(lines.queryByText("Read payments.ts")).toBeNull();
+  // The findings, and the box of one that is picked.
+  const row = region("Accessed locally").getAllByText("Explore 1")[0]!.closest("li")!;
+  await userEvent.click(row);
+  expect(facts()).toHaveTextContent("Sub-agentExplore 1");
+  await userEvent.click(panel().getByRole("radio", { name: "Execution timeline" }));
+  expect(within(panel().getByRole("list", { name: "Commands by time" })).getAllByText("Explore 2")).toHaveLength(3);
 });

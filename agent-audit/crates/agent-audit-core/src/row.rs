@@ -16,6 +16,28 @@ pub struct Row {
     pub act: Act,
 }
 
+/// The sub-agent that made a call, and the one that the call starts. Ids and names only: what one was told to do is not
+/// here, because a call can go to the server.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sub {
+    /// The agent's own id for it. Empty for a call of the agent itself.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    /// What the agent calls it, mostly its kind.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    /// What the one is called that this call starts.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub starts: String,
+}
+
+impl Sub {
+    pub(crate) fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// How the recorder knows of a tool call. A hook has to be set up. The other two need nothing from the user or the agent.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
@@ -280,6 +302,8 @@ pub enum Act {
         asks: Vec<String>,
         #[serde(default, skip_serializing_if = "Source::is_hook")]
         source: Source,
+        #[serde(default, skip_serializing_if = "Sub::is_none")]
+        sub: Sub,
     },
     /// The tool answered. `ok` is `None` when the agent does not say.
     Answer {

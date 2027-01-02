@@ -120,6 +120,27 @@ test("the same way to a secret in two recordings is one case, which opens to eve
   expect(go).toHaveBeenCalledWith("recordings/c1");
 });
 
+test("the same way is one case whichever sub-agents went it, as their ids are new in every recording", async () => {
+  recorded = ["c1", "c2"].map((id, i) => ({ id, agent: "Codex", secrets: [did("read", ENV, NOW - i * 1000)] }));
+  const by = (sub: string) => [
+    {
+      pid: 1,
+      do: "call",
+      phase: "asked",
+      tool: "Bash",
+      id: sub,
+      asks: ["python3 send.py"],
+      sub: { id: sub, kind: "a" },
+    },
+    ...sends("paste.example"),
+  ];
+  // Two of them in the first recording.
+  lines = { c1: [...by("x1"), ...by("x2")], c2: by("y1") };
+  const list = await section();
+  expect(list.getAllByRole("listitem")).toHaveLength(1);
+  expect(list.getByRole("listitem")).toHaveTextContent("2 recordings, last");
+});
+
 test("another secret of the same file is not of this finding, and nothing shows when nothing is left", async () => {
   recorded = [{ id: "c1", agent: "Codex", secrets: [did("read", ENV, NOW)] }];
   lines = { c1: sends("paste.example", "OTHER") };

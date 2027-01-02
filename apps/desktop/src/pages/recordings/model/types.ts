@@ -6,6 +6,8 @@ import type { Source } from "./under";
 // `agent-audit/crates/agent-audit-core/src/row.rs`; a kind this file does not know is left out, never an error.
 
 /** One line of a recording. */
+import type { SubAgent } from "./sub-agents";
+
 export interface Row {
   /** Nanoseconds since 1970, UTC. */
   t: number;
@@ -98,6 +100,10 @@ export interface Command {
   failed?: string;
   /** The conversation of the tool call it belongs to, by the agent's own id. */
   conversation?: string;
+  /** The sub-agent that made that call. None when the agent itself did, or when nobody says. */
+  sub?: SubAgent;
+  /** The call started a sub-agent: what that one is called, and empty where it has no name. */
+  starts?: string;
   deeds: Deed[];
   /** Files of the system and of installed packages it read. */
   routine: number;

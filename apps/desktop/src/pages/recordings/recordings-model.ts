@@ -5,6 +5,7 @@ import { str } from "./model/words";
 
 export * from "./model/words";
 export * from "./model/under";
+export * from "./model/sub-agents";
 export * from "./model/outcomes";
 export * from "./model/types";
 

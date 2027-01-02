@@ -4,15 +4,15 @@ import { memo, useMemo, type MouseEvent } from "react";
 import { Button } from "@locksmith-hq/ui/button";
 import { ClampedText } from "@locksmith-hq/ui/clamped-text";
 import { Spinner } from "@locksmith-hq/ui/spinner";
-import { FilePen, FileText, Globe, KeyRound, Send, Terminal, Wrench } from "lucide-react";
+import { Bot, FilePen, FileText, Globe, KeyRound, Send, Terminal, Wrench } from "lucide-react";
 import { clock } from "../../lib/clock";
 import type { Exchange } from "./exchanges";
 import { figuresOf, shortCount, type FactKind, type Figure } from "./facts";
-import { span } from "./moment-item";
 import { momentsOf } from "./recordings-moments";
 import { readsFrom } from "./recordings-search";
 import { AgentIcon } from "./recordings-table";
 import { TipOn } from "./recordings-tip";
+import { ResponseTime } from "./response-time";
 import { cardOf, type Look } from "./secret-amount";
 import { tracesOf } from "./traces";
 
@@ -25,6 +25,7 @@ const PURPLE = { text: "text-(--agent-text)", weak: "from-(--agent-weak)" };
 const LOOK: Record<FactKind, Look> = {
   sent: { icon: Send, ...RED },
   read: { icon: KeyRound, ...AMBER },
+  subagents: { icon: Bot, ...PURPLE },
   commands: { icon: Terminal, ...PURPLE },
   tools: { icon: Wrench, ...PURPLE },
   files_read: { icon: FileText, ...BLUE },
@@ -96,7 +97,6 @@ const Turn = memo(function Turn({ x, agent, working, on, filter, onOpen }: OfExc
   const openFrom = (e: MouseEvent) => {
     if (!(e.target as Element).closest("button") && getSelection()?.isCollapsed !== false) open();
   };
-  const took = x.until - x.t;
   // For the keyboard and screen readers. Its words stay outside, to be read and selected.
   const plain = "h-auto rounded-sm p-0! hover:bg-transparent";
   return (
@@ -150,7 +150,7 @@ const Turn = memo(function Turn({ x, agent, working, on, filter, onOpen }: OfExc
                 )}
               </div>
               <div className="flex shrink-0 items-baseline gap-3 text-xs text-muted-foreground">
-                {took >= 1 && <span>{span(took)}</span>}
+                <ResponseTime of={x} answering={working} />
                 <Button
                   type="button"
                   variant="ghost"

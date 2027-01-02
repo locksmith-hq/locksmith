@@ -25,6 +25,7 @@ fn call(id: &str, ask: &str) -> Act {
         tool: s("Bash"),
         asks: vec![s(ask)],
         source: crate::Source::Hook,
+        sub: Default::default(),
     }
 }
 fn answer(id: &str) -> Act {
@@ -578,6 +579,7 @@ fn calls_that_the_agent_wrote_down_itself_do_what_calls_of_a_hook_do_and_none_is
             tool,
             asks,
             source: to,
+            sub: Default::default(),
         },
         a => a,
     };
@@ -629,6 +631,7 @@ fn how_a_call_ended_is_taken_from_the_one_who_knows() {
             tool: s("x"),
             asks: vec![s(ask), s("(description)")],
             source,
+            sub: Default::default(),
         };
         r(t, pid, act)
     };

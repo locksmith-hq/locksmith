@@ -123,13 +123,14 @@ export const recordingPage = (id: string, before?: number) =>
 /** The page that last tells of this secret. None when the recording is not on this computer. */
 const pageAbout = ({ id, conversation }: Recording, secret: Named) =>
   call<Lines | null>("plugin:recordings|recording_about", { id, conversation: conversation?.body, secret });
-/** What did this the last time, from the newest of these runs that tells of it. Undefined when none is here. */
-export async function lastTime(named: Named, runs: Recording[]): Promise<Trace[] | undefined> {
+/** What did this the last time, from the newest of these runs that tells of it. Undefined when none is here. `joined`: what
+ * several sub-agents did in the same way is one. */
+export async function lastTime(named: Named, runs: Recording[], joined = false): Promise<Trace[] | undefined> {
   for (const run of runs) {
     const page = await pageAbout(run, named);
     if (!page) continue;
     const { steps } = toldOf([withOlder(undefined, page)], [run]);
-    const traces = tracesOf(steps, agentOf(run));
+    const traces = tracesOf(joined ? steps.map((s) => ({ ...s, sub: undefined })) : steps, agentOf(run));
     const same = traces.filter(
       (t) => !missingIn({ ...NO_SECRETS, secret_others: run.secret_others && [], ...summaryOf(named) }, [t]).length,
     );
@@ -156,14 +157,14 @@ function summaryOf({ kind, what, by }: Named): Partial<Summary> {
 }
 
 /** What agents did with a file in one conversation on this computer, for the page of its finding. `file` as the recorder
- * writes it, whole. */
+ * writes it, whole. Sub-agents are left out: their ids are new in every recording, and the same way is one case. */
 export async function tracesAbout(conversation: string, named: Named[]): Promise<Trace[]> {
   const rows = await recordingsList(undefined, { conversation }, true);
   const runs = runsOf(
     rows,
     partOf(rows.find((r) => r.conversation?.body === conversation || r.id === conversation) ?? rows[0]!),
   );
-  const all = await Promise.all(named.map((n) => lastTime(n, runs)));
+  const all = await Promise.all(named.map((n) => lastTime(n, runs, true)));
   return [...new Map(all.flatMap((t) => t ?? []).map((t) => [t.id, t])).values()];
 }
 /** What was written after a page, or the newest page. */

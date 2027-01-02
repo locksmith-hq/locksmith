@@ -1,4 +1,5 @@
 // Which call a program ran under.
+import type { SubAgent } from "./sub-agents";
 import type { Command, Deed, Row, Story } from "./types";
 import { str, telling } from "./words";
 import { because } from "./outcomes";
@@ -41,6 +42,11 @@ export interface Call {
   bad?: boolean;
   /** The program that called the hook: the agent. Some are started by another program of their package. */
   by?: Command;
+  /** The sub-agent that made it, as this call names it, and then as all of them together do. */
+  by_sub?: SubAgent;
+  sub?: SubAgent;
+  /** It starts a sub-agent: the name of that one. */
+  starts?: string;
   /** What stands for it on the page. */
   command?: Command;
 }
@@ -170,7 +176,7 @@ function names(d: Deed, words: string): boolean {
 }
 
 /** `Map.groupBy`, which the webview of the oldest macOS that the app runs on does not have. */
-function grouped<K, T>(all: T[], key: (x: T) => K): Map<K, T[]> {
+export function grouped<K, T>(all: T[], key: (x: T) => K): Map<K, T[]> {
   const of = new Map<K, T[]>();
   for (const x of all) {
     const had = of.get(key(x));
@@ -259,7 +265,10 @@ export function under(story: Story, calls: Call[], hooks: Set<Command>) {
       c.meanwhile = true;
     }
     told.set(c, call);
-    if (call) c.conversation = call.session;
+    if (call) {
+      c.conversation = call.session;
+      if (call.sub) c.sub = call.sub;
+    }
     return call;
   };
   const gone = new Set<Command>();
@@ -308,6 +317,7 @@ export function under(story: Story, calls: Call[], hooks: Set<Command>) {
       if (asked && !says(c.text, asked) && byId(c) !== call) continue;
       call.command = c;
       c.tool = call.tool;
+      if (call.starts !== undefined) c.starts = call.starts;
       if (call.id) c.call = call.id;
       if (call.until < Infinity) c.until = call.until;
       if (asked && !is(c.text, asked)) c.ran = c.text;
@@ -341,6 +351,8 @@ export function under(story: Story, calls: Call[], hooks: Set<Command>) {
       inside: true,
       ...(call.bad && { failed: "Failed" }),
       conversation: call.session,
+      ...(call.sub && { sub: call.sub }),
+      ...(call.starts !== undefined && { starts: call.starts }),
       parent: call.by ?? agents[0],
       deeds: [],
       routine: 0,

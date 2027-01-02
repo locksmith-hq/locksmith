@@ -2,11 +2,11 @@
 import { here, plain } from "./recordings-model";
 import { beside, commandsIn, nameOf, names, plural } from "./recordings-moments";
 import { lineOf, type SecretLine } from "./recordings-state";
-import { BRIEF, host, type Step } from "./recordings-steps";
+import { BRIEF, host, startsOf, type Step } from "./recordings-steps";
 import type { Trace } from "./traces";
 
 /** The worst first, which is also the order on the page. */
-export type FactKind = "sent" | "read" | "commands" | "tools" | "files_read" | "files_changed" | "hosts";
+export type FactKind = "sent" | "read" | "subagents" | "commands" | "tools" | "files_read" | "files_changed" | "hosts";
 
 export interface Figure {
   kind: FactKind;
@@ -55,6 +55,7 @@ export function stepsWith(kind: FactKind, steps: Step[], traces: Trace[]): Step[
   const about = new Set(traces.filter((t) => isOf(kind, t)).flatMap((t) => t.uses.map((u) => u.step)));
   return steps.filter((s) => {
     if (kind === "sent" || kind === "read") return about.has(s.id);
+    if (kind === "subagents") return !!s.sub || startsOf(s) !== undefined;
     if (kind === "commands") return isMainOf(s);
     if (kind === "tools") return isTool(s);
     if (kind === "hosts") return hostsOf([s]).length > 0;
@@ -78,6 +79,32 @@ const secretsIn = (traces: Trace[]): SecretLine[] =>
     return lineOf(file, { note: plain(what ? `${what}, ${by}` : by), ...(to.length && { to }) });
   });
 
+/** Each sub-agent that did something here, with what it did, and those that were started and told nothing of their work. */
+function subAgentsIn(steps: Step[], traces: Trace[]): SecretLine[] {
+  const all = new Map(steps.flatMap((s) => (s.sub ? [[s.sub.id, s.sub] as const] : [])));
+  const lines = [...all.values()].map(({ id, name }) => {
+    const did = figuresOf(
+      // As its own steps, in which another sub-agent is one that it started.
+      steps.filter((s) => s.sub?.id === id).map(({ sub: _, ...s }) => s),
+      traces.filter((t) => t.sub?.id === id),
+    );
+    return { name: plain(name), folder: "", note: did.map((f) => f.label).join(", ") };
+  });
+  const starts = steps.flatMap((s) => startsOf(s) ?? []);
+  // A sub-agent is known by its work, not by its start. Of the starts beyond those, the ones with another name come first.
+  const known = [...all.values()].map((s) => s.name.replace(/ \d+$/, ""));
+  const rest = starts.filter((name) => {
+    const at = known.indexOf(name || "Sub-agent");
+    if (at >= 0) known.splice(at, 1);
+    return at < 0;
+  });
+  const more = Math.max(0, starts.length - all.size);
+  return [
+    ...lines,
+    ...rest.slice(0, more).map((name) => ({ name: plain(name || "Sub-agent"), folder: "", note: "Started" })),
+  ];
+}
+
 /** What is not zero, in order. */
 export function figuresOf(steps: Step[], traces: Trace[]): Figure[] {
   const [sent, read] = [traces.filter((t) => isOf("sent", t)), traces.filter((t) => isOf("read", t))];
@@ -85,6 +112,7 @@ export function figuresOf(steps: Step[], traces: Trace[]): Figure[] {
   const [seen, changed, hosts] = [filesIn(steps, "read"), filesIn(steps, "file"), hostsOf(steps)];
   const sure = sent.every((t) => t.outcome === "sent");
   const commands = main.reduce((n, s) => n + (s.times ?? 1), 0);
+  const subs = subAgentsIn(steps, traces);
   const all: Figure[] = [
     {
       kind: "sent",
@@ -98,6 +126,7 @@ export function figuresOf(steps: Step[], traces: Trace[]): Figure[] {
       label: `${plural(each(read.map((t) => t.key)).length, "secret")} accessed`,
       lines: secretsIn(read),
     },
+    { kind: "subagents", count: subs.length, label: plural(subs.length, "sub-agent"), lines: subs },
     {
       kind: "commands",
       count: commands,

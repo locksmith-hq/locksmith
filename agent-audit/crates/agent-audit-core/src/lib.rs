@@ -33,8 +33,9 @@ pub mod shared;
 pub mod sqlite;
 pub mod store;
 pub mod story;
+mod sub;
 pub mod websocket;
 pub mod windows;
 pub mod wire;
 
-pub use row::{Act, Left, Row, Source};
+pub use row::{Act, Left, Row, Source, Sub};

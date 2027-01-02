@@ -232,6 +232,14 @@ fn guard_filters_resolved_addresses_and_honours_the_exact_allowlist() {
     // Mapped form of an allowlisted address is the same address.
     let r = fixed(vec![sa("[::ffff:127.0.0.1]:3000")]);
     assert!(checked_addrs("x.test", 3000, &[sa("127.0.0.1:3000")], &r).is_ok());
+    // So is its NAT64 form, which an IPv6-only network answers with.
+    let r = fixed(vec![sa("[64:ff9b::10.0.0.12]:443")]);
+    assert!(checked_addrs("x.test", 443, &[sa("10.0.0.12:443")], &r).is_ok());
+    assert!(checked_addrs("x.test", 443, &[], &r).is_err());
+    // A VPN or proxy app on this computer answers with a made-up address: accepted here only.
+    let r = fixed(vec![sa("198.18.0.7:443")]);
+    assert!(checked_addrs("x.test", 443, &[], &r).is_ok());
+    assert!(!address_allowed(ip("198.18.0.7"), false));
     // Metadata: refused even when allowlisted, in either family.
     for m in [
         "169.254.169.254:80",

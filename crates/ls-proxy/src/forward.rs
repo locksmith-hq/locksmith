@@ -6,7 +6,9 @@
 
 mod addresses;
 
-pub use addresses::{address_allowed, destination, is_metadata, is_private, is_tunnel};
+pub use addresses::{
+    address_allowed, destination, is_benchmarking, is_metadata, is_private, is_tunnel,
+};
 
 use crate::{Authority, RefUpdate, Route, policy};
 use base64::Engine;
@@ -610,7 +612,8 @@ fn system_resolve(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
 }
 
 /// Resolve `host` once and keep the addresses the relays may reach: public ones, plus private
-/// ones listed exactly in `allow`; metadata never. Fails when nothing is left.
+/// ones listed exactly in `allow` and the made-up ones of a local VPN or proxy app
+/// ([`is_benchmarking`]); metadata never. Fails when nothing is left.
 pub fn checked_addrs(
     host: &str,
     port: u16,
@@ -620,13 +623,14 @@ pub fn checked_addrs(
     let ok: Vec<SocketAddr> = resolve(host, port)?
         .into_iter()
         .filter(|a| {
-            let ip = a.ip().to_canonical();
+            let ip = destination(a.ip());
             !is_metadata(ip)
                 && !is_tunnel(ip)
                 && (!is_private(ip)
+                    || is_benchmarking(ip)
                     || allow
                         .iter()
-                        .any(|x| x.ip().to_canonical() == ip && x.port() == a.port()))
+                        .any(|x| destination(x.ip()) == ip && x.port() == a.port()))
         })
         .collect();
     if ok.is_empty() {

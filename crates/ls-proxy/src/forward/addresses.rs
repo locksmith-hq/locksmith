@@ -41,6 +41,13 @@ pub fn is_metadata(ip: IpAddr) -> bool {
     }
 }
 
+/// The benchmarking range `198.18.0.0/15`. VPN and proxy apps on a person's computer answer every
+/// name with a made-up address in it and carry the connection to the real host, so the relay on
+/// that computer accepts it; a server never does.
+pub fn is_benchmarking(ip: IpAddr) -> bool {
+    matches!(destination(ip), IpAddr::V4(v) if v.octets()[0] == 198 && v.octets()[1] & 0xfe == 18)
+}
+
 /// Not a public internet address. IPv4: loopback, RFC 1918, link-local, carrier-grade NAT,
 /// "this network", multicast, and the reserved, documentation and benchmarking ranges. IPv6: everything
 /// outside global unicast (`2000::/3`), and the special ranges inside it. An IPv4-mapped or NAT64
@@ -57,7 +64,7 @@ pub fn is_private(ip: IpAddr) -> bool {
                 || a >= 224
                 || (a == 100 && b & 0xc0 == 64)
                 || (a == 192 && b == 0 && c == 0)
-                || (a == 198 && b & 0xfe == 18)
+                || is_benchmarking(ip)
         }
         IpAddr::V6(v) => {
             let s = v.segments();

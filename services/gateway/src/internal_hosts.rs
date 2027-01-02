@@ -326,6 +326,14 @@ mod tests {
             assert!(!named.permits(Some("git.corp"), ip(never)), "{never}");
         }
         assert!(named.permits(Some("git.corp"), ip("64:ff9b::10.0.0.5")));
+        // A reserved range is reached through a listed name.
+        for reserved in ["198.18.0.5", "240.0.0.5"] {
+            assert!(named.permits(Some("git.corp"), ip(reserved)), "{reserved}");
+            assert!(
+                !named.permits(Some("other.corp"), ip(reserved)),
+                "{reserved}"
+            );
+        }
         assert!(hosts("10.0.0.0/8").permits(None, ip("64:ff9b::10.0.0.5")));
         // A public address is never "internal": it needs no entry and gets none.
         assert!(!hosts("*.example.com").permits(Some("api.example.com"), ip("93.184.216.34")));

@@ -59,7 +59,8 @@ pub struct Left {
     pub line: u32,
 }
 
-/// What happened. Program output and the text of a prompt are never here, only the name an agent gives a conversation. What files and connections held is only in
+/// What happened. Program output is never here. Of a conversation there is its name, how each
+/// prompt begins and the last answer. What files and connections held is only in
 /// [`Act::Content`], without its secrets.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
@@ -291,11 +292,22 @@ pub enum Act {
         #[serde(default, skip_serializing_if = "Source::is_hook")]
         source: Source,
     },
-    /// The person wrote to the agent. Only the length is kept.
+    /// The person wrote to the agent: how long it is and how it begins. The words stay on this computer ([`Act::words`]).
     Prompt {
         agent: String,
         session: String,
         chars: u64,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        text: String,
+        /// The agent's own program wrote it, such as to say that something in the background is done.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        automatic: bool,
+    },
+    /// What the agent answered at the end. The words stay on this computer ([`Act::words`]).
+    Reply {
+        agent: String,
+        session: String,
+        text: String,
     },
     /// The agent began to work on what the person asked, or is done with it and waits for the person. Only from agents that
     /// write that down.
@@ -317,6 +329,14 @@ pub enum Act {
 }
 
 impl Act {
+    /// What the person and the agent wrote to each other, which no server gets.
+    pub fn words(&self) -> Option<&str> {
+        match self {
+            Act::Prompt { text, .. } | Act::Reply { text, .. } if !text.is_empty() => Some(text),
+            _ => None,
+        }
+    }
+
     /// The file a row is about.
     pub fn path(&self) -> Option<&str> {
         match self {

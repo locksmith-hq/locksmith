@@ -312,7 +312,9 @@ impl Reading<'_> {
                 )?;
                 // What it still waited for was given up.
                 self.forget()?;
+                self.turned(t, true)?;
             }
+            "reply" => self.turned(t, false)?,
             "turn" => {
                 let newer = self.run(
                     "UPDATE part SET told = ?1, turn = ?2 WHERE id = ?3 AND (told IS NULL OR told <= ?1)",
@@ -339,6 +341,16 @@ impl Reading<'_> {
             }
             _ => {}
         }
+        Ok(())
+    }
+
+    /// An agent of `BUSY` does not say when it begins and is done, but its first and last words of a turn do.
+    fn turned(&self, t: u64, open: bool) -> rusqlite::Result<()> {
+        self.run(
+            "UPDATE part SET told = ?1, turn = ?2 WHERE id = ?3 AND (told IS NULL OR told <= ?1)
+                AND EXISTS (SELECT 1 FROM recording WHERE id = ?4 AND agent = ?5)",
+            params![t, open, self.part, self.id, BUSY],
+        )?;
         Ok(())
     }
 

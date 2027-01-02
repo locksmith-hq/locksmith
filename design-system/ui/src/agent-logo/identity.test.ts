@@ -8,6 +8,7 @@ test("agentLogoFor: matches the product family, not the exact name", () => {
   assert.equal(agentLogoFor("Cursor 2"), "cursor");
   assert.equal(agentLogoFor("codex-mcp-client"), "openai");
   assert.equal(agentLogoFor("Visual Studio Code"), "copilot");
+  assert.equal(agentLogoFor("Antigravity"), "antigravity");
   assert.equal(agentLogoFor("ci-deploy", undefined, ""), null);
 });
 

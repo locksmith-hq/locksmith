@@ -261,6 +261,27 @@ fn an_agent_works_until_it_says_it_is_done_or_its_tools_answered() {
 }
 
 #[test]
+fn an_app_that_is_busy_by_itself_works_only_from_a_question_to_its_answer() {
+    let f = Fake::new();
+    let now = |rows: &[Value]| {
+        f.write(A, rows);
+        f.ask("working", json!({}))[0]["working"].clone()
+    };
+    let says = |t: u64, what: &str| json!({ "t": T + t, "do": what, "agent": "antigravity", "session": "a", "id": "1", "tool": "x" });
+    let itself = |t: u64| json!({ "t": T + t, "do": "connect", "pid": 9, "host": "a.test" });
+    assert_eq!(now(&[begun("Antigravity", "/p"), itself(1)]), false);
+    assert_eq!(now(&[says(2, "session"), says(2, "prompt")]), true);
+    assert_eq!(now(&[says(3, "call"), says(4, "answer")]), true);
+    assert_eq!(now(&[says(5, "reply"), itself(6)]), false);
+    // What is told late changes nothing.
+    assert_eq!(now(&[says(2, "prompt")]), false);
+    assert_eq!(now(&[says(7, "prompt")]), true);
+    // Of others, that they do something is all there is to go by.
+    f.write(B, &[begun("Cursor", "/p"), says(8, "reply")]);
+    assert_eq!(f.ask("working", json!({}))[0]["working"], Value::Null);
+}
+
+#[test]
 fn an_agent_that_was_opened_and_left_alone_says_that_nobody_wrote_to_it() {
     let f = Fake::new();
     f.write(A, &[begun("Codex", "/p")]);

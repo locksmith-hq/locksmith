@@ -44,6 +44,16 @@ const exchanges = (...rows: object[]) => {
 const commands = (x: { steps: { kind: string; what: string }[] }) =>
   x.steps.filter((s) => s.kind === "run").map((s) => s.what);
 
+test("the tags of a message from a project are not shown as the prompt", () => {
+  const [one, two] = exchanges(
+    says(2, "prompt", '<relay from="coordinator" session="s">\n  The messages…', { chars: 900 }),
+    says(5, "reply", "Done."),
+    says(10, "prompt", "What is <relay>?"),
+  );
+  expect(one!.prompt).toEqual({ t: 2, text: "", chars: 900 });
+  expect(two!.prompt!.text).toBe("What is <relay>?");
+});
+
 test("each prompt has the response to it, and what the agent did in between", () => {
   const all = exchanges(
     says(2, "prompt", "Build it"),

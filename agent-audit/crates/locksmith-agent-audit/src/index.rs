@@ -38,6 +38,10 @@ const MOST_COMMAND: usize = 1_000;
 /// every question. Every time zone's day begins at a multiple of it.
 const QUARTER: u64 = 15 * 60 * 1_000_000_000;
 
+/// Its app reads, saves and connects all the time, also while nobody asks it anything, so that it does something does not
+/// say that it works. It tells what it is asked and what it answers.
+pub const BUSY: &str = "Antigravity";
+
 /// `recording.now`: the part that the next lines are of. A part is what a recording has of one conversation.
 /// `part.changed`: the `state.revision` with which something last changed that the part's row says. `state.made` tells this
 /// database from another one, whose revisions say nothing here.

@@ -1,5 +1,17 @@
 [
   {
+    "file": "antigravity-color.svg",
+    "icon": "lobe:antigravity-color",
+    "name": "Antigravity",
+    "kind": "colour",
+    "source": "@lobehub/icons-static-svg@1.107.0",
+    "author": "LobeHub",
+    "licence": "MIT",
+    "url": "https://github.com/lobehub/lobe-icons",
+    "trademark": true,
+    "markUrl": "https://antigravity.google/"
+  },
+  {
     "file": "claude-icon.svg",
     "icon": "logos:claude-icon",
     "name": "Claude",

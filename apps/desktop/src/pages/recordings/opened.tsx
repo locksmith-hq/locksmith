@@ -29,7 +29,7 @@ import { Loader } from "@locksmith-hq/ui/loader";
 import { Button } from "@locksmith-hq/ui/button";
 import { Appears } from "./moving";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
-import { FilePen, FileText, KeyRound, Radio, Terminal, Waypoints } from "lucide-react";
+import { ArrowDown, FilePen, FileText, KeyRound, Radio, Terminal, Waypoints } from "lucide-react";
 import { Fact, MomentItem } from "./moment-item";
 import { Sites } from "./recordings-sites";
 import { Timeline } from "@locksmith-hq/ui/timeline";
@@ -41,6 +41,8 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locks
 
 /** Moments drawn before a button: an agent can do thousands of things. */
 const MOMENTS = 100;
+/** A line that crosses a very wide window is hard to follow. */
+export const WIDE = "mx-auto w-full max-w-6xl";
 
 interface Opened {
   runs: Recording[];
@@ -84,7 +86,6 @@ export function Detail({
   go: (page: string) => void;
 }) {
   const page = useRef<HTMLDivElement>(null);
-  useHold(page, "li");
   const [memory] = useState(() => openedBefore());
   const [got, setGot] = useState(() => stillGood(memory.get(listed.key), listed));
   /** The same, for what goes on while it is drawn. */
@@ -201,6 +202,8 @@ export function Detail({
   /** The search for which everything was asked for. Another one shows only what matches again. */
   const [every, setEvery] = useState<string>();
   const only = !!key && every !== key;
+  // A conversation goes on at its end. What a search found has the newest on top.
+  const { away, back } = useHold(page, "li", !only);
   const moments = useMemo(() => {
     if (!only) return momentsOf(steps).reverse();
     const hits = new Set(matching(steps, JSON.parse(key) as Looking));
@@ -225,7 +228,7 @@ export function Detail({
     useMemo(() => [...traces, ...missing.map((m) => bare(m, agent))], [traces, missing, agent]),
     home,
   );
-  const exchanges = useMemo(() => exchangesOf(story.talk, steps).reverse(), [story, steps]);
+  const exchanges = useMemo(() => exchangesOf(story.talk, steps), [story, steps]);
   const [opened, setOpened] = useState<{ id?: string; scope: Scope; filter?: FactKind }>();
   // The list knows of all of them, and not only of those in what is loaded.
   const places = useMemo(() => {
@@ -259,6 +262,17 @@ export function Detail({
       Show everything
     </Button>
   );
+  /** Where what came before is asked for: above a conversation, below what a search found. */
+  const earlier = (
+    <>
+      {failed && <Failed error={failed} />}
+      {(all.length > most || older) && (
+        <div className={only ? "" : "mb-8"}>
+          <OlderActions loading={loading} left={older} onClick={more} />
+        </div>
+      )}
+    </>
+  );
   const found = new Set(rows.map((r) => r.id)).size;
   const gone = recording.secret_sent_to.length > 0 || (recording.secret_maybe ?? []).length > 0;
   const ran = recording.commands ?? (older ? 0 : steps.filter((s) => s.kind === "run" && !beside(s)).length);
@@ -270,8 +284,8 @@ export function Detail({
     sites: `${plural(places.total, "site")} reached`,
   };
   return (
-    <div ref={page}>
-      <Appears>
+    <>
+      <Appears className={WIDE}>
         {recording.changed_at && (
           <Alert variant="destructive" className="mb-4">
             <AlertDescription>
@@ -289,7 +303,7 @@ export function Detail({
         )}
         {moments.length > 0 && (
           <div
-            className="mb-7 flex cursor-pointer flex-wrap items-center gap-x-5 gap-y-1 rounded-lg border border-border bg-card px-4 py-2.5 text-sm text-muted-foreground hover:outline-2 hover:outline-(--brand-border) has-[button:focus-visible]:outline-2"
+            className="mb-3 flex cursor-pointer flex-wrap items-center gap-x-5 gap-y-1 rounded-lg border border-border bg-card px-4 py-2.5 text-sm text-muted-foreground hover:outline-2 hover:outline-(--brand-border) has-[button:focus-visible]:outline-2"
             aria-label="Summary"
             role="group"
             onClick={() => setOpened({ id: opened?.id, scope: "session" })}
@@ -316,43 +330,59 @@ export function Detail({
             </span>
           </div>
         )}
-        {only ? (
-          <>
-            <div className="mb-3 flex items-center gap-1.5 text-sm text-muted-foreground">
-              <h2 className="m-0 mr-1.5 text-sm font-semibold text-foreground">Search results</h2>
-              Only what matches {everything}
-            </div>
-            {!none ? (
-              <Timeline key={key} newestFirst aria-label="What the agent did">
-                {moments.slice(0, most).map((m) => (
-                  <MomentItem key={m.id} m={m} short={short} />
-                ))}
-              </Timeline>
-            ) : (
-              <p className="m-0 text-sm" role="status">
-                {loading ? "Looking through older actions…" : "Nothing in the timeline matches."}
-              </p>
-            )}
-          </>
-        ) : exchanges.length ? (
-          <Talked
-            exchanges={exchanges.slice(0, most)}
-            agent={agent}
-            working={stateOf(recording) === "recording"}
-            selected={opened?.scope === "response" ? opened.id : undefined}
-            filter={opened?.filter}
-            onOpen={openOne}
-          />
-        ) : (
-          <EmptyState size="compact" title="Nothing to show">
-            {older
-              ? "The newest part of this recording holds no actions the agent took."
-              : "This recording holds no actions the agent took."}
-          </EmptyState>
-        )}
-        {failed && <Failed error={failed} />}
-        {(all.length > most || older) && <OlderActions loading={loading} left={older} onClick={more} />}
       </Appears>
+      <div className="relative -mx-8 -mb-7 flex min-h-64 flex-1 flex-col">
+        <div data-scrolls className="relative min-h-0 flex-1 overflow-y-auto px-8 pt-3 pb-7">
+          <div ref={page} className={WIDE}>
+            <Appears>
+              {!only && earlier}
+              {only ? (
+                <>
+                  <div className="mb-3 flex items-center gap-1.5 text-sm text-muted-foreground">
+                    <h2 className="m-0 mr-1.5 text-sm font-semibold text-foreground">Search results</h2>
+                    Only what matches {everything}
+                  </div>
+                  {!none ? (
+                    <Timeline key={key} newestFirst aria-label="What the agent did">
+                      {moments.slice(0, most).map((m) => (
+                        <MomentItem key={m.id} m={m} short={short} />
+                      ))}
+                    </Timeline>
+                  ) : (
+                    <p className="m-0 text-sm" role="status">
+                      {loading ? "Looking through older actions…" : "Nothing in the timeline matches."}
+                    </p>
+                  )}
+                </>
+              ) : exchanges.length ? (
+                <Talked
+                  exchanges={exchanges.slice(-most)}
+                  agent={agent}
+                  working={stateOf(recording) === "recording"}
+                  selected={opened?.scope === "response" ? opened.id : undefined}
+                  filter={opened?.filter}
+                  onOpen={openOne}
+                />
+              ) : (
+                <EmptyState size="compact" title="Nothing to show">
+                  {older
+                    ? "The newest part of this recording holds no actions the agent took."
+                    : "This recording holds no actions the agent took."}
+                </EmptyState>
+              )}
+              {only && earlier}
+            </Appears>
+          </div>
+        </div>
+        {away && !only && (
+          <Appears className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center">
+            <Button type="button" size="sm" className="pointer-events-auto shadow-md" onClick={back}>
+              <ArrowDown aria-hidden="true" />
+              Latest
+            </Button>
+          </Appears>
+        )}
+      </div>
       <Panel
         open={!!opened}
         onClose={() => setOpened(undefined)}
@@ -371,7 +401,7 @@ export function Detail({
         go={go}
         older={older ? <OlderActions loading={loading} left onClick={more} /> : undefined}
       />
-    </div>
+    </>
   );
 }
 

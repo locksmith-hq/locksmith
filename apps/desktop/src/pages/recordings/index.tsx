@@ -136,14 +136,14 @@ export function Page({ go }: { go: (page: string) => void }) {
     [found, idle, idles],
   );
   const page = useRef<HTMLDivElement>(null);
-  const { down, up } = useHold(page, "tbody > tr");
+  const { away, back } = useHold(page, "tbody > tr");
   const [pointing, setPointing] = useState(false);
   // What was remembered from the last visit is old: the first answer on this one orders it.
   const list = JSON.stringify([answers, picks.status, picks.secrets, idle, current]);
-  const { rows, waiting, stale, sort } = useOrder(data ?? NONE, list, down || pointing || at.page > 1);
+  const { rows, waiting, stale, sort } = useOrder(data ?? NONE, list, away || pointing || at.page > 1);
   useFlash(page, rows, list);
   const toTop = () => {
-    up();
+    back();
     setPointing(false);
     setAt((had) => ({ ...had, page: 1 }));
   };

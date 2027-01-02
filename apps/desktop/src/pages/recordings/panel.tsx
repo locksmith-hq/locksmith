@@ -6,10 +6,10 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@locksmith-
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@locksmith-hq/ui/sheet";
 import { Timeline } from "@locksmith-hq/ui/timeline";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
-import { ChartNoAxesGantt, ChevronRight, Waypoints } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { clock } from "../../lib/clock";
+import { ActivityGraphs } from "./activity-graphs";
 import { runsOf, allRuns } from "./execution";
-import { ExecutionTimeline } from "./execution-timeline";
 import type { Exchange } from "./exchanges";
 import { figuresOf, stepsWith, type FactKind } from "./facts";
 import { MomentItem } from "./moment-item";
@@ -20,7 +20,6 @@ import { FindingFacts, PartFacts, RunFacts } from "./picked-facts";
 import { FindingsList, useRows, type Row } from "./recording-findings";
 import { home, momentsOf, plural } from "./recordings-moments";
 import type { Step } from "./recordings-steps";
-import { SecretPath } from "./secret-path";
 import { bare, tracesOf, worstFirst, type Named, type Trace } from "./traces";
 
 export type Scope = "response" | "session";
@@ -108,7 +107,7 @@ export function Panel({
   return (
     <Sheet modal={false} open={open} onOpenChange={(to) => !to && onClose()}>
       <SheetContent
-        className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-none data-[side=right]:min-[1000px]:w-[min(920px,64vw)]"
+        className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-none data-[side=right]:min-[1000px]:w-[min(1120px,72vw)]"
         aria-describedby={undefined}
         // Another response is picked while this stays open.
         onInteractOutside={(e) => e.preventDefault()}
@@ -188,9 +187,6 @@ function Body({
   const others = useMemo(() => connectionsOf(steps, traces, agent), [steps, traces, agent]);
   // What is known only by name has no way to draw.
   const routes = useMemo(() => rows.filter((r) => r.trace.uses.length > 0), [rows]);
-  const [graph, setGraph] = useState<"path" | "time">();
-  const path = routes.length > 0 || others.length > 0;
-  const shown = graph ?? (routes.length > 0 || !runs.length ? "path" : "time");
   const [picked, setPicked] = useState<Picked>();
 
   const pickRow = (row: Row) => {
@@ -255,37 +251,14 @@ function Body({
         )}
         {far && older}
       </section>
-      {(path || runs.length > 0) && (
-        <section className="grid grid-cols-1 gap-2" aria-label="Activity">
-          <div className="flex flex-wrap items-center gap-3">
-            <h3 className="m-0 text-base font-semibold">Activity</h3>
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              spacing={0}
-              aria-label="Graph"
-              value={shown}
-              onValueChange={(to) => to && setGraph(to as "path" | "time")}
-            >
-              <ToggleGroupItem value="path" disabled={!path}>
-                <Waypoints aria-hidden="true" />
-                Secret path
-              </ToggleGroupItem>
-              <ToggleGroupItem value="time" disabled={!runs.length}>
-                <ChartNoAxesGantt aria-hidden="true" />
-                Execution timeline
-              </ToggleGroupItem>
-            </ToggleGroup>
-          </div>
-          {shown === "path" ? (
-            <SecretPath routes={routes} others={others} picked={picked} onPick={pickPart} />
-          ) : (
-            <ExecutionTimeline runs={runs} rows={rows} working={working} picked={picked} onPick={setPicked} />
-          )}
-        </section>
+      {(routes.length > 0 || others.length > 0 || runs.length > 0) && (
+        <ActivityGraphs
+          title={session ? "Session activity" : "Response activity"}
+          {...{ routes, others, runs, rows, working, picked, facts }}
+          onPart={pickPart}
+          onRun={setPicked}
+        />
       )}
-      {facts}
       <Commands
         key={only ?? ""}
         steps={only ? stepsWith(only, steps, traces) : steps}

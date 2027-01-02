@@ -1,5 +1,5 @@
 // A recording as a conversation: the user's prompts at the right, the agent's responses at the left, each with what the
-// agent did for it as icons. A click anywhere on one opens its activity in the side panel.
+// agent did for it as icons. A click anywhere on a response opens its activity in the side panel.
 import { memo, useMemo, type MouseEvent } from "react";
 import { Button } from "@locksmith-hq/ui/button";
 import { ClampedText } from "@locksmith-hq/ui/clamped-text";
@@ -103,10 +103,7 @@ const Turn = memo(function Turn({ x, agent, working, on, filter, onOpen }: OfExc
   return (
     <li className="grid grid-cols-1 gap-3">
       {x.prompt && (
-        <div
-          className={`ml-auto max-w-[80%] min-w-0 rounded-2xl rounded-br-sm bg-(--brand-weak) px-4 py-2.5 ${PICKABLE}`}
-          onClick={openFrom}
-        >
+        <div className="ml-auto max-w-[80%] min-w-0 rounded-2xl rounded-br-sm bg-(--brand-weak) px-4 py-2.5">
           <div className="text-sm">
             {x.prompt.text ? (
               <ClampedText lines={6} dir={readsFrom(x.prompt.text)} className="whitespace-pre-wrap text-foreground">
@@ -118,17 +115,12 @@ const Turn = memo(function Turn({ x, agent, working, on, filter, onOpen }: OfExc
               </span>
             )}
           </div>
-          <div className="mt-1 flex justify-end">
-            <Button
-              type="button"
-              variant="ghost"
-              className={`${plain} font-mono text-[11px] font-normal text-muted-foreground`}
-              aria-label="Open the activity of this prompt"
-              onClick={open}
-            >
-              <time dateTime={new Date(x.prompt.t * 1000).toISOString()}>{clock(x.prompt.t * 1000)}</time>
-            </Button>
-          </div>
+          <time
+            className="mt-1 block text-right font-mono text-[11px] text-muted-foreground"
+            dateTime={new Date(x.prompt.t * 1000).toISOString()}
+          >
+            {clock(x.prompt.t * 1000)}
+          </time>
         </div>
       )}
       <div className="flex min-w-0 items-start gap-3">
@@ -195,7 +187,7 @@ const Turn = memo(function Turn({ x, agent, working, on, filter, onOpen }: OfExc
   );
 });
 
-/** `exchanges`: the newest first. */
+/** `exchanges`: the newest last. */
 export function Conversation({
   exchanges,
   agent,
@@ -219,7 +211,7 @@ export function Conversation({
             key={x.id}
             x={x}
             agent={agent}
-            working={working && i === 0}
+            working={working && i === exchanges.length - 1}
             on={selected === x.id}
             filter={selected === x.id ? filter : undefined}
             onOpen={onOpen}

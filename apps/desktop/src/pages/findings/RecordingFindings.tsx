@@ -9,7 +9,7 @@ import { Spinner } from "@locksmith-hq/ui/spinner";
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { ArrowRight, ChevronRight } from "lucide-react";
 import { short, type useActivity } from "../home/overview";
-import { GroupHead, OUTCOMES } from "../recordings/recording-findings";
+import { Group, OUTCOMES } from "../recordings/recording-findings";
 import { useCases, type Case } from "./cases";
 import { strangeTo } from "./hosts";
 
@@ -136,8 +136,7 @@ export function RecordingFindings({
           const all = every.includes(outcome);
           if (!some.length) return null;
           return (
-            <Fragment key={outcome}>
-              <GroupHead of={outcome} count={some.length} />
+            <Group key={outcome} of={outcome} count={some.length}>
               <ul className="m-0 list-none divide-y p-0">
                 {(all ? some : some.slice(0, FIRST)).map((c) => (
                   <CaseRow key={c.id} of={c} rule={of.rule} file={of.file} go={go} />
@@ -148,7 +147,7 @@ export function RecordingFindings({
                   Show all {some.length}
                 </Button>
               )}
-            </Fragment>
+            </Group>
           );
         })}
         {loading && (

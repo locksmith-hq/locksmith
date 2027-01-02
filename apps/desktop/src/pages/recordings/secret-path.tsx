@@ -1,6 +1,6 @@
 // The Secret path: from the agent over the command and the program to the secret, and where it went from there. React Flow
 // draws it, moves it and zooms it; `path-layout.ts` says where each part stands.
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Handle,
   MarkerType,
@@ -41,7 +41,7 @@ import {
   type Tone,
 } from "./path-layout";
 import type { Picked } from "./picked";
-import { GraphTools } from "./graph-tools";
+import { GraphTools, mostHigh } from "./graph-tools";
 import { AgentIcon } from "./recordings-table";
 
 /** Ways drawn before a button. */
@@ -125,6 +125,8 @@ interface PathProps {
   others: Connection[];
   picked?: Picked;
   onPick: (picked: Picked) => void;
+  /** As high as there is room, and not as high as it needs. */
+  large?: boolean;
 }
 
 export const SecretPath = (p: PathProps) => (
@@ -133,17 +135,20 @@ export const SecretPath = (p: PathProps) => (
   </ReactFlowProvider>
 );
 
-const MOST_HIGH = 460;
-const LEAST_HIGH = 200;
+const LEAST_HIGH = 380;
+/** How much larger than life the large one begins. */
+const CLOSER = 1.4;
 /** All columns beside each other. */
 const ACROSS = COLUMNS.length * (WIDTH + 36) - 36;
 
-function Path({ routes, others, picked, onPick }: PathProps) {
+function Path({ routes, others, picked, onPick, large }: PathProps) {
   const [every, setEvery] = useState(false);
   const [web, setWeb] = useState(false);
   const [over, setOver] = useState<string>();
   const box = useRef<HTMLDivElement>(null);
   const flow = useReactFlow();
+  /** The large one is drawn over the other: their arrowheads have names of their own. */
+  const flowId = useId();
   // What was picked elsewhere is drawn, however far down it stands.
   const drawn = useMemo(
     () => (every ? routes : routes.filter((r, i) => i < SOME || picked?.rows.includes(r.id))),
@@ -208,13 +213,14 @@ function Path({ routes, others, picked, onPick }: PathProps) {
     [lines, isLit, lit],
   );
   const deep = Math.max(0, ...parts.map((p) => p.y + HEIGHT));
-  const height = Math.min(MOST_HIGH, Math.max(LEAST_HIGH, deep + 28));
+  const most = mostHigh();
+  const height = large ? undefined : Math.min(most, Math.max(LEAST_HIGH, deep + 28));
   /** Without a size there is nothing to move along, and the library would divide by zero. */
   const smooth = (duration: number) => (box.current?.offsetWidth ? { duration } : {});
   /** As wide as there is room, from the top: a long graph stays readable. */
   const begin = () => {
     const width = box.current?.clientWidth || ACROSS;
-    const zoom = Math.min(1, (width - 24) / ACROSS);
+    const zoom = Math.min(large ? CLOSER : 1, (width - 24) / ACROSS);
     void flow.setViewport({ x: Math.max(12, (width - ACROSS * zoom) / 2), y: 8, zoom });
   };
   const size = `${parts.length}`;
@@ -229,11 +235,11 @@ function Path({ routes, others, picked, onPick }: PathProps) {
     if (y === undefined) return;
     const { x, y: top, zoom } = flow.getViewport();
     const at = y * zoom + top;
-    if (at < 0 || at + HEIGHT * zoom > height)
-      void flow.setViewport({ x, y: height / 2 - y * zoom, zoom }, smooth(250));
+    const high = box.current?.clientHeight ?? 0;
+    if (at < 0 || at + HEIGHT * zoom > high) void flow.setViewport({ x, y: high / 2 - y * zoom, zoom }, smooth(250));
   }, [id, y, height, flow]);
   return (
-    <div className="grid gap-2">
+    <div className={large ? "flex min-h-0 flex-1 flex-col gap-2" : "grid gap-2"}>
       <GraphTools
         zoomIn={() => void flow.zoomIn(smooth(150))}
         zoomOut={() => void flow.zoomOut(smooth(150))}
@@ -250,10 +256,11 @@ function Path({ routes, others, picked, onPick }: PathProps) {
         ref={box}
         role="group"
         aria-label="Secret path"
-        className="overflow-hidden rounded-lg border border-border"
+        className={`overflow-hidden rounded-lg border border-border ${large ? "min-h-0 flex-1" : ""}`}
         style={{ height }}
       >
         <ReactFlow
+          id={flowId}
           nodes={nodes}
           edges={edges}
           nodeTypes={TYPES}
@@ -264,6 +271,7 @@ function Path({ routes, others, picked, onPick }: PathProps) {
           nodesDraggable={false}
           nodesConnectable={false}
           nodesFocusable={false}
+          disableKeyboardA11y
           edgesFocusable={false}
           elementsSelectable={false}
           zoomOnScroll={false}
@@ -285,7 +293,7 @@ function Path({ routes, others, picked, onPick }: PathProps) {
               </div>
             ))}
           </ViewportPortal>
-          {deep > MOST_HIGH && (
+          {deep > most && (
             <MiniMap
               position="bottom-left"
               pannable

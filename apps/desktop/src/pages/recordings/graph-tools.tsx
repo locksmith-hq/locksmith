@@ -2,6 +2,9 @@ import type { ReactNode } from "react";
 import { Button } from "@locksmith-hq/ui/button";
 import { Maximize, ZoomIn, ZoomOut } from "lucide-react";
 
+/** How high a graph in the side panel can get, in pixels: most of the window. */
+export const mostHigh = () => Math.max(460, Math.round(window.innerHeight * 0.68));
+
 /** What both graphs have above them: what is their own, and the zoom. */
 export const GraphTools = ({
   children,

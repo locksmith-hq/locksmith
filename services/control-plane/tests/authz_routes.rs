@@ -15,7 +15,15 @@ const ROLE_FILES: &[(&str, &str)] = &[
     ("authz.rs", "says what each role holds"),
     (
         "api/members.rs",
-        "changes roles, and compares two users' roles",
+        "compares two users' roles: who may manage whom",
+    ),
+    (
+        "api/members/change.rs",
+        "changes roles, and keeps a workspace's last owner",
+    ),
+    (
+        "api/members/invites.rs",
+        "the role an invite gives decides the permission it asks for",
     ),
     (
         "api/agent_control.rs",
@@ -95,7 +103,12 @@ fn sources() -> BTreeMap<String, String> {
                 .collect();
             (name, code.join("\n"))
         })
-        .filter(|(name, _)| !name.starts_with("authz/") && !name.ends_with("_tests.rs"))
+        .filter(|(name, _)| {
+            let test = name.ends_with("_tests.rs")
+                || name.ends_with("/tests.rs")
+                || name.contains("/tests/");
+            !name.starts_with("authz/") && !test
+        })
         .collect()
 }
 

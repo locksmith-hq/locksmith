@@ -38,25 +38,30 @@ holds.manage (Reserved)
 members.view (Grantable)
   route list_invite_candidates
   route list_invites
-  check api/members.rs 5
+  check api/members.rs 2
+  check api/members/invites.rs 3
 
 members.invite (Grantable)
   includes members.view
   route create_invite
   route revoke_invite
-  check api/members.rs 2
+  check api/members/invites.rs 2
   check hub_connections.rs 1
 
 members.remove (Grantable)
   includes members.view
-  check api/members.rs 2
+  check api/members/change.rs 2
 
 members.roles (Reserved)
   route set_member_role
-  check api/members.rs 6
+  check api/members.rs 1
+  check api/members/change.rs 2
+  check api/members/invites.rs 3
 
 owners.manage (OwnerOnly)
-  check api/members.rs 3
+  check api/members.rs 1
+  check api/members/change.rs 1
+  check api/members/invites.rs 1
   check api/password_reset.rs 2
   check api/sign_in_code.rs 2
 
@@ -85,10 +90,11 @@ agents.view (Grantable)
   check api/agent_approvals.rs 1
   check api/agent_control.rs 2
   check api/agent_profiles.rs 1
-  check api/agents.rs 2
+  check api/agents/grants.rs 2
   check api/grant_batch.rs 1
-  check api/hub_oauth.rs 1
-  check api/mcp_servers.rs 5
+  check api/hub_oauth/manage.rs 1
+  check api/mcp_servers/access_map.rs 4
+  check api/mcp_servers/decide.rs 1
   check hub_approvals.rs 1
   check hub_connections.rs 1
 
@@ -99,11 +105,11 @@ agents.stop (Grantable)
   route set_agent_pause
   route unblock_member_agents
   check api/access_grants.rs 1
-  check api/access_requests.rs 2
+  check api/access_requests/me.rs 2
   check api/agent_control.rs 6
-  check api/agents.rs 2
+  check api/agents/grants.rs 2
   check api/grant_batch.rs 2
-  check api/hub_oauth.rs 1
+  check api/hub_oauth/manage.rs 1
   check api/mcp.rs 2
   check hub_connections.rs 1
 
@@ -115,7 +121,7 @@ agents.manage (Grantable)
   route set_agent_hooks
   route set_agent_sign_in
   check agent_rights.rs 5
-  check api/access_requests.rs 1
+  check api/access_requests/me.rs 1
   check api/agent_hooks.rs 1
   check api/agent_sign_in.rs 1
   check api/mcp_servers.rs 2
@@ -124,7 +130,8 @@ agents.manage (Grantable)
 
 agents.approve (Grantable)
   includes agents.view
-  check api/agent_approvals.rs 2
+  check api/agent_approvals.rs 1
+  check api/agent_approvals/approvers.rs 1
   check hub_approvals.rs 1
 
 agents.grant (Reserved)
@@ -135,7 +142,7 @@ agents.trust (Reserved)
 
 agents.others (Reserved)
   check agent_rights.rs 7
-  check api/agent_approvals.rs 1
+  check api/agent_approvals/approvers.rs 1
   check api/workload_identities.rs 2
 
 service_accounts.manage (Reserved)
@@ -161,9 +168,13 @@ service_accounts.manage (Reserved)
 mcp.rules (Grantable)
   route update_mcp_tool_setting
   field McpServer: header, secret_id, secret_version, template
-  check api/access_requests.rs 1
+  check api/access_requests/me.rs 1
   check api/mcp.rs 1
-  check api/mcp_servers.rs 5
+  check api/mcp_servers.rs 1
+  check api/mcp_servers/checks.rs 1
+  check api/mcp_servers/preview.rs 1
+  check api/mcp_servers/tools.rs 1
+  check api/mcp_servers/update.rs 1
 
 mcp.servers (Reserved)
   includes mcp.rules
@@ -172,10 +183,13 @@ mcp.servers (Reserved)
   route probe_mcp_server
   route set_mcp_server_icon
   route start_mcp_server_oauth_flow
-  check api/access_requests.rs 3
-  check api/mcp_oauth.rs 1
+  check api/access_requests/answering.rs 1
+  check api/access_requests/me.rs 2
+  check api/mcp_oauth/start.rs 1
   check api/mcp_probe.rs 1
-  check api/mcp_servers.rs 6
+  check api/mcp_servers.rs 2
+  check api/mcp_servers/create.rs 1
+  check api/mcp_servers/update.rs 3
   check hub_connections.rs 1
 
 bindings.manage (Reserved)
@@ -197,7 +211,9 @@ connections.manage (Reserved)
   route list_workspace_connections
   route start_workspace_oauth_flow
   check api/integration_oauth.rs 1
-  check api/integrations.rs 9
+  check api/integrations/connection_changes.rs 5
+  check api/integrations/connections.rs 3
+  check api/integrations/credentials.rs 1
   check api/sealed.rs 1
 
 github_app.manage (Reserved)
@@ -240,7 +256,8 @@ audit.view (Grantable)
   check hub_connections.rs 1
 
 projects.all (Reserved)
-  check api/access_requests.rs 2
+  check api/access_requests.rs 1
+  check api/access_requests/answering.rs 1
   check hub_connections.rs 1
   check policy.rs 1
   check secret_changes.rs 1

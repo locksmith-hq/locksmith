@@ -10,8 +10,9 @@
 //!   whatever private address it resolves to.
 //!
 //! The rules that stay whatever the list says:
-//! - cloud metadata addresses (`169.254.169.254`, `fd00:ec2::254`), multicast, broadcast and the
-//!   unspecified address are never reachable;
+//! - cloud metadata addresses (`169.254.169.254`, `fd00:ec2::254`), IPv6 forms that hide an IPv4
+//!   address, multicast,
+//!   broadcast and the unspecified address are never reachable;
 //! - loopback and link-local addresses are reachable only through an entry that is itself a
 //!   loopback or link-local address or network (`127.0.0.1`), never through a host name;
 //! - a network entry must lie inside a private range (RFC 1918, carrier-grade NAT, loopback,
@@ -27,7 +28,7 @@ use std::net::IpAddr;
 use std::str::FromStr;
 
 use ipnet::IpNet;
-use ls_proxy::forward::{is_metadata, is_private};
+use ls_proxy::forward::{destination, is_metadata, is_private, is_tunnel};
 
 pub use crate::config::ENV_INTERNAL_HOSTS;
 
@@ -155,8 +156,10 @@ impl InternalHosts {
     /// Whether the gateway may connect to `ip`, a non-public address, for a URL whose host is
     /// `name` (`None` for an IP literal).
     pub fn permits(&self, name: Option<&str>, ip: IpAddr) -> bool {
-        let ip = ip.to_canonical();
+        // On an IPv6-only network an internal IPv4 host answers with its NAT64 address.
+        let ip = destination(ip);
         let never = is_metadata(ip)
+            || is_tunnel(ip)
             || ip.is_multicast()
             || ip.is_unspecified()
             || matches!(ip, IpAddr::V4(v) if v.is_broadcast() || v.octets()[0] == 0);
@@ -310,6 +313,28 @@ mod tests {
         assert!(!h.permits(None, ip("0.0.0.0")));
         assert!(!h.permits(None, ip("255.255.255.255")));
         assert!(!h.permits(None, ip("::")));
+        let named = hosts("git.corp");
+        for never in [
+            "64:ff9b::169.254.169.254",
+            "64:ff9b::127.0.0.1",
+            "2002:a00:5::1",
+            "::10.0.0.5",
+            "::ffff:0:10.0.0.5",
+            "64:ff9b:1::10.0.0.5",
+            "2001:0:a00:5::1",
+        ] {
+            assert!(!named.permits(Some("git.corp"), ip(never)), "{never}");
+        }
+        assert!(named.permits(Some("git.corp"), ip("64:ff9b::10.0.0.5")));
+        // A reserved range is reached through a listed name.
+        for reserved in ["198.18.0.5", "240.0.0.5"] {
+            assert!(named.permits(Some("git.corp"), ip(reserved)), "{reserved}");
+            assert!(
+                !named.permits(Some("other.corp"), ip(reserved)),
+                "{reserved}"
+            );
+        }
+        assert!(hosts("10.0.0.0/8").permits(None, ip("64:ff9b::10.0.0.5")));
         // A public address is never "internal": it needs no entry and gets none.
         assert!(!hosts("*.example.com").permits(Some("api.example.com"), ip("93.184.216.34")));
     }

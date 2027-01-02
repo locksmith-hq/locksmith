@@ -24,7 +24,6 @@ use ls_envelope::{
 use serde_json::{Value, json};
 use sqlx_core::connection::Connection;
 use sqlx_core::query_as::query_as;
-use sqlx_core::query_scalar::query_scalar;
 use tower::ServiceExt;
 use uuid::Uuid;
 

@@ -368,6 +368,8 @@ impl Reading<'_> {
             "UPDATE part SET asked = asked + 1 WHERE id = ?",
             [self.part],
         )?;
+        // A helper or a command that is done can wake the agent after its answer, without a new prompt.
+        self.turned(t, true)?;
         // Without an id, its moment tells it from the others, and nobody can say when it is answered.
         let (id, waits) = match text("id") {
             "" => (t.to_string(), false),

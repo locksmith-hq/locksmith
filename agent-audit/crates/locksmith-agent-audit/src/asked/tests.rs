@@ -275,7 +275,16 @@ fn an_app_that_is_busy_by_itself_works_only_from_a_question_to_its_answer() {
     assert_eq!(now(&[says(5, "reply"), itself(6)]), false);
     // What is told late changes nothing.
     assert_eq!(now(&[says(2, "prompt")]), false);
-    assert_eq!(now(&[says(7, "prompt")]), true);
+    assert_eq!(now(&[says(3, "call")]), false);
+    // Something woke it: it works until it answers again, also between its calls.
+    let woken = |t: u64, what: &str| {
+        let mut row = says(t, what);
+        row["id"] = "2".into();
+        row
+    };
+    assert_eq!(now(&[woken(7, "call"), woken(8, "answer")]), true);
+    assert_eq!(now(&[says(9, "reply")]), false);
+    assert_eq!(now(&[says(10, "prompt")]), true);
     // Of others, that they do something is all there is to go by.
     f.write(B, &[begun("Cursor", "/p"), says(8, "reply")]);
     assert_eq!(f.ask("working", json!({}))[0]["working"], Value::Null);

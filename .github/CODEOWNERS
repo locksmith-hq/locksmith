@@ -28,6 +28,7 @@
 # not listed: they merge by themselves, guarded by migration-guard and described in the release notes.
 /services/control-plane/src/plans.rs @tomer555
 /services/control-plane/src/app.rs @tomer555
+/services/control-plane/src/app/ @tomer555
 /services/control-plane/src/project_access.rs @tomer555
 /services/control-plane/src/sign_in_policy.rs @tomer555
 /services/control-plane/src/server.rs @tomer555

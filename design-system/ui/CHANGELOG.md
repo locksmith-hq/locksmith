@@ -1,5 +1,30 @@
 # @locksmith-hq/ui
 
+## 1.1.0
+
+### Minor Changes
+
+- 3118f48: AgentLogo draws the mark of Antigravity.
+- 37fba66: Badge has `busy`: a ring turns in place of the tag's hole while something goes on.
+- - fix(agent-audit): show Antigravity as idle when nobody asked it, and prompts without their tags (#1718)
+  - feat(desktop): resizable table columns, and a status column for temporary secrets (#1686)
+  - fix(desktop): recordings tell the agent's own secrets and actions apart (#1620)
+  - feat(desktop): recordings are read from this computer first and move cleanly (#1616)
+  - feat(console): icons and a clearer line for each action of a session (#1604)
+  - fix: tell agents of a deleted workspace to stop, and refuse hidden characters in names (#1563)
+  - fix(design-system): make the sidebar's action buttons 24px targets (#1435)
+  - fix(design-system): keep recovery codes on one line and count users in the role comparison (#1397)
+  - feat(console): use the new design system components on their pages (#1388)
+- 4804ff8: Table has `resizable`: the user changes how wide the columns are by their edges, and the widths are kept.
+- d99b256: Timeline with `newestFirst` slides in an entry that is added on top, and pushes the others down. `useArrivals` does the same for another list.
+- c013f86: Timeline takes `newestFirst`: the rail ends in an arrow up, "Newest first", above the entries of a log.
+
+### Patch Changes
+
+- babefa8: ConfirmDialog wraps a long phrase to type, such as an email, inside its sentence. KeyNameField takes a `placeholder`.
+- f1308aa: RecoveryCodes keeps each code on one line: two columns when they fit, else one. RoleCompare counts users, not people.
+- 30dac48: SidebarMenuAction and SidebarGroupAction are 24px targets (they were 20px), centred where they were.
+
 ## 1.0.0
 
 ### Major Changes

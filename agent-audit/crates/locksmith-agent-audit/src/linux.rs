@@ -564,7 +564,7 @@ fn report(every: bool, agents: &Agents) -> Result<(Tracked, Lost, From), Fail> {
     let table = reports::Table::default();
     let r = reports::Reports::open(every.then(|| agents.clone()), table.clone())?;
     eprintln!(
-        "This kernel cannot be watched, so Agent Audit records what it reports: programs and files, but no connections."
+        "This kernel cannot be watched, so Agent Audit records what it reports: programs, files and connections, but not what is sent."
     );
     let lost = r.lost();
     Ok((

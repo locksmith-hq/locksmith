@@ -2,13 +2,16 @@
 //! without what our kernel part needs. There the process connector tells of each program, and fanotify of each file. What
 //! they tell is written as the events of the kernel part, so everything after this is the same.
 //!
-//! It sees less: no connections, nothing of what is sent, no signals, no change of permissions, and no file that a program only tried to open. A
+//! It sees less: nothing of what is sent or received, nobody who listens, no signals, no change of permissions, and no file that a program only tried to open. A
 //! program that is over within a fraction of a millisecond can be gone before its arguments are read; that is told as a
 //! gap.
 use super::kernel_clock;
 use crate::Fail;
 use agent_audit_core::agents::Agents;
 use agent_audit_core::linux::{HEADER, Kind};
+use aya::Ebpf;
+use aya::maps::{Array, MapData, RingBuf};
+use aya::programs::{CgroupAttachMode, CgroupSockAddr};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{CString, OsStr};
 use std::fs::File;
@@ -84,10 +87,63 @@ struct Change {
     info: Vec<u8>,
 }
 
-/// The kernel's two reports, read by one thread.
+/// The kernel passes each connection by a control group, and lets an administrator look. This is no tracing, so it is there
+/// where that is not.
+struct Connections {
+    ring: RingBuf<MapData>,
+    unseen: Array<MapData, u64>,
+    /// How many of those were counted.
+    said: u64,
+    /// The programs are there as long as this is.
+    _programs: Ebpf,
+}
+
+static CONNECTIONS: &[u8] =
+    aya::include_bytes_aligned!(concat!(env!("OUT_DIR"), "/connections.bpf.o"));
+
+impl Connections {
+    fn open() -> Result<Self, Fail> {
+        let table = std::fs::read_to_string("/proc/self/mounts")?;
+        let group = table.lines().find_map(|l| {
+            let f: Vec<&str> = l.split(' ').collect();
+            (f.get(2) == Some(&"cgroup2")).then(|| f[1].to_owned())
+        });
+        let group = File::open(group.ok_or("there are no control groups")?)?;
+        let mut k = Ebpf::load(CONNECTIONS)?;
+        for name in ["connect4", "connect6", "sendmsg4", "sendmsg6"] {
+            let p: &mut CgroupSockAddr = k.program_mut(name).ok_or(name)?.try_into()?;
+            p.load()?;
+            // It stays beside what others attached: that is how the kernel links one.
+            p.attach(&group, CgroupAttachMode::Single)?;
+        }
+        let missing = || Fail::from("the part for connections is not complete");
+        Ok(Self {
+            ring: RingBuf::try_from(k.take_map("connections").ok_or_else(missing)?)?,
+            unseen: Array::try_from(k.take_map("unseen").ok_or_else(missing)?)?,
+            said: 0,
+            _programs: k,
+        })
+    }
+
+    fn waiting(&mut self) -> Vec<Vec<u8>> {
+        let mut out = vec![];
+        while let Some(e) = self.ring.next() {
+            out.push(e.to_vec());
+        }
+        out
+    }
+
+    fn lost(&mut self) -> u64 {
+        let n = self.unseen.get(&0, 0).unwrap_or(self.said);
+        n - std::mem::replace(&mut self.said, n)
+    }
+}
+
+/// What the kernel reports, read by one thread.
 pub struct Reports {
     processes: OwnedFd,
     files: OwnedFd,
+    connections: Option<Connections>,
     agents: Option<Agents>,
     tracked: Table,
     parents: HashMap<u32, u32>,
@@ -225,6 +281,9 @@ impl Reports {
         let mut r = Self {
             processes,
             files,
+            connections: Connections::open()
+                .inspect_err(|e| eprintln!("Connections are not recorded on this kernel: {e}"))
+                .ok(),
             agents,
             tracked,
             parents: HashMap::new(),
@@ -555,16 +614,28 @@ impl Reports {
         }
     }
 
-    /// One look at both reports. A process is told of before the files it touches, and its end after them. Files are read
+    /// One look at all reports. A process is told of before the files it touches, and its end after them. Files are read
     /// between two looks at processes: who touched one has begun before the second, and who ended before the first has
     /// nothing more in the files that come later. Ends in the second wait for the next look.
     fn look(&mut self, send: Send) {
         let first = self.told();
         let files = self.changes();
+        let connections = self.connections.as_mut().map(Connections::waiting);
         let second = self.told();
         let mut ends = std::mem::take(&mut self.ended);
         ends.extend(self.write_processes(first, send));
         self.ended = self.write_processes(second, send);
+        for mut e in connections.unwrap_or_default() {
+            let pid = word(&e, 28).unwrap_or(0);
+            if let Some(root) = self.root(pid) {
+                set(&mut e, 32, self.parent(pid));
+                set(&mut e, 40, root);
+                send(e.into());
+            }
+        }
+        if let Some(c) = &mut self.connections {
+            self.lost.fetch_add(c.lost(), Ordering::Relaxed);
+        }
         let all = files.len() > MOST;
         self.write_changes(files, send);
         if all {
@@ -583,7 +654,7 @@ impl Reports {
         }
     }
 
-    /// Reads both reports until nobody wants more.
+    /// Reads all reports until nobody wants more.
     pub fn run(mut self, mut send: impl FnMut(Box<[u8]>) -> bool) {
         // Programs are looked at while they run, so this comes before them.
         // SAFETY: sets a number of this thread.
@@ -592,14 +663,20 @@ impl Reports {
         let mut go_on = true;
         while go_on {
             let wait = if self.ended.is_empty() { 1000 } else { 0 };
-            let one = |fd: &OwnedFd| libc::pollfd {
-                fd: fd.as_raw_fd(),
+            let connections = self.connections.as_ref().map(|c| c.ring.as_raw_fd());
+            // One that is less than zero is left out.
+            let all = [
+                self.processes.as_raw_fd(),
+                self.files.as_raw_fd(),
+                connections.unwrap_or(-1),
+            ];
+            let mut all = all.map(|fd| libc::pollfd {
+                fd,
                 events: libc::POLLIN,
                 revents: 0,
-            };
-            let mut both = [one(&self.processes), one(&self.files)];
-            // SAFETY: two valid entries for the time of the call.
-            unsafe { libc::poll(both.as_mut_ptr(), 2, wait) };
+            });
+            // SAFETY: as many valid entries as are said, for the time of the call.
+            unsafe { libc::poll(all.as_mut_ptr(), all.len() as libc::nfds_t, wait) };
             self.look(&mut |e| {
                 go_on &= send(e);
                 go_on
@@ -611,3 +688,7 @@ impl Reports {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "reports/tests.rs"]
+mod tests;

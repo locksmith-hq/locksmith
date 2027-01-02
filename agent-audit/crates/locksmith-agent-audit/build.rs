@@ -12,7 +12,7 @@ fn main() {
         "aarch64" => ("-D__TARGET_ARCH_arm64", "aarch64-linux-gnu"),
         a => panic!("Agent Audit has no Linux build for {a}"),
     };
-    let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR")).join("agent-audit.bpf.o");
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     // The target's own headers, also when they are here only to build for it (Debian's `linux-libc-dev-arm64-cross`).
     let folders = [
         format!("/usr/include/{include}"),
@@ -21,14 +21,18 @@ fn main() {
     let folder = folders
         .iter()
         .find(|d| PathBuf::from(d).join("asm").exists());
-    let status = Command::new(env::var("CLANG").unwrap_or_else(|_| "clang".into()))
-        .args([
-            "-O2", "-g", "-mcpu=v3", "-target", "bpf", define, "-Wall", "-Werror",
-        ])
-        .args(folder.map(|d| format!("-I{d}")))
-        .args(["-c", "bpf/agent-audit.bpf.c", "-o"])
-        .arg(&out)
-        .status()
-        .expect("clang is needed to build Agent Audit for Linux (apt install clang libbpf-dev)");
-    assert!(status.success(), "the kernel part does not compile");
+    for part in ["agent-audit", "connections"] {
+        let status = Command::new(env::var("CLANG").unwrap_or_else(|_| "clang".into()))
+            .args([
+                "-O2", "-g", "-mcpu=v3", "-target", "bpf", define, "-Wall", "-Werror",
+            ])
+            .args(folder.iter().map(|d| format!("-I{d}")))
+            .args(["-c", &format!("bpf/{part}.bpf.c"), "-o"])
+            .arg(out.join(format!("{part}.bpf.o")))
+            .status()
+            .expect(
+                "clang is needed to build Agent Audit for Linux (apt install clang libbpf-dev)",
+            );
+        assert!(status.success(), "the kernel part does not compile");
+    }
 }

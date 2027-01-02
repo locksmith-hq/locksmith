@@ -8,6 +8,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod antigravity;
+
 pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -41,7 +43,7 @@ fn reply(agent: &str, event: &str) -> &'static str {
     match (agent, event) {
         ("cline", _) => r#"{"cancel":false}"#,
         ("cursor", "beforeSubmitPrompt") => r#"{"continue":true}"#,
-        ("cursor", _) => "{}",
+        ("cursor" | "antigravity", _) => "{}",
         _ => "",
     }
 }
@@ -52,7 +54,15 @@ fn write(place: &Place, agent: &str, event: &str, input: &str) -> Result<(), Fai
         .find(|a| a.0 == agent)
         .ok_or("unknown agent")?
         .0;
-    let acts = hooks::read(agent, event, input);
+    let acts = if agent == "antigravity" {
+        hooks::read(
+            agent,
+            event,
+            &antigravity::with_lines(event, input.to_owned()),
+        )
+    } else {
+        hooks::read(agent, event, input)
+    };
     let session = match acts.first() {
         Some(
             Act::Call { session, .. }
@@ -121,6 +131,7 @@ fn user_file(agent: &str, home: &Path) -> Option<PathBuf> {
         "cursor" => ".cursor/hooks.json",
         "opencode" => ".config/opencode/plugins/locksmith-agent-audit.js",
         "cline" => ".cline/hooks",
+        "antigravity" => ".gemini/config/hooks.json",
         _ => return None,
     }))
 }
@@ -136,6 +147,7 @@ fn project_file(agent: &str, project: &Path) -> Option<PathBuf> {
         "opencode" => ".opencode/plugins/locksmith-agent-audit.js",
         "kiro" => ".kiro/hooks/locksmith-agent-audit.json",
         "windsurf" => ".devin/hooks.v1.json",
+        "antigravity" => ".agents/hooks.json",
         _ => return None,
     }))
 }
@@ -201,8 +213,11 @@ pub fn for_everyone(root: &Path) {
 pub fn for_each_person(program: &Path) {
     use std::os::unix::process::CommandExt;
     for (uid, gid, home) in people() {
-        for (agent, folder) in [("cline", ".cline")] {
-            if !home.join(folder).is_dir() {
+        for (agent, folders) in [
+            ("cline", &[".cline"][..]),
+            ("antigravity", &antigravity::FOLDERS[..]),
+        ] {
+            if !folders.iter().any(|f| home.join(f).is_dir()) {
                 continue;
             }
             let mut c = std::process::Command::new(program);
@@ -359,18 +374,28 @@ fn command(program: &str, agent: &str, event: &str, windows: bool) -> String {
             let program = program.replace('/', "\\");
             format!("cmd /d /c call \"{program}\" hook {agent} {event}")
         }
+        // It hands this to `cmd` itself.
+        (true, "antigravity") => {
+            let program = program.replace('/', "\\");
+            format!("call \"{program}\" hook {agent} {event}")
+        }
         (true, _) => format!("\"{program}\" hook {agent} {event}"),
+    }
+}
+
+/// The agent that someone means: what people type is the name of its command.
+pub(crate) fn meant(agent: &str) -> &str {
+    match agent {
+        "claude" => "claude-code",
+        "gemini" => "gemini-cli",
+        "agy" => "antigravity",
+        a => a,
     }
 }
 
 /// Adds the hook to the agent's settings and leaves everything else in them as it was.
 pub fn install(agent: &str, project: Option<&str>) -> Result<(), Fail> {
-    // What people type is the name of the command.
-    let agent = match agent {
-        "claude" => "claude-code",
-        "gemini" => "gemini-cli",
-        a => a,
-    };
+    let agent = meant(agent);
     let (agent, events) = hooks::AGENTS
         .iter()
         .find(|a| a.0 == agent)
@@ -421,6 +446,10 @@ fn merged(agent: &str, events: &[&str], mut file: Value, program: &str) -> Resul
         Fail::from("the settings have a shape this version does not know, so they were left alone")
     };
     let top = file.as_object_mut().ok_or_else(odd)?;
+    if agent == "antigravity" {
+        antigravity::add(top, events, program, cfg!(windows));
+        return Ok(file);
+    }
     if agent == "kiro" {
         top.entry("version").or_insert(json!("v1"));
         let list = top
@@ -885,6 +914,11 @@ mod tests {
             (
                 "codex",
                 r#"cmd /d /c call "C:\Program Files\Locksmith\locksmith-agent-audit.exe" hook codex E"#
+                    .into(),
+            ),
+            (
+                "antigravity",
+                r#"call "C:\Program Files\Locksmith\locksmith-agent-audit.exe" hook antigravity E"#
                     .into(),
             ),
         ] {

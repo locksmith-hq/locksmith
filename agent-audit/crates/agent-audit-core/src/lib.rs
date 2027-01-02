@@ -8,6 +8,7 @@
 pub mod aead;
 mod again;
 pub mod agents;
+pub mod antigravity;
 pub mod boring;
 pub mod built_in;
 pub mod clean;

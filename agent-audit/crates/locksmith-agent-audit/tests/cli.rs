@@ -155,7 +155,7 @@ fn a_hook_writes_the_call_down_and_never_stops_the_agent() {
 fn hooks_are_listed_and_set_up_for_the_person_or_a_project() {
     let d = tempfile::tempdir().unwrap();
     let list = text(&recorder(d.path()).args(["hooks", "list"]).output().unwrap());
-    assert_eq!(list.lines().count(), 9);
+    assert_eq!(list.lines().count(), 10);
     assert!(
         recorder(d.path())
             .args(["hooks", "install", "codex"])

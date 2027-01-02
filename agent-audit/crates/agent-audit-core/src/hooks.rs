@@ -1,7 +1,8 @@
 //! What an agent says about its own tool calls, through its hooks. Every agent names things its own way; the
-//! names are looked for in all the ways the nine supported agents use, so an agent that changes from one to another
+//! names are looked for in all the ways the supported agents use, so an agent that changes from one to another
 //! keeps working. Only what a call asks for is kept (commands, paths, addresses), never file contents or output.
 //! Of the conversation: how each prompt begins and what the agent answers at the end, without secrets.
+use crate::antigravity;
 use crate::clean::Cleaner;
 use crate::row::{Act, Sub};
 use crate::sub;
@@ -49,6 +50,10 @@ pub const AGENTS: &[(&str, &[&str])] = &[
         "windsurf",
         &["PreToolUse", "PostToolUse", "UserPromptSubmit"],
     ),
+    (
+        antigravity::NAME,
+        &["PreToolUse", "PostToolUse", "PreInvocation", "Stop"],
+    ),
 ];
 
 /// Keys of a tool's input that say what it will act on.
@@ -74,6 +79,21 @@ const ASKS: &[&str] = &[
     "glob",
     "file_pattern",
     "include",
+    // Antigravity.
+    "CommandLine",
+    "Path",
+    "AbsolutePath",
+    "TargetFile",
+    "DirectoryPath",
+    "SearchPath",
+    "SearchDirectory",
+    "ScriptPath",
+    "ImagePaths",
+    "Cwd",
+    "Uri",
+    "Url",
+    "Query",
+    "Pattern",
 ];
 const MOST: usize = 4000;
 /// How much of a prompt is kept, and of an answer.
@@ -140,10 +160,18 @@ const SESSION: [&str; 6] = [
 /// The rows of one hook call. Input that is not understood gives a row that says so, never an error: a recorder must
 /// not stop an agent.
 pub fn read(agent: &str, event: &str, input: &str) -> Vec<Act> {
+    let v: Value = serde_json::from_str(input).unwrap_or(Value::Null);
+    let (event, v) = if agent == antigravity::NAME {
+        match antigravity::hook(event, &v) {
+            Some(said) => said,
+            None => return vec![],
+        }
+    } else {
+        (event, v)
+    };
     let Some(when) = when(event) else {
         return vec![];
     };
-    let v: Value = serde_json::from_str(input).unwrap_or(Value::Null);
     // Cline gives each agent of a conversation an id of its own (`taskId`), and beside it that of the conversation, which
     // its session file has too.
     let root = text(&v["sessionContext"], &["rootSessionId"]);
@@ -239,6 +267,8 @@ pub fn read(agent: &str, event: &str, input: &str) -> Vec<Act> {
     );
     let ok = if event.to_ascii_lowercase().contains("failure") {
         Some(false)
+    } else if agent == antigravity::NAME {
+        v["success"].as_bool()
     } else {
         // The first two have an event of its own for a tool that failed. The others say an error, or nothing at all, but
         // take a command that failed for one that worked: how its program ended is in the recording (`Story`).
@@ -813,8 +843,18 @@ mod tests {
     fn every_registered_event_gives_a_row() {
         for (agent, events) in AGENTS {
             for e in *events {
-                let said = r#"{"last_assistant_message":"a","prompt_response":"a","text":"a"}"#;
-                assert_eq!(read(agent, e, said).len(), 1, "{agent} {e}");
+                let said = r#"{"last_assistant_message":"a","prompt_response":"a","text":"a","lastUserInput":"a"}"#;
+                let said = said.replace(
+                    '}',
+                    r#","lastLines":"{\"type\":\"PLANNER_RESPONSE\",\"content\":\"a\"}"}"#,
+                );
+                // One of Antigravity's looks at what came last for the other.
+                let said = if *e == "PreInvocation" {
+                    said.replace("PLANNER_RESPONSE", "USER_INPUT")
+                } else {
+                    said
+                };
+                assert_eq!(read(agent, e, &said).len(), 1, "{agent} {e}");
             }
         }
     }

@@ -8,8 +8,11 @@ use serde_json::json;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-/// One that was killed is back within a second or two, and agents end a hook that takes long.
-const PATIENCE: Duration = Duration::from_secs(5);
+/// For all of it. One that was killed is back within a second or two, and agents end a hook that takes long (ours have ten
+/// seconds) and go on with the tool.
+const PATIENCE: Duration = Duration::from_secs(8);
+/// An agent goes on after any other code of a hook that failed.
+const REFUSED: u8 = 2;
 const TURN: Duration = Duration::from_millis(100);
 
 /// How a refusal is said to an agent.
@@ -21,9 +24,14 @@ struct Refusal {
 }
 
 pub fn answer(given: &Given<'_>, agent: &str, more: &dyn Beside) -> Result<ExitCode, Fail> {
-    refusal(agent, "")?;
-    start::again(given.place);
-    let Err(why) = in_time(PATIENCE, || works(given, more)) else {
+    if let Err(e) = refusal(agent, "") {
+        eprintln!("locksmith-agent-audit: {e}");
+        return Ok(ExitCode::from(REFUSED));
+    }
+    let began = Instant::now();
+    start::again_within(given.place, Some(PATIENCE));
+    let left = PATIENCE.saturating_sub(began.elapsed());
+    let Err(why) = in_time(left, || works(given, more)) else {
         return Ok(ExitCode::SUCCESS);
     };
     let r = refusal(agent, &why.to_string())?;
@@ -65,7 +73,7 @@ fn refusal(agent: &str, why: &str) -> Result<Refusal, Fail> {
         "claude-code" | "codex" | "gemini-cli" | "kiro" | "windsurf" => Refusal {
             out: String::new(),
             err: text + "\n",
-            code: 2,
+            code: REFUSED,
         },
         "cursor" => {
             said(json!({"permission": "deny", "user_message": text, "agent_message": text}))
@@ -139,6 +147,8 @@ mod tests {
         // Whether a recorder runs on the computer of this test is not known.
         assert_eq!(works(&given, &Nothing).is_ok(), service::records());
         assert!(works(&given, &Broken).is_err());
-        assert!(answer(&given, "nobody", &Nothing).is_err());
+        // Any other code than this one would let the tool through.
+        let unknown = answer(&given, "nobody", &Nothing).unwrap();
+        assert_eq!(format!("{unknown:?}"), format!("{:?}", ExitCode::from(2)));
     }
 }

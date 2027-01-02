@@ -72,6 +72,9 @@ const FORMER: &str = "/Library/PrivilegedHelperTools/locksmith-agent-audit";
 
 /// Where the recorder on Linux says that nothing is recorded because the user quit the app.
 const PAUSED: &str = "/run/locksmith-agent-audit/paused";
+/// Which recorder records, written once it does: the process is there before that, and while it fails again and again.
+#[cfg(target_os = "linux")]
+const RECORDS: &str = "/run/locksmith-agent-audit/recording";
 /// Starts the recorder on Linux with the first question of the app, once the user chose that it ends at Quit.
 #[cfg(target_os = "linux")]
 const SOCKET_UNIT: &str = "/etc/systemd/system/locksmith-agent-audit.socket";
@@ -118,6 +121,14 @@ pub fn say(problem: Option<&str>) {
         let _ = say_at(Path::new(SAYS), problem);
     } else {
         let _ = std::fs::remove_file(PAUSED);
+        #[cfg(target_os = "linux")]
+        if problem.is_none()
+            && let Err(e) = crate::start::says_it_records(Path::new(RECORDS))
+        {
+            eprintln!(
+                "Agents that may only work while they are recorded cannot see that they are: {e}"
+            );
+        }
     }
 }
 
@@ -862,12 +873,7 @@ pub fn uninstall(place: &crate::place::Place, more: &dyn Beside) -> Result<(), F
 /// Whether every agent is recorded now.
 #[cfg(target_os = "linux")]
 pub fn records() -> bool {
-    if crate::start::has_systemd() {
-        let paused = std::fs::read_to_string(PAUSED).ok();
-        let runs = call(&plan(HERE, &[]).ask).is_ok();
-        return state(installed().is_some(), runs, paused.as_deref()) == State::On;
-    }
-    crate::start::recorder().is_some()
+    crate::start::it_records(Path::new(RECORDS), &program_here(), 0)
 }
 
 /// Whether the always-on recorder is set up and running. Needs no administrator rights.

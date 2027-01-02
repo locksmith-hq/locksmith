@@ -78,6 +78,12 @@ fn processes_are_known_by_their_program() {
             &["windsurf"],
             Agent::Windsurf,
         ),
+        ("/Users/a/.local/bin/agy", &["agy"], Agent::Antigravity),
+        (
+            "/usr/share/antigravity/antigravity",
+            &["antigravity"],
+            Agent::Antigravity,
+        ),
         (
             "/x/@cline/cli-linux-x64/bin/cline",
             &["cline"],

@@ -83,12 +83,15 @@ fn replay(agent: &str, event: &str, command: &str) {
         // Copilot payloads carry no event name; its hook file does.
         let ev = serde_json::from_str::<Value>(&input)
             .ok()
-            .and_then(|v| v["hook_event_name"].as_str().map(String::from))
+            .and_then(|v| {
+                let name = v.get("hook_event_name").or(v.get("hookEventName"))?;
+                name.as_str().map(String::from)
+            })
             .unwrap_or_else(|| {
                 match agent {
                     "copilot" => "preToolUse",
                     "opencode" => "tool.execute.before",
-                    "kiro" => "PreToolUse",
+                    "kiro" | "antigravity" => "PreToolUse",
                     _ => "BeforeTool",
                 }
                 .into()
@@ -228,6 +231,26 @@ fn windsurf_integration_blocks_with_exit_2() {
         assert!(cmd.contains(&format!("smith hook windsurf {ev}")), "{cmd}");
         replay("windsurf", ev, cmd);
     }
+}
+
+/// Antigravity: the events are in a set of hooks with our name. It refuses only on an answer with exit code 0, so that is
+/// also what the command gives without `smith`.
+#[test]
+fn antigravity_integration_answers_with_exit_0() {
+    let v = json(&root().join("integrations/antigravity/hooks.json"));
+    let set = &v["locksmith"];
+    let tool = set["PreToolUse"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    replay("antigravity", "PreToolUse", tool);
+    let prompt = set["PreInvocation"][0]["command"].as_str().unwrap();
+    replay("antigravity", "PreInvocation", prompt);
+    let (bin, work, home) = sandbox("antigravity-nosmith");
+    let (code, out, _) = run_hook(tool, &bin, &work, &home, "{}", "/usr/bin:/bin");
+    assert_eq!(code, Some(0));
+    let answer: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(answer["decision"], "deny");
+    assert!(out.contains("smith doctor"), "{out}");
 }
 
 /// Kiro: the shipped hook file is a versioned list; its `PreToolUse` command is run as Kiro would

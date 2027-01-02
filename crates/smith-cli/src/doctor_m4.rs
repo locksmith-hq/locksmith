@@ -210,6 +210,10 @@ fn kiro() -> Outcome {
     agent_outcome(Agent::Kiro, &repo_dir())
 }
 
+fn antigravity() -> Outcome {
+    agent_outcome(Agent::Antigravity, &repo_dir())
+}
+
 fn hub_mcp() -> Outcome {
     hub_mcp_outcome(&repo_dir())
 }
@@ -229,6 +233,7 @@ inventory::submit! { Check { id: "hooks.cline", run: cline } }
 inventory::submit! { Check { id: "hooks.windsurf", run: windsurf } }
 inventory::submit! { Check { id: "hooks.opencode", run: opencode } }
 inventory::submit! { Check { id: "hooks.kiro", run: kiro } }
+inventory::submit! { Check { id: "hooks.antigravity", run: antigravity } }
 inventory::submit! { Check { id: "hub.mcp", run: hub_mcp } }
 inventory::submit! { Check { id: "repo.precommit", run: repo_precommit } }
 

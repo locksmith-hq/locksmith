@@ -26,6 +26,7 @@ fn golden() {
         "opencode",
         "kiro",
         "windsurf",
+        "antigravity",
     ] {
         let mut files: Vec<_> = std::fs::read_dir(root.join(agent))
             .unwrap()
@@ -41,7 +42,10 @@ fn golden() {
                 .replace("__KEY__", &key);
             let event = serde_json::from_str::<Value>(&input)
                 .ok()
-                .and_then(|v| v["hook_event_name"].as_str().map(String::from))
+                .and_then(|v| {
+                    let name = v.get("hook_event_name").or(v.get("hookEventName"))?;
+                    name.as_str().map(String::from)
+                })
                 // Copilot's camelCase payload carries no event name; its hook file does.
                 .unwrap_or_else(|| {
                     if agent == "copilot" {
@@ -75,5 +79,5 @@ fn golden() {
         }
     }
     let _ = std::fs::remove_dir_all(&cwd);
-    assert!(n >= 98, "only {n} golden cases ran");
+    assert!(n >= 130, "only {n} golden cases ran");
 }

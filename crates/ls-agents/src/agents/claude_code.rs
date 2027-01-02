@@ -25,6 +25,7 @@ pub(super) static SPEC: Spec = Spec {
         refusal: None,
         versioned: false,
         bare: false,
+        under: "hooks",
         older: Some(older),
         names_calls: Some(names_calls),
     },

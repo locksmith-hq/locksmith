@@ -276,6 +276,7 @@ fn init_wires_new_agents_idempotently_and_prints_manual_steps() {
     r.write(".github/copilot-instructions.md", "# hi\n");
     r.write(".clinerules/rules.md", "# rules\n");
     r.write(".devin/notes.md", "# devin\n");
+    r.write("GEMINI.md", "# hi\n");
     let first = init_yes(&h, &r);
     let out = s(&first.stdout);
     let read = |p: &str| std::fs::read_to_string(r.0.join(p)).unwrap();
@@ -296,6 +297,10 @@ fn init_wires_new_agents_idempotently_and_prints_manual_steps() {
     let devin = read(".devin/hooks.v1.json");
     assert!(devin.contains("smith hook windsurf PreToolUse"), "{devin}");
     assert!(read(".devin/mcp_config.json").contains("locksmith-mcp"));
+    let agy = read(".agents/hooks.json");
+    assert!(agy.contains("smith hook antigravity PreToolUse"), "{agy}");
+    assert!(agy.contains("smith hook antigravity PreInvocation"));
+    assert!(read(".agents/mcp_config.json").contains("locksmith-mcp"));
     assert!(
         out.contains("note: cline: add the locksmith MCP server by hand"),
         "{out}"
@@ -406,6 +411,7 @@ fn doctor_reports_new_agents_with_protection_labels() {
     r.write(".gemini/settings.json", "{}\n");
     r.write(".github/hooks/keep", "");
     r.write(".devin/notes.md", "# devin\n");
+    r.write(".agents/environment.json", "{}\n");
     let before = h.smith_in(&r.0, &["doctor"]);
     let text = s(&before.stdout);
     assert!(
@@ -425,6 +431,7 @@ fn doctor_reports_new_agents_with_protection_labels() {
     assert!(line("hooks.gemini_cli ").contains("protection: prevention (blocking hook)"));
     assert!(line("hooks.copilot ").contains("protection: prevention (blocking hook)"));
     assert!(line("hooks.copilot.timeout").contains("fail-open"));
+    assert!(line("hooks.antigravity ").contains("protection: prevention (blocking hook)"));
     assert!(line("hooks.cline ").contains("skip"));
     assert!(line("hooks.windsurf ").contains("not protected"));
 }

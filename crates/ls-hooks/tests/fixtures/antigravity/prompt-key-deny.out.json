@@ -1,0 +1,13 @@
+{
+  "code": 0,
+  "stdout": {
+    "injectSteps": [
+      {
+        "errorMessage": {
+          "userMessage": "Blocked by Locksmith: your prompt contains the value of stripe-live-key; it was not sent. Instead: describe the problem without the value; the agent can use it through `smith run`. Then start a new conversation: Antigravity would send this prompt again with your next one"
+        }
+      }
+    ],
+    "terminationBehavior": "terminate"
+  }
+}

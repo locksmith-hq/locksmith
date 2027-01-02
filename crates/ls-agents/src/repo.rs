@@ -73,10 +73,10 @@ pub(crate) fn merge_settings(a: Agent, existing: Option<&str>) -> Result<String,
     let hooks = if spec.bare {
         obj
     } else {
-        obj.entry("hooks")
+        obj.entry(spec.under)
             .or_insert_with(|| json!({}))
             .as_object_mut()
-            .ok_or("`hooks` is not an object")?
+            .ok_or_else(|| format!("`{}` is not an object", spec.under))?
     };
     let mut changed = false;
     for e in a.events() {
@@ -84,7 +84,7 @@ pub(crate) fn merge_settings(a: Agent, existing: Option<&str>) -> Result<String,
             .entry(e.to_string())
             .or_insert_with(|| json!([]))
             .as_array_mut()
-            .ok_or_else(|| format!("`hooks.{e}` is not an array"))?;
+            .ok_or_else(|| format!("`{}.{e}` is not an array", spec.under))?;
         let want = (spec.entry)(e, &wrapper(a, e));
         if let Some(older) = spec.older
             && let Some(old) = list.iter_mut().find(|x| **x == older(&want))

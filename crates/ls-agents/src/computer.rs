@@ -267,7 +267,8 @@ fn edit_hooks(a: Agent, old: &str, programs: Option<&Programs>) -> Result<String
     if programs.is_some() && a.spec().hooks.versioned && top.get("version").is_none() {
         top.append("version", CstInputValue::from(1u32));
     }
-    let hooks = object_in(&top, "hooks")?;
+    let under = a.spec().hooks.under;
+    let hooks = object_in(&top, under)?;
     for event in a.events() {
         let command = programs.map(|p| (a.spec().hooks.entry)(event, &p.hook(a, event)));
         edit_hook(&hooks, event, &mark(a), command)?;
@@ -277,7 +278,7 @@ fn edit_hooks(a: Agent, old: &str, programs: Option<&Programs>) -> Result<String
         edit_hook(&hooks, "PreToolUse", NAMES_CALLS, want)?;
     }
     if hooks.properties().is_empty()
-        && let Some(prop) = top.get("hooks")
+        && let Some(prop) = top.get(under)
     {
         prop.remove();
     }

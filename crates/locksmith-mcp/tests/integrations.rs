@@ -49,6 +49,7 @@ fn shipped_mcp_entries_name_locksmith_mcp_and_the_server_handshakes() {
         ("copilot/mcp.json", "servers", "copilot"),
         ("cursor/mcp.json", "mcpServers", "cursor-agent"),
         ("kiro/settings/mcp.json", "mcpServers", "kiro-cli"),
+        ("antigravity/mcp_config.json", "mcpServers", "agy"),
         ("generic-mcp/mcp.json", "mcpServers", ""),
     ] {
         let e = entry(file, key);

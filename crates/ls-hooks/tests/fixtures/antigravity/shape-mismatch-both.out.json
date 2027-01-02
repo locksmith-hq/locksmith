@@ -1,0 +1,7 @@
+{
+  "code": 0,
+  "stdout": {
+    "decision": "deny",
+    "reason": "Locksmith hook could not read the event; run `smith doctor`"
+  }
+}

@@ -39,9 +39,10 @@ pub enum Agent {
     Cline,
     OpenCode,
     Kiro,
+    Antigravity,
 }
 
-pub const ALL: [Agent; 9] = [
+pub const ALL: [Agent; 10] = [
     Agent::ClaudeCode,
     Agent::Cursor,
     Agent::Codex,
@@ -51,6 +52,7 @@ pub const ALL: [Agent; 9] = [
     Agent::Cline,
     Agent::OpenCode,
     Agent::Kiro,
+    Agent::Antigravity,
 ];
 
 /// What the integration really does about a secret read (never claim more than this).

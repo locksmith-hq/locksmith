@@ -21,7 +21,7 @@ fn hooks_json(a: Agent) -> Value {
     } else if spec.bare {
         Value::Object(hooks)
     } else {
-        json!({"hooks": hooks})
+        json!({spec.under: hooks})
     }
 }
 
@@ -94,10 +94,11 @@ fn merge_is_idempotent_and_preserves() {
         if matches!(a, Agent::Cline | Agent::OpenCode | Agent::Kiro) {
             continue; // a script or a list: see `cline_hook_script`, `opencode_and_kiro_hooks`
         }
-        let seed = if a == Agent::Codex {
-            user_toml
-        } else {
-            user_json
+        let sets = user_json.replace("\"hooks\":{", "\"locksmith\":{");
+        let seed = match a {
+            Agent::Codex => user_toml,
+            Agent::Antigravity => &sets,
+            _ => user_json,
         };
         for start in [None, Some(seed)] {
             let once = merge_hooks(a, start).unwrap();
@@ -211,6 +212,43 @@ fn fail_closed_wrappers_deny_in_the_agents_shape() {
             assert_eq!(out.status.code(), Some(2), "{a:?}");
         }
     }
+}
+
+/// Its file holds sets of hooks by name. Only an answer with exit code 0 refuses, so that is what it gets without `smith`.
+#[test]
+fn antigravity_hooks() {
+    let v = hooks_json(Agent::Antigravity);
+    let tool = &v["locksmith"]["PreToolUse"][0];
+    assert_eq!(tool["matcher"], "");
+    assert_eq!(tool["hooks"][0]["timeout"], 10);
+    assert!(v["locksmith"]["PreInvocation"][0].get("hooks").is_none());
+    let theirs = r#"{"mine":{"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":"x"}]}]}}"#;
+    let both: Value =
+        serde_json::from_str(&merge_hooks(Agent::Antigravity, Some(theirs)).unwrap()).unwrap();
+    assert_eq!(
+        both["mine"],
+        serde_json::from_str::<Value>(theirs).unwrap()["mine"]
+    );
+    assert_eq!(both["locksmith"], v["locksmith"]);
+
+    let without_smith = |e| {
+        let mut c = std::process::Command::new("/bin/sh");
+        let out = c
+            .args(["-c", &wrapper(Agent::Antigravity, e)])
+            .env("PATH", "/nonexistent")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "another exit code lets the tool run");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let tool = without_smith("PreToolUse");
+    assert_eq!(tool, json!({"decision": "deny", "reason": MISSING}));
+    let prompt = without_smith("PreInvocation");
+    assert_eq!(prompt["terminationBehavior"], "terminate");
+    assert_eq!(
+        prompt["injectSteps"][0]["errorMessage"]["userMessage"],
+        MISSING
+    );
 }
 
 #[test]
@@ -402,11 +440,20 @@ fn detect_new_agents() {
         (".github/hooks", Agent::Copilot),
         (".windsurf", Agent::Windsurf),
         (".clinerules", Agent::Cline),
+        (".agent", Agent::Antigravity),
     ] {
-        let r = repo.join(agent.id());
+        let r = repo.join(marker.replace('/', "-"));
         std::fs::create_dir_all(r.join(marker)).unwrap();
         assert_eq!(detect(&r), vec![agent]);
     }
+    let r = repo.join("agy");
+    std::fs::create_dir_all(r.join(".agents")).unwrap();
+    std::fs::write(r.join(".agents/hooks.json"), "{}").unwrap();
+    assert_eq!(detect(&r), vec![Agent::Antigravity]);
+    // Skills for any agent are there too.
+    let r = repo.join("skills");
+    std::fs::create_dir_all(r.join(".agents/skills")).unwrap();
+    assert_eq!(detect(&r), vec![]);
     let _ = std::fs::remove_dir_all(&repo);
 }
 
@@ -525,6 +572,14 @@ fn integrations_match_generated() {
     check(
         "kiro/settings/mcp.json",
         merge_mcp(Agent::Kiro, None).unwrap(),
+    );
+    check(
+        "antigravity/hooks.json",
+        merge_hooks(Agent::Antigravity, None).unwrap(),
+    );
+    check(
+        "antigravity/mcp_config.json",
+        merge_mcp(Agent::Antigravity, None).unwrap(),
     );
     let hub = "https://hub.example/mcp";
     check(

@@ -107,6 +107,21 @@ fn it_has_no_network_until_it_sends() {
 }
 
 #[test]
+fn a_kernel_that_cannot_be_traced_tells_a_service_with_the_right_for_it() {
+    let unit = plan(System::Linux, &[]).text;
+    assert!(!unit.contains("CAP_NET_ADMIN") && for_kernel(&unit, true) == unit);
+    let told = for_kernel(&unit, false);
+    assert!(told.contains("\nCapabilityBoundingSet=CAP_NET_ADMIN ") && !told.contains(NO_NETWORK));
+    // Again after an update, and after recordings are no longer sent.
+    assert_eq!(for_kernel(&with_runtime(&told), false), told);
+    assert_eq!(for_kernel(&with_network(&told, false), false), told);
+    // The computer got another kernel.
+    assert_eq!(with_network(&for_kernel(&told, true), false), unit);
+    let mac = plan(System::MacOs, &[]).text;
+    assert_eq!(for_kernel(&mac, false), mac);
+}
+
+#[test]
 fn each_system_starts_the_protected_copy_and_keeps_it_running() {
     for (on, keeps) in [
         (System::Linux, "Restart=always"),

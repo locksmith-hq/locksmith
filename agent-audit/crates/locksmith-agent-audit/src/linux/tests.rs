@@ -1,4 +1,6 @@
+use super::sealing::places;
 use super::*;
+use std::fs::File;
 
 #[test]
 fn running_agents_are_found_with_what_they_started() {
@@ -17,6 +19,38 @@ fn running_agents_are_found_with_what_they_started() {
     let mut got = already_running(&Agents::new(&[]), &all);
     got[0].2.sort_unstable();
     assert_eq!(got, [(10, "Codex".to_owned(), vec![10, 11, 12])]);
+}
+
+#[test]
+fn the_tools_of_an_agent_that_runs_elsewhere_are_one_recording() {
+    let p = |parent, line: &str| {
+        let args: Vec<String> = line.split(' ').map(str::to_owned).collect();
+        let program = args[0].clone();
+        Proc {
+            parent,
+            program,
+            args,
+        }
+    };
+    let all = HashMap::from([
+        (1, p(0, "/sbin/init")),
+        (487, p(1, "/.vm/bin/vsock-ssh-listener -p 10022")),
+        (499, p(487, "/.vm/bin/dropbear -i")),
+        (
+            600,
+            p(499, "/usr/local/bin/cmdlauncher -u antigravity -- ls"),
+        ),
+        (601, p(600, "ls")),
+        (
+            700,
+            p(499, "/usr/local/bin/cmdlauncher -u antigravity -- dd"),
+        ),
+        (800, p(1, "/usr/sbin/cron")),
+    ]);
+    let mut got = already_running(&Agents::new(&[]), &all);
+    got[0].2.sort_unstable();
+    let tree = vec![487, 499, 600, 601, 700];
+    assert_eq!(got, [(487, "Antigravity".to_owned(), tree)]);
 }
 
 #[test]

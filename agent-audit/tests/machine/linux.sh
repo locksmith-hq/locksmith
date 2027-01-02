@@ -24,4 +24,7 @@ until [ -S act30.sock ]; do sleep 0.1; done
 "$recorder" run --to "$kept" -- \
   setpriv --reuid 65534 --regid 65534 --clear-groups env HOME="$work" ./agentbin
 "$recorder" check --to "$kept"
-python3 -I "$here/score.py" "$kept"/*.jsonl
+limits=()
+[ "${LOCKSMITH_AGENT_AUDIT_BY:-}" != reports ] ||
+  limits=("permissions" "truncate by path" "TCP over IPv6" "unix socket" "listen")
+python3 -I "$here/score.py" "$kept"/*.jsonl "${limits[@]}"

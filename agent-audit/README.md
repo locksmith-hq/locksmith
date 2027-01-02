@@ -134,7 +134,7 @@ every start of a machine: it does only what is missing, and fails when agents ar
 | Docker, privileged, with the host's processes | Tried: the recorder in one container records an agent in another |
 | Kubernetes, GitHub Actions, Copilot | Same program and command; not run there yet |
 | Codex cloud, Cursor | Not tried. Codex gives the agent no internet by default, so the server must be allowed |
-| Antigravity's Remote Agents | Not tried, and their documentation does not say whether hooks run there. The same hook on a Linux machine was: `agy` 1.6.7 ran no tool while nothing recorded |
+| Antigravity's Remote Agents | Not run there yet. What its machine allows was asked there: its kernel cannot be traced, so the recorder uses what the kernel reports (see Limits). Every tool starts through one program, so one conversation is one recording |
 | ARM | Builds; never run |
 | Sandboxes without administrator rights or a kernel of their own (gVisor, plain containers) | Not possible: `start` says so |
 
@@ -185,7 +185,7 @@ What was tried by hand or on one system:
 
 | | Where the events come from | Needs |
 |---|---|---|
-| Linux | our own kernel program (`bpf/agent-audit.bpf.c`), attached where the kernel does the work | kernel 5.17 or newer; in a sandbox whose kernel does not let its functions be watched, the system calls (see Limits) |
+| Linux | our own kernel program (`bpf/agent-audit.bpf.c`), attached where the kernel does the work | kernel 5.17 or newer; in a sandbox whose kernel does not let its functions be watched, the system calls, and without any tracing what the kernel reports to an administrator (see Limits) |
 | macOS | `eslogger` and `tcpdump`, which come with macOS | macOS 13, Full Disk Access |
 | Windows | Windows' own event tracing | Windows 10 or newer |
 | Tool calls | the agent's hooks, the session file it keeps, or on Linux what goes to its model | nothing |
@@ -344,6 +344,13 @@ admins get an alert; the recorder calls once a day also when no agent works.
 - The server does not know of a recording that stays on the computer. Whoever has administrator rights can stop the recorder,
   and then delete or shorten such a recording before the recorder runs again, and nobody is told.
 - In a cloud sandbox the agent usually has administrator rights itself. The copy on the server is then what counts.
+- Some sandboxes have a kernel that was built without tracing (the cloud machines of Antigravity). There the recorder uses
+  what the kernel reports to any administrator: the process connector for programs, fanotify for files, and a control
+  group for connections. In a try with the same 33 actions, on a machine without IPv6, it saw 28: not a change of
+  permissions or of a length, a connection over IPv6 (there was none), one to a service on the same machine, or a port
+  that is listened on. What a guard refuses is told, because the guard says so; what the system refuses is not. What is sent and received is not seen there, so neither is what goes to the model. Of 1,500
+  programs that each lasted half a millisecond, 5 were over before their name could be read; such a one is reported as a
+  missing event. `LOCKSMITH_AGENT_AUDIT_BY=reports` records this way on any kernel.
 - Where only system calls can be watched (such as Claude Code on the web), what a program does through `io_uring` or with
   32-bit calls is not seen; the use of `io_uring` is reported as missing events. In that sandbox 29 of the 33 actions were
   recorded: three were `io_uring`, and IPv6 did not exist there.

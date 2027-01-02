@@ -171,62 +171,74 @@ struct Told {
 /// the recordings. It is not part of this one, and there may be none. While it runs, `rules.json` is beside it.
 const REFUSED: &str = "guard/refused.jsonl";
 
-/// What the guard told of its refusals.
-struct Guarded {
+/// Reads what the guard writes down, each row once.
+pub struct Refusals {
     file: PathBuf,
     read: u64,
-    told: Vec<Told>,
 }
 
-impl Guarded {
-    fn new(folder: &Path) -> Self {
+impl Refusals {
+    pub fn new(folder: &Path) -> Self {
         let file = folder.join(REFUSED);
         // What is there was told before this recorder ran.
         let read = std::fs::metadata(&file).map_or(0, |m| m.len());
-        Self {
-            file,
-            read,
-            told: vec![],
-        }
+        Self { file, read }
     }
 
-    fn runs(&self) -> bool {
-        self.file.with_file_name("rules.json").exists()
-    }
-
-    fn read(&mut self, now: u64) {
+    /// The new ones: when, by which process, and the file.
+    pub fn new_ones(&mut self) -> Vec<(u64, u32, String)> {
         use std::io::{Read, Seek, SeekFrom};
-        self.told.retain(|told| now.saturating_sub(told.t) < AGAIN);
         let Ok(mut f) = std::fs::File::open(&self.file) else {
             self.read = 0;
-            return;
+            return vec![];
         };
         if f.metadata().is_ok_and(|m| m.len() < self.read) {
             self.read = 0;
         }
         let mut new = vec![];
         if f.seek(SeekFrom::Start(self.read)).is_err() || f.read_to_end(&mut new).is_err() {
-            return;
+            return vec![];
         }
         // A line may be half written.
         let whole = new.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
         self.read += whole as u64;
-        for l in new[..whole].split(|b| *b == b'\n') {
-            if let Ok(Row {
-                t,
-                pid,
-                act: Act::SecretRead { path, .. },
-                ..
-            }) = serde_json::from_slice(l)
-            {
-                self.told.push(Told {
-                    t,
-                    pid,
-                    path,
-                    named: false,
-                });
-            }
+        let rows = new[..whole].split(|b| *b == b'\n');
+        let rows = rows.filter_map(|l| serde_json::from_slice::<Row>(l).ok());
+        rows.filter_map(|r| match r.act {
+            Act::SecretRead { path, .. } => Some((r.t, r.pid, path)),
+            _ => None,
+        })
+        .collect()
+    }
+}
+
+/// What the guard told of its refusals.
+struct Guarded {
+    rows: Refusals,
+    told: Vec<Told>,
+}
+
+impl Guarded {
+    fn new(folder: &Path) -> Self {
+        Self {
+            rows: Refusals::new(folder),
+            told: vec![],
         }
+    }
+
+    fn runs(&self) -> bool {
+        self.rows.file.with_file_name("rules.json").exists()
+    }
+
+    fn read(&mut self, now: u64) {
+        self.told.retain(|told| now.saturating_sub(told.t) < AGAIN);
+        let new = self.rows.new_ones().into_iter();
+        self.told.extend(new.map(|(t, pid, path)| Told {
+            t,
+            pid,
+            path,
+            named: false,
+        }));
     }
 
     fn name(&mut self, pid: u32, t: u64, path: &str) {
@@ -299,6 +311,12 @@ pub struct Sink {
 }
 
 impl Sink {
+    /// What the guard refuses from now on, for a source of events that does not see refusals itself.
+    #[cfg(target_os = "linux")]
+    pub fn refusals(&self) -> Refusals {
+        Refusals::new(&self.folder)
+    }
+
     pub fn new(folder: PathBuf, keep: Keep) -> Self {
         Self {
             keep,

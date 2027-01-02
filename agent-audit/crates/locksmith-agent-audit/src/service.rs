@@ -287,7 +287,7 @@ pub fn after_quit(place: &crate::place::Place, stop: bool) -> Result<(), Fail> {
     }
     quit::stop(&folder)?;
     let was = std::fs::read_to_string(&p.file)?;
-    let now = as_chosen(place, with_runtime(&was));
+    let now = as_chosen(place, for_kernel(&with_runtime(&was), traced()));
     let now_differs = now != was;
     let done = if !now_differs {
         Ok(())
@@ -638,12 +638,29 @@ pub fn network(on: bool) -> Result<(), Fail> {
         return Ok(());
     }
     let text = std::fs::read_to_string(&p.file)?;
-    let new = with_network(&text, on);
+    let new = for_kernel(&with_network(&text, on), traced());
     if new != text {
         std::fs::write(&p.file, new)?;
         p.start.iter().try_for_each(|l| call(l))?;
     }
     Ok(())
+}
+
+/// The same service for a kernel that cannot be traced (`linux/reports.rs`). It tells an administrator of the network of
+/// programs only, and to one in the computer's own network.
+fn for_kernel(unit: &str, traced: bool) -> String {
+    const RIGHTS: &str = "CapabilityBoundingSet=";
+    const MORE: &str = "CAP_NET_ADMIN CAP_SYS_NICE ";
+    let plain = unit.replace(MORE, "");
+    if traced || !plain.contains(RIGHTS) {
+        return plain;
+    }
+    with_network(&plain, true).replace(RIGHTS, &format!("{RIGHTS}{MORE}"))
+}
+
+/// Whether this kernel describes itself, without which nothing in it can be traced.
+fn traced() -> bool {
+    HERE != System::Linux || Path::new("/sys/kernel/btf/vmlinux").exists()
 }
 
 fn with_network(unit: &str, on: bool) -> String {
@@ -680,6 +697,7 @@ fn install_with(place: &crate::place::Place, options: &[String]) -> Result<(), F
     crate::leave::came_with(&std::env::current_exe()?);
     let sends = crate::send::Server::read(&place.recordings()).is_some();
     let text = with_network(&p.text, sends || HERE != System::Linux);
+    let text = for_kernel(&text, traced());
     #[cfg(unix)]
     let text = as_chosen(place, text);
     std::fs::write(&p.file, text)?;
@@ -702,7 +720,8 @@ fn install_with(place: &crate::place::Place, options: &[String]) -> Result<(), F
 #[cfg(target_os = "linux")]
 pub fn ensure(place: &crate::place::Place, options: &[String]) -> Result<(), Fail> {
     let p = plan(HERE, options);
-    let settled = std::fs::read_to_string(&p.file).is_ok_and(|t| t == with_network(&p.text, true))
+    let settled = std::fs::read_to_string(&p.file)
+        .is_ok_and(|t| t == for_kernel(&with_network(&p.text, true), traced()))
         && same(&std::env::current_exe()?, &program(HERE)).unwrap_or(false)
         && call(&p.ask).is_ok();
     if settled {
@@ -799,7 +818,7 @@ fn replace(more: &dyn Beside) -> Result<(), Fail> {
         crate::leave::came_with(&me);
     }
     let was = std::fs::read_to_string(&p.file)?;
-    let now = with_runtime(&moved(&was, &program(HERE)));
+    let now = for_kernel(&with_runtime(&moved(&was, &program(HERE))), traced());
     if now != was {
         std::fs::write(&p.file, now)?;
         let _ = std::fs::remove_file(FORMER);

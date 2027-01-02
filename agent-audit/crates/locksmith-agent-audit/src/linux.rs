@@ -1,23 +1,23 @@
 //! Linux: loads the kernel part, tells it which agents to look for, and writes down what it sends.
 use crate::Fail;
 use crate::hook::now;
-use crate::record::{Found, Sink, What};
-use crate::safe;
+use crate::record::{Found, Refusals, Sink, What};
+#[path = "linux/reports.rs"]
+mod reports;
+#[path = "linux/sealing.rs"]
+mod sealing;
 #[path = "unix.rs"]
 mod unix;
 use agent_audit_core::Act;
 use agent_audit_core::agents::{Agents, NAME_MAX};
-use agent_audit_core::built_in;
 use agent_audit_core::follow::Missing;
 use agent_audit_core::linux::{Decoder, Kind, Mounts, Out, parse, piece};
 use aya::maps::{Array, HashMap as KernelMap, MapData, RingBuf};
-use aya::programs::uprobe::{UProbeAttachLocation, UProbeLinkId, UProbeScope};
 use aya::programs::{BtfTracePoint, FEntry, FExit, UProbe};
 use aya::{Btf, Ebpf};
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs::File;
+use sealing::Sealing;
+use std::collections::{HashMap, HashSet};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -70,20 +70,6 @@ const CALLS: &[(&str, &str)] = &[
     ("on_moved", "sys_exit"),
     ("on_signalled", "signal_generate"),
 ];
-/// Functions that take or give the text of an encrypted connection: OpenSSL and what is built like it, and GnuTLS.
-const SEALING: &[(&str, &str)] = &[
-    ("tls_write", "SSL_write"),
-    ("tls_write", "SSL_write_ex"),
-    ("tls_write", "gnutls_record_send"),
-    ("tls_read", "SSL_read"),
-    ("tls_read_done", "SSL_read"),
-    ("tls_read_ex", "SSL_read_ex"),
-    ("tls_read_done", "SSL_read_ex"),
-    ("tls_read", "gnutls_record_recv"),
-    ("tls_read_done", "gnutls_record_recv"),
-    ("tls_over", "SSL_free"),
-    ("tls_over", "gnutls_deinit"),
-];
 const INTERPRETERS: &[&str] = &[
     "node",
     "python",
@@ -133,24 +119,39 @@ fn clock(which: libc::clockid_t) -> u64 {
 enum By {
     Functions,
     Calls,
+    /// Without a kernel part of ours, see [`reports`].
+    Reports,
 }
 
-/// The kernel part, attached. By its system calls when this kernel does not let its functions be watched.
-fn load() -> Result<(Ebpf, By), Fail> {
-    let first = match std::env::var_os("LOCKSMITH_AGENT_AUDIT_BY_CALLS") {
-        None => match load_by(By::Functions) {
-            Ok(k) => return Ok((k, By::Functions)),
-            Err(e) => Some(e),
-        },
-        Some(_) => None,
-    };
-    // The first reason says more: most kernels that refuse one refuse both.
-    let k = load_by(By::Calls).map_err(|e| {
-        eprintln!("{e}");
-        first.unwrap_or(e)
-    })?;
-    eprintln!("This kernel does not let its functions be watched, so its system calls are.");
-    Ok((k, By::Calls))
+/// The kernel part, attached. By its system calls when this kernel does not let its functions be watched, and none when it
+/// lets nothing be watched.
+fn load() -> (Option<Ebpf>, By) {
+    let asked = std::env::var("LOCKSMITH_AGENT_AUDIT_BY").unwrap_or_default();
+    let calls = std::env::var_os("LOCKSMITH_AGENT_AUDIT_BY_CALLS").is_some();
+    if asked == "reports" {
+        return (None, By::Reports);
+    }
+    if !calls {
+        match load_by(By::Functions) {
+            Ok(k) => return (Some(k), By::Functions),
+            Err(e) => eprintln!("{e}"),
+        }
+    }
+    match load_by(By::Calls) {
+        Ok(k) => {
+            eprintln!(
+                "This kernel does not let its functions be watched, so its system calls are."
+            );
+            (Some(k), By::Calls)
+        }
+        // The first reason said more: most kernels that refuse one refuse both.
+        Err(e) => {
+            if calls {
+                eprintln!("{e}");
+            }
+            (None, By::Reports)
+        }
+    }
 }
 
 fn load_by(by: By) -> Result<Ebpf, Fail> {
@@ -166,7 +167,7 @@ fn load_by(by: By) -> Result<Ebpf, Fail> {
     let mut all = || -> Result<(), Box<dyn std::error::Error>> {
         let (calls, after, before) = match by {
             By::Functions => (&[][..], AFTER, BEFORE),
-            By::Calls => (CALLS, &[][..], &[][..]),
+            _ => (CALLS, &[][..], &[][..]),
         };
         for (name, at) in STARTS.iter().chain(calls) {
             at_work = name;
@@ -363,8 +364,44 @@ fn made_of(pid: u32) -> Vec<Act> {
     out
 }
 
+/// Process -> agent, where whoever tells of their actions looks.
+enum Tracked {
+    Kernel(KernelMap<MapData, u32, u32>),
+    Ours(reports::Table),
+}
+
+impl Tracked {
+    fn insert(&mut self, pid: u32, root: u32) -> Result<(), Fail> {
+        match self {
+            Self::Kernel(k) => k.insert(pid, root, 0)?,
+            Self::Ours(t) => {
+                let mut t = t.lock().unwrap_or_else(|e| e.into_inner());
+                t.insert(pid, root);
+            }
+        }
+        Ok(())
+    }
+
+    /// Only when it is still of this agent: the number may be another process by now.
+    fn remove(&mut self, pid: u32, root: u32) {
+        match self {
+            Self::Kernel(k) => {
+                if k.get(&pid, 0).is_ok_and(|r| r == root) {
+                    let _ = k.remove(&pid);
+                }
+            }
+            Self::Ours(t) => {
+                let mut t = t.lock().unwrap_or_else(|e| e.into_inner());
+                if t.get(&pid) == Some(&root) {
+                    t.remove(&pid);
+                }
+            }
+        }
+    }
+}
+
 struct Trees {
-    kernel: KernelMap<MapData, u32, u32>,
+    tracked: Tracked,
     /// Agent -> its processes, as the events tell.
     alive: HashMap<u32, HashSet<u32>>,
     missing: Missing,
@@ -372,7 +409,7 @@ struct Trees {
 
 impl Trees {
     fn follow(&mut self, root: u32, pid: u32) -> Result<(), Fail> {
-        self.kernel.insert(pid, root, 0)?;
+        self.tracked.insert(pid, root)?;
         self.alive.entry(root).or_default().insert(pid);
         Ok(())
     }
@@ -384,224 +421,7 @@ impl Trees {
         let lost = self.missing.again(all.filter(|p| !there(p)).collect());
         for (root, pids) in &mut self.alive {
             for p in lost.iter().filter(|p| pids.remove(p)) {
-                if self.kernel.get(p, 0).is_ok_and(|r| r == *root) {
-                    let _ = self.kernel.remove(p);
-                }
-            }
-        }
-    }
-}
-
-/// So many files are watched at once, and so much of one is read to find its functions. An agent can make any number of
-/// files that look like such a library, and of any size.
-const WATCHED: usize = 200;
-const READ: u64 = 128 << 20;
-/// The code of a large agent, which is looked through once.
-const READ_CODE: u64 = 1 << 30;
-
-/// Programs and libraries that encrypt, each looked at once.
-#[derive(Default)]
-struct Sealing {
-    /// One message is enough: an agent can make any number of files that fail.
-    said: bool,
-    seen: HashSet<(u64, u64, i64)>,
-    /// What is attached, the oldest first.
-    watched: VecDeque<Watched>,
-}
-
-struct Watched {
-    file: (u64, u64, i64),
-    /// Only an administrator can have put it there: the system's own.
-    system: bool,
-    links: Vec<(&'static str, UProbeLinkId)>,
-}
-
-/// Reads parts of a file, up to a limit for all of them.
-fn reader(file: &File, size: u64, mut left: u64) -> impl FnMut(u64, u64) -> Option<Vec<u8>> {
-    move |at, long| {
-        left = left.checked_sub(long)?;
-        at.checked_add(long).filter(|end| *end <= size)?;
-        let mut b = vec![0; usize::try_from(long).ok()?];
-        file.read_exact_at(&mut b, at).ok()?;
-        Some(b)
-    }
-}
-
-/// Where these functions are in a program's file, with only as much memory as is read. The names in the file itself
-/// count: no other file it points to is opened. A file that is no such program, or lies about itself, has none.
-fn places(file: &File, functions: &[&'static str]) -> HashMap<&'static str, u64> {
-    fn number(b: &[u8], at: usize, bytes: usize) -> Option<u64> {
-        let b = b.get(at..at + bytes)?;
-        Some(b.iter().rev().fold(0, |n, x| n << 8 | u64::from(*x)))
-    }
-    let size = file.metadata().map_or(0, |m| m.len());
-    let mut read = reader(file, size, READ);
-    let mut out = HashMap::new();
-    let mut look = || -> Option<()> {
-        let head = read(0, 64)?;
-        // 64 bits, the lowest byte first: all that the kernel part is built for.
-        if !head.starts_with(b"\x7fELF\x02\x01") {
-            return None;
-        }
-        let half = |at| number(&head, at, 2);
-        if (half(54)?, half(58)?) != (56, 64) {
-            return None;
-        }
-        let parts = read(number(&head, 32, 8)?, half(56)? * 56)?;
-        let sections = read(number(&head, 40, 8)?, half(60)? * 64)?;
-        let sections: Vec<&[u8]> = sections
-            .as_chunks::<64>()
-            .0
-            .iter()
-            .map(|s| &s[..])
-            .collect();
-        let place = |s: &[u8]| Some((number(s, 24, 8)?, number(s, 32, 8)?));
-        // The names other programs use, then all of them.
-        for kind in [11, 2] {
-            for s in sections.iter().filter(|s| number(s, 4, 4) == Some(kind)) {
-                let names = sections.get(number(s, 40, 4)? as usize)?;
-                let ((at, long), (names_at, names_long)) = (place(s)?, place(names)?);
-                let (symbols, names) = (read(at, long)?, read(names_at, names_long)?);
-                for symbol in symbols.as_chunks::<24>().0 {
-                    let name = names.get(number(symbol, 0, 4)? as usize..).unwrap_or(&[]);
-                    let is = |f: &&&str| {
-                        name.strip_prefix(f.as_bytes())
-                            .is_some_and(|r| r.first() == Some(&0))
-                    };
-                    let address = number(symbol, 8, 8)?;
-                    let Some(f) = functions.iter().find(is).filter(|_| address > 0) else {
-                        continue;
-                    };
-                    let at = parts.as_chunks::<56>().0.iter().find_map(|p| {
-                        let inside = address.checked_sub(number(p, 16, 8)?)?;
-                        let loaded = number(p, 0, 4)? == 1 && inside < number(p, 32, 8)?;
-                        loaded
-                            .then(|| number(p, 8, 8)?.checked_add(inside))
-                            .flatten()
-                    });
-                    if let Some(at) = at.filter(|a| *a < size) {
-                        out.entry(*f).or_insert(at);
-                    }
-                }
-            }
-        }
-        Some(())
-    };
-    look();
-    out
-}
-
-impl Sealing {
-    /// A program that starts, or a library that is opened. One that has none of the functions is left alone, and so is
-    /// one that was built without their names, unless it is written in Go: what it sends stays encrypted.
-    fn look(&mut self, k: &mut Ebpf, pid: u32, act: &Act) {
-        use std::os::unix::fs::MetadataExt;
-        let path = match act {
-            Act::Program { path } => path,
-            // Python, Node and others bring their own copies, with names of their own.
-            Act::Read { path }
-                if path.contains(".so")
-                    && path
-                        .rsplit('/')
-                        .next()
-                        .is_some_and(|n| n.contains("ssl") || n.contains("tls")) =>
-            {
-                path
-            }
-            _ => return,
-        };
-        // Nothing in it is written down, only where its functions are, so it is read as an administrator.
-        let Ok(file) = safe::named_by(pid, Path::new(path), &safe::ADMIN, false) else {
-            return;
-        };
-        let Ok(m) = file.metadata() else { return };
-        if self.seen.len() > 100_000 {
-            self.seen.clear();
-        }
-        let id = (m.dev(), m.ino(), m.mtime());
-        if !self.seen.insert(id) {
-            return;
-        }
-        let places = places(&file, &SEALING.iter().map(|s| s.1).collect::<Vec<_>>());
-        let mut probes: Vec<(&str, u64)> = SEALING
-            .iter()
-            .filter_map(|(program, function)| Some((*program, *places.get(function)?)))
-            .collect();
-        if matches!(act, Act::Program { .. })
-            && let Some(go) = agent_audit_core::go::places(&mut reader(&file, m.len(), READ))
-        {
-            probes.extend([("go_write", go.write), ("go_read", go.read)]);
-            probes.extend(go.read_ends.iter().map(|at| ("go_read_done", *at)));
-            probes.extend(go.close.map(|at| ("go_over", at)));
-        }
-        if matches!(act, Act::Program { .. }) && probes.is_empty() {
-            match built_in::places(&mut reader(&file, m.len(), READ_CODE)) {
-                Some(built_in::Places::Boring(f)) => {
-                    probes.extend([
-                        ("tls_write", f.write),
-                        ("tls_read", f.read),
-                        ("tls_read_done", f.read),
-                    ]);
-                    // Where one is freed cannot be found. The next one at the same place begins with this.
-                    probes.extend(f.begin.map(|at| ("tls_over", at)));
-                }
-                Some(built_in::Places::Aead(f)) => {
-                    let found = [
-                        ("aead_seal", f.seal),
-                        ("aead_seal_scatter", f.seal_scatter),
-                        ("aead_open", f.open),
-                        ("aead_open_done", f.open),
-                        ("aead_open_gather", f.open_gather),
-                        ("aead_open_gather_done", f.open_gather),
-                    ];
-                    probes.extend(found.into_iter().filter_map(|(p, at)| Some((p, at?))));
-                }
-                None => {}
-            }
-        }
-        if probes.is_empty() {
-            return;
-        }
-        // The ends first: a call that begins before its end is watched would leave what nobody takes away.
-        probes.sort_by_key(|(program, _)| !program.ends_with("_done"));
-        // The file that was looked at, whatever has its name now.
-        let this = format!("/proc/self/fd/{}", file.as_raw_fd());
-        let mut links = vec![];
-        for (program, at) in probes {
-            if let Some(p) = k.program_mut(program)
-                && let Ok(p) = <&mut UProbe>::try_from(p)
-            {
-                match p.attach(
-                    UProbeAttachLocation::AbsoluteOffset(at),
-                    &this,
-                    UProbeScope::AllProcesses,
-                ) {
-                    Ok(l) => links.push((program, l)),
-                    Err(e) if !std::mem::replace(&mut self.said, true) => {
-                        eprintln!("Encrypted requests of {path} cannot be read: {e}");
-                    }
-                    Err(_) => {}
-                }
-            }
-        }
-        self.watched.push_back(Watched {
-            file: id,
-            system: m.uid() == 0,
-            links,
-        });
-        if self.watched.len() > WATCHED {
-            // Not the system's: an agent could end the watching of those with many files of its own.
-            let at = self.watched.iter().position(|w| !w.system).unwrap_or(0);
-            let Some(old) = self.watched.remove(at) else {
-                return;
-            };
-            self.seen.remove(&old.file);
-            for (program, l) in old.links.into_iter().rev() {
-                if let Some(p) = k.program_mut(program)
-                    && let Ok(p) = <&mut UProbe>::try_from(p)
-                {
-                    let _ = p.detach(l);
-                }
+                self.tracked.remove(*p, *root);
             }
         }
     }
@@ -618,6 +438,23 @@ struct Events {
 const WAITING_MOST: usize = 256 << 20;
 
 impl Events {
+    /// From the kernel's reports. What does not fit waits in the kernel.
+    fn reported(r: reports::Reports) -> Self {
+        let (to, from) = channel();
+        let waiting = Arc::new(AtomicUsize::new(0));
+        let held = waiting.clone();
+        std::thread::spawn(move || {
+            r.run(|e: Box<[u8]>| {
+                while held.load(Ordering::Relaxed) >= WAITING_MOST {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                held.fetch_add(e.len(), Ordering::Relaxed);
+                to.send(e).is_ok()
+            });
+        });
+        Self { from, waiting }
+    }
+
     fn of(mut ring: RingBuf<MapData>) -> Self {
         let (to, from) = channel();
         let waiting = Arc::new(AtomicUsize::new(0));
@@ -672,13 +509,31 @@ const DRAIN: Duration = Duration::from_secs(3);
 /// How long `run` waits for programs the agent left behind before it closes the recording.
 const LINGER: Duration = Duration::from_secs(2);
 
-pub fn record(
-    what: What,
+/// Where events come from, before the first one is read: what runs already is taken up in between.
+enum From {
+    Kernel(RingBuf<MapData>),
+    Reports(Box<reports::Reports>),
+}
+
+impl From {
+    fn start(self) -> Events {
+        match self {
+            Self::Kernel(ring) => Events::of(ring),
+            Self::Reports(r) => Events::reported(*r),
+        }
+    }
+}
+
+/// How many events were lost until now.
+type Lost = Box<dyn FnMut() -> Result<u64, Fail>>;
+
+/// Sets the kernel part to work. `every`: it also finds agents that start from now on.
+fn watch(
+    k: &mut Ebpf,
+    by: By,
+    every: bool,
     agents: &Agents,
-    sink: &mut Sink,
-    ready: &mut dyn FnMut(),
-) -> Result<(), Fail> {
-    let (mut k, by) = load()?;
+) -> Result<(Tracked, Lost, From), Fail> {
     let missing = || Fail::from("the kernel part is not complete");
     let mut settings: Array<_, u32> = Array::try_from(k.take_map("settings").ok_or_else(missing)?)?;
     settings.set(0, std::process::id(), 0)?;
@@ -693,8 +548,45 @@ pub fn record(
     }
     let lost: Array<_, u64> = Array::try_from(k.take_map("lost").ok_or_else(missing)?)?;
     let ring = RingBuf::try_from(k.take_map("events").ok_or_else(missing)?)?;
+    let tracked = KernelMap::try_from(k.take_map("tracked").ok_or_else(missing)?)?;
+    if every {
+        settings.set(1, 1, 0)?;
+    }
+    Ok((
+        Tracked::Kernel(tracked),
+        Box::new(move || Ok(lost.get(&0, 0)?)),
+        From::Kernel(ring),
+    ))
+}
+
+/// The same without a kernel part.
+fn report(every: bool, agents: &Agents, refusals: Refusals) -> Result<(Tracked, Lost, From), Fail> {
+    let table = reports::Table::default();
+    let r = reports::Reports::open(every.then(|| agents.clone()), table.clone(), refusals)?;
+    eprintln!(
+        "This kernel cannot be watched, so Agent Audit records what it reports: programs, files and connections, but not what is sent."
+    );
+    let lost = r.lost();
+    Ok((
+        Tracked::Ours(table),
+        Box::new(move || Ok(lost.load(Ordering::Relaxed))),
+        From::Reports(Box::new(r)),
+    ))
+}
+
+pub fn record(
+    what: What,
+    agents: &Agents,
+    sink: &mut Sink,
+    ready: &mut dyn FnMut(),
+) -> Result<(), Fail> {
+    let (mut k, by) = load();
+    let (tracked, mut lost, from) = match &mut k {
+        Some(k) => watch(k, by, matches!(what, What::Every), agents)?,
+        None => report(matches!(what, What::Every), agents, sink.refusals())?,
+    };
     let mut trees = Trees {
-        kernel: KernelMap::try_from(k.take_map("tracked").ok_or_else(missing)?)?,
+        tracked,
         alive: HashMap::new(),
         missing: Missing::default(),
     };
@@ -712,7 +604,7 @@ pub fn record(
             // The names of these are links to the file with the version.
             if let Ok(path) = std::fs::canonicalize(format!("{f}/{p}")) {
                 let path = path.to_string_lossy().into_owned();
-                sealing.look(&mut k, std::process::id(), &Act::Read { path });
+                sealing.look(k.as_mut(), std::process::id(), &Act::Read { path });
             }
         }
     }
@@ -732,7 +624,6 @@ pub fn record(
         }
         What::Every => {
             unix::stop_when_asked();
-            settings.set(1, 1, 0)?;
             let all = processes();
             for (root, label, tree) in already_running(agents, &all) {
                 sink.begin(root, &label, now());
@@ -745,11 +636,11 @@ pub fn record(
             None
         }
     };
-    let events = Events::of(ring);
+    let events = from.start();
     // An agent that runs already does not start its program again, and can be waiting for its model right now.
     for pid in trees.alive.values().flatten() {
         for act in made_of(*pid) {
-            sealing.look(&mut k, *pid, &act);
+            sealing.look(k.as_mut(), *pid, &act);
         }
     }
     ready();
@@ -809,7 +700,7 @@ pub fn record(
                     }
                     Out::Row(root, mut r) => {
                         let (pid, mut over) = (r.pid, false);
-                        sealing.look(&mut k, pid, &r.act);
+                        sealing.look(k.as_mut(), pid, &r.act);
                         match &mut r.act {
                             Act::Start { child } => {
                                 trees.missing.started(*child);
@@ -844,7 +735,7 @@ pub fn record(
                 }
             }
         }
-        let n = lost.get(&0, 0)?;
+        let n = lost()?;
         if n > said {
             sink.gap(n - said);
             said = n;

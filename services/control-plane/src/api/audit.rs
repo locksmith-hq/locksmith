@@ -212,7 +212,7 @@ fn is_ref(v: &str) -> bool {
 }
 
 /// A comma-separated list whose values all pass `ok`; a bad value names only the field.
-fn list(
+pub(super) fn list(
     field: &str,
     raw: Option<&str>,
     ok: impl Fn(&str) -> bool,

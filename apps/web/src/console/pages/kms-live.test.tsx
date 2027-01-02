@@ -85,7 +85,9 @@ vi.mock("../live", () => ({
 }));
 
 const { setManagedProjects, setPermissions } = await import("../permissions");
-const { LiveKeys, LiveClients, LiveActivity, LiveSettings } = await import("./kms-live");
+const { LiveKeys, LiveActivity } = await import("./kms-live");
+const { LiveClients } = await import("./kms-live/Clients");
+const { LiveSettings } = await import("./kms-live/Settings");
 
 beforeEach(() => {
   location.hash = "";

@@ -71,7 +71,7 @@
 <body>
   <div class="frame">
     <h1>Relay checks: four refusals stand between a request and the key</h1>
-    <p class="note">The order is fixed in <code>services/gateway/src/relay.rs</code>. Also refused: grants that cannot be read (<code>502 grants_unavailable</code>), and a <code>relay.outcome</code> that cannot be written after its retries (<code>500 audit_failed</code>, response withheld). A missing answer is never treated as a yes.</p>
+    <p class="note">The order is fixed in <code>services/gateway/src/relay/run.rs</code>. Also refused: grants that cannot be read (<code>502 grants_unavailable</code>), and a <code>relay.outcome</code> that cannot be written after its retries (<code>500 audit_failed</code>, response withheld). A missing answer is never treated as a yes.</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>
       <a href="architecture.html">Architecture</a>

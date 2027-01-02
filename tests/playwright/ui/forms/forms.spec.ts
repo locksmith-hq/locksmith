@@ -93,7 +93,7 @@ const FORMS: Form[] = [
     },
   },
   {
-    file: "Grants.tsx",
+    file: "GiveAccess.tsx",
     name: "Give access",
     at: "#/access/grants",
     open: ["Give access"],
@@ -209,16 +209,16 @@ const FORMS: Form[] = [
   },
   { file: "AgentSignInCard.tsx", name: "Agent sign-in length", at: "#/access/settings", open: ["Change"] },
   { file: "HoldsCard.tsx", name: "Pause activity", at: "#/settings/controls", open: ["Pause activity"] },
-  { file: "Console.tsx", name: "Add a secret", at: "#/secrets/acme-api/secrets/production", open: ["Add secret"] },
+  { file: "Project.tsx", name: "Add a secret", at: "#/secrets/acme-api/secrets/production", open: ["Add secret"] },
   {
-    file: "Console.tsx",
+    file: "SecretDetail.tsx",
     name: "New version",
     at: "#/secrets/acme-api/secrets/production",
     open: ["Actions for STRIPE_SECRET_KEY", "New version"],
   },
-  { file: "Console.tsx", name: "New project", at: "#/projects", open: ["New project"] },
+  { file: "Projects.tsx", name: "New project", at: "#/projects", open: ["New project"] },
   {
-    file: "pages/bindings.tsx",
+    file: "pages/bindings/BindingPanel.tsx",
     name: "Add a binding",
     at: "#/access/bindings",
     open: ["Add a binding"],
@@ -250,7 +250,7 @@ const FORMS: Form[] = [
     },
   },
   {
-    file: "pages/mcp-servers.tsx",
+    file: "pages/mcp-servers/ConnectModal.tsx",
     name: "Add a custom server",
     at: "#/access/mcp-servers",
     open: ["Add server", /^Custom server/],
@@ -265,7 +265,7 @@ const FORMS: Form[] = [
     },
   },
   {
-    file: "pages/mcp-servers.tsx",
+    file: "pages/mcp-servers/ConnectModal.tsx",
     name: "Connect a server from the directory",
     at: "#/access/mcp-servers",
     open: ["Add server", /^Stripe/, "Connect"],
@@ -287,7 +287,7 @@ const FORMS: Form[] = [
     open: ["Actions for Work", "Rename"],
   },
   {
-    file: "pages/mcp-servers.tsx",
+    file: "pages/mcp-servers/RuleModal.tsx",
     name: "Add an exception",
     at: "#/access/mcp-servers/srv-github/rules",
     open: ["Add an exception"],
@@ -306,7 +306,7 @@ const FORMS: Form[] = [
     },
   },
   {
-    file: "pages/mcp-servers.tsx",
+    file: "pages/mcp-servers/RulesTab.tsx",
     name: "Change the default access",
     at: "#/access/mcp-servers/srv-github/rules",
     open: ["Change defaults"],
@@ -330,15 +330,35 @@ const FORMS: Form[] = [
       void page;
     },
   },
-  { file: "pages/certs.tsx", name: "New authority", at: "#/app/certs/authorities", open: ["New authority"] },
-  { file: "pages/certs.tsx", name: "Issue a certificate", at: "#/app/certs/certificates", open: ["Issue certificate"] },
+  {
+    file: "pages/certs/Authorities.tsx",
+    name: "New authority",
+    at: "#/app/certs/authorities",
+    open: ["New authority"],
+  },
+  {
+    file: "pages/certs/IssueDialog.tsx",
+    name: "Issue a certificate",
+    at: "#/app/certs/certificates",
+    open: ["Issue certificate"],
+  },
   { file: "pages/lifecycle.tsx", name: "Add a sync", at: "#/projects/acme-api/integrations", open: ["Add sync"] },
   { file: "pages/kms.tsx", name: "Create a key", at: "#/app/keys/keys", open: ["Create key"] },
-  { file: "pages/kms.tsx", name: "Add a client", at: "#/app/keys/clients", open: ["Add client"] },
-  { file: "pages/broker.tsx", name: "Add a resource", at: "#/app/broker/resources", open: ["Add resource"] },
-  { file: "pages/broker.tsx", name: "Add an account", at: "#/app/broker/accounts", open: ["Add account"] },
-  { file: "pages/broker.tsx", name: "Change access", at: "#/app/broker/accounts", open: [/^Change access for admin/] },
-  { file: "pages/broker.tsx", name: "Start a session", at: "#/app/broker/sessions", open: ["Start a session"] },
+  { file: "pages/kms/Clients.tsx", name: "Add a client", at: "#/app/keys/clients", open: ["Add client"] },
+  { file: "pages/broker/Resources.tsx", name: "Add a resource", at: "#/app/broker/resources", open: ["Add resource"] },
+  { file: "pages/broker/Accounts.tsx", name: "Add an account", at: "#/app/broker/accounts", open: ["Add account"] },
+  {
+    file: "pages/broker/Accounts.tsx",
+    name: "Change access",
+    at: "#/app/broker/accounts",
+    open: [/^Change access for admin/],
+  },
+  {
+    file: "pages/broker/StartPanel.tsx",
+    name: "Start a session",
+    at: "#/app/broker/sessions",
+    open: ["Start a session"],
+  },
   { file: "pages/security.tsx", name: "Add a repository", at: "#/app/scan/sources", open: ["Add repository"] },
   {
     file: "pages/securityFinding.tsx",
@@ -359,13 +379,13 @@ const FORMS: Form[] = [
     open: ["Add environment"],
   },
   {
-    file: "ServiceAccounts.tsx",
+    file: "ServiceAccountForms.tsx",
     name: "New service account",
     at: "#/service-accounts",
     open: ["New service account"],
   },
   {
-    file: "ServiceAccounts.tsx",
+    file: "ServiceAccountForms.tsx",
     name: "Add an OIDC trust",
     at: "#/service-accounts/svc_shop",
     open: ["Add OIDC trust"],
@@ -380,7 +400,7 @@ const FORMS: Form[] = [
     },
   },
   {
-    file: "ServiceAccounts.tsx",
+    file: "ServiceAccountForms.tsx",
     name: "Give secret access",
     at: "#/service-accounts/svc_shop",
     open: ["Give access"],
@@ -404,26 +424,32 @@ const FORMS: Form[] = [
  * FORMS; only a form of a few fields that sample data cannot open may stay out.
  */
 const NOT_OPENED: Record<string, [count: number, why: string]> = {
+  "Account.tsx": [1, "on the user's settings page"],
+  "ProjectSettings.tsx": [1, "on the project's settings page"],
+  "WorkspaceMenu.tsx": [1, "a page"],
   "AgentBlock.tsx": [1, "one field, the time"],
   "Authenticator.tsx": [1, "one field, the code; needs the API"],
-  "Console.tsx": [3, "on the project's, workspace's and user's settings pages"],
   "Diagnostics.tsx": [1, "a format and a time range; needs the API"],
   "EmailCode.tsx": [1, "one field, the code; on the sign-in page"],
   "Environments.tsx": [1, "on the environment's settings page"],
   "FirstWorkspace.tsx": [1, "a page"],
   "GithubAppCard.tsx": [1, "one field, the organization; needs the API"],
-  "Grants.tsx": [2, "one field, how long the grant lasts"],
+  "PeopleGrants.tsx": [2, "one field, how long the grant lasts"],
   "KubernetesClusters.tsx": [1, "a name and an environment; needs the API"],
   "PasswordReset.tsx": [2, "a page"],
   "ServiceAccounts.tsx": [1, "one field, the new name"],
   "Settings.tsx": [1, "on the settings page"],
   "ShareConnection.tsx": [1, "the list of projects to share with; needs the API"],
   "SignIn.tsx": [1, "a page"],
-  "pages/broker.tsx": [1, "on the settings page"],
-  "pages/certs.tsx": [1, "one or two fields: a reason, and the name to confirm; used to revoke and to disable"],
-  "pages/kms-live.tsx": [2, "a settings page, and the same form as Create a key; needs the API"],
-  "pages/kms.tsx": [1, "on the settings page"],
-  "pages/mcp-servers.tsx": [1, "on the server's settings page"],
+  "pages/broker/BrokerSettings.tsx": [1, "on the settings page"],
+  "pages/certs/CertDetail.tsx": [
+    1,
+    "one or two fields: a reason, and the name to confirm; used to revoke and to disable",
+  ],
+  "pages/kms-live.tsx": [1, "the same form as Create a key; needs the API"],
+  "pages/kms-live/Settings.tsx": [1, "a settings page; needs the API"],
+  "pages/kms/Settings.tsx": [1, "on the settings page"],
+  "pages/mcp-servers/ServerSettings.tsx": [1, "on the server's settings page"],
   "pages/security.tsx": [1, "on the page"],
   "pages/syncs.tsx": [1, "one switch; needs the API"],
 };
@@ -493,7 +519,11 @@ test("every form of the console is checked here", () => {
     (f) => f.endsWith(".tsx") && !f.endsWith(".test.tsx") && !f.startsWith("paid/") && f !== "FormSteps.tsx",
   );
   // A file may be listed more often than it has forms: one form opened in several ways.
-  const OPENED_TWICE: Record<string, number> = { "AgentLimits.tsx": 1, "pages/mcp-servers.tsx": 1, "Sharing.tsx": 1 };
+  const OPENED_TWICE: Record<string, number> = {
+    "AgentLimits.tsx": 1,
+    "pages/mcp-servers/ConnectModal.tsx": 1,
+    "Sharing.tsx": 1,
+  };
   const DRAWN_ELSEWHERE: Record<string, number> = { "AddConnection.tsx": 1, "pages/syncs.tsx": 1 };
   const problems = files.flatMap((file) => {
     const has = readFileSync(join(CONSOLE, file), "utf8").match(/<(form|FormSteps)\s/g)?.length ?? 0;

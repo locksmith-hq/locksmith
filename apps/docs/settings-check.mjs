@@ -15,10 +15,10 @@ const ROOT = join(import.meta.dirname, "..", "..");
 
 /** The Rust files whose variables a self-hosted install reads: the `locksmith` binary and the services it runs. */
 const SOURCES = [
-  "services/control-plane/src/config.rs",
+  "services/control-plane/src/config/env.rs",
   "services/control-plane/src/install.rs",
   "services/core/src/config.rs",
-  "services/gateway/src/config.rs",
+  "services/gateway/src/config/env.rs",
   "services/gateway/src/gcp_trust.rs",
   "services/gateway/src/ssm_env.rs",
   "services/gateway/src/short_lived_redis.rs",

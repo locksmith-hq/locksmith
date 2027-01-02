@@ -19,6 +19,7 @@
     "@locksmith/integrations": "*",
     "@locksmith/seal": "*",
     "@locksmith/service-catalog": "*",
+    "@locksmith/web-parts": "*",
     "cn": "^0.5.2",
     "diff": "^10.0.1",
     "eventsource-parser": "^3.1.1",

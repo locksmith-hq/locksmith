@@ -82,7 +82,7 @@ A background job that fails names the workspace and the class of the error. `"th
 Propagate with `?` and let the layer that decides what happens (answers the request, retries, gives up) log it once, with the ids it has. Logging at every `?` repeats the same failure five times with less context each time.
 
 ```rust
-// services/gateway/src/relay.rs: every check in `run` returns a `Failure` through `?` without
+// services/gateway/src/relay/run.rs: every check in `run` returns a `Failure` through `?` without
 // logging; `handle_scoped` records the outcome on the relay span and logs once.
 span.record("outcome", outcome.as_str());
 // ...

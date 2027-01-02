@@ -4,7 +4,9 @@ import { createElement } from "react";
 import { render, screen } from "@testing-library/react";
 import * as seed from "./data";
 import { recordedOf } from "./live";
-import { ActivityLog, auditFilterOf, eventLabel, matchesSample, runsOf, type Lookup } from "./Activity";
+import { ActivityLog, runsOf } from "./Activity";
+import { eventLabel } from "./Activity";
+import { auditFilterOf, matchesSample, type Lookup } from "./activityFilter";
 
 const agent = (name: string, type: "person" | "agent_identity", email?: string, product?: string): Agent => ({
   name,

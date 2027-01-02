@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { call, on } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
-import { recorded as readRecorded, type Recorded } from "../recordings";
+import { recorded as readRecorded } from "../recordings";
+import { type Recorded } from "../recordings/list";
 import type { Finding } from "../findings/store";
 
 export const OUTCOMES = ["blocked", "read", "sent"] as const;

@@ -18,7 +18,7 @@ import { countOf, isOpen, isWaiting, manyOf, StatusBadge, useAgents, type Agent 
 import { kindOf, lookOf } from "../findings/kind";
 import { severityOf } from "../findings/severity";
 import { useFindings, type Finding } from "../findings/store";
-import { OfAgent } from "../recordings";
+import { OfAgent } from "../recordings/opened";
 import { changeOf, overviewOf, RANGES, setRange, useActivity, useRange, type Overview, type Range } from "./overview";
 import { ByDay } from "./ByDay";
 import { LOOK, SecretFlow } from "./SecretFlow";

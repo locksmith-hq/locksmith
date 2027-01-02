@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { Members } from "./Console";
+import { Members } from "./Members";
 import * as seed from "./data";
 import * as live from "./live";
 import { changeRole, roleName } from "./memberRoles";

@@ -4,6 +4,7 @@
 mod common;
 
 use common::people::{World, new_org};
+use common::seal::FakeCore;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -18,7 +19,6 @@ use ls_control_plane::app::AppState;
 use ls_control_plane::auth::{OrgBinding, OrgRole, ServiceToken};
 use ls_control_plane::authz::roles::Held;
 use ls_control_plane::db::sql;
-use ls_control_plane::seal_keys::{ProvisionedSealKey, SealKeyFuture, SealKeySource};
 use ls_control_plane::secret_changes;
 use ls_control_plane::version_restore::{ResealError, ResealFuture, VersionReseal};
 use secrecy::SecretString;
@@ -28,23 +28,6 @@ use uuid::Uuid;
 
 // Test-only token value.
 const TOKEN: &str = "test-only-gateway-service-token-0123456789";
-
-struct FakeCore;
-
-impl SealKeySource for FakeCore {
-    fn provision(&self, _org_id: Uuid, _environment_id: Uuid) -> SealKeyFuture<'_> {
-        Box::pin(async move {
-            Ok(ProvisionedSealKey {
-                key_id: Uuid::now_v7(),
-                public_key: vec![7; 1216],
-                wrapped_private_key: vec![8; 80],
-                wrap_key_id: "gateway:v1".to_owned(),
-                signature: vec![9; 64 + 3309],
-                signing_key_id: "seal-sign:0102030405060708".to_owned(),
-            })
-        })
-    }
-}
 
 const WORKS: u8 = 0;
 const DOWN: u8 = 1;

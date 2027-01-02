@@ -5,7 +5,9 @@ import { Input } from "@locksmith-hq/ui/input";
 import { Label } from "@locksmith-hq/ui/label";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 
-import { join, MESSAGES, WAITLIST_URL } from "../waitlist";
+import { join } from "@locksmith/web-parts/waitlist";
+
+import { MESSAGES, WAITLIST_URL } from "../waitlist";
 
 const NOTE = "We email you when Locksmith Cloud opens. Nothing else, and every email has an unsubscribe link.";
 
@@ -50,10 +52,10 @@ function Form({ url }: { url: string }) {
         if (busy) return;
         setBusy(true);
         setError(null);
-        const result = await join(email, trap, url);
+        const result = await join(email, "docs", trap, url);
         setBusy(false);
         if (result === "joined" || result === "check") setDone({ email: email.trim(), check: result === "check" });
-        else setError(MESSAGES[result]);
+        else if (result !== "closed") setError(MESSAGES[result]);
       }}
     >
       <Label required htmlFor={`${id}-email`} className="doc-waitlist-label">

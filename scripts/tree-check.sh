@@ -51,7 +51,18 @@ while IFS= read -r f; do
     echo "tree-check: $f uses ls-pg-test; add $name to the kind(test) package list in .config/nextest.toml (portable)" >&2
     fail=1
   fi
-done < <(git grep -l 'ls_pg_test' -- 'crates/*/tests/*.rs' 'services/*/tests/*.rs' 'crates/*/tests/**/*.rs' 'services/*/tests/**/*.rs' | sort -u)
+done < <(git grep -l 'ls_pg_test' -- ':(glob)crates/*/tests/**/*.rs' ':(glob)services/*/tests/**/*.rs' | sort -u)
+
+# A source file has at most 1,000 lines (AGENTS.md, File length). Generated files do not count.
+while read -r n f; do
+  case "$f" in
+    total | packages/sdk/src/schema.d.ts | packages/seal/wasm/*) ;; # generated
+    design-system/docs/src/demos.tsx) ;;                           # owner-reviewed; to be split with the design system
+    services/control-plane/src/app.rs) ;;                          # owner-reviewed; to be split in its own pull request
+    *) echo "tree-check: $f has $n lines; split it by what its parts do (at most 1000, aim for 500)" >&2; fail=1 ;;
+  esac
+done < <(git ls-files -z -- '*.rs' '*.ts' '*.tsx' '*.mjs' '*.js' '*.py' '*.sh' '*.css' '*.swift' '*.c' '*.h' |
+  while IFS= read -r -d '' f; do if [ -f "$f" ]; then printf '%s\0' "$f"; fi; done | xargs -0 wc -l | awk '$1 > 1000')
 
 # docs/testing.md must have a row per component directory.
 bash scripts/test-recipes-check.sh || fail=1

@@ -3,7 +3,8 @@
 
 use std::env;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use reqwest::{Client, StatusCode};
 use serde_json::Value;
@@ -123,4 +124,79 @@ pub fn agent_cmd(program: &str, home: &Path, gw: &str) -> Command {
         .env("LOCKSMITH_CONTROL_PLANE_URL", api())
         .env("LOCKSMITH_GATEWAY_URL", gw);
     c
+}
+
+/// What the gateway and the control plane of the dev stack know each other by.
+pub const SERVICE_TOKEN: &str = "dev-only-gateway-service-token-0123456789";
+
+/// A program a test started, which ends with the test.
+pub struct Proc(pub Child);
+
+impl Drop for Proc {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A gateway on a port of its own.
+pub struct Gateway {
+    _child: Proc,
+    /// Its address, `http://127.0.0.1:<port>`.
+    pub base: String,
+}
+
+/// A port that nothing listens on.
+pub fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// Starts the built gateway for the dev stack with `bindings` and what `more` sets, and waits for `/readyz`.
+pub async fn start_gateway(c: &Client, bindings: &str, more: impl FnOnce(&mut Command)) -> Gateway {
+    let dir = env::temp_dir().join(uniq("gateway-e2e"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("bindings.toml");
+    std::fs::write(&path, bindings).unwrap();
+    start_gateway_on(c, free_port(), |cmd| {
+        cmd.env("LOCKSMITH_GATEWAY_BINDINGS", &path);
+        more(cmd);
+    })
+    .await
+}
+
+/// [`start_gateway`] on a given port and without bindings. What `more` sets wins.
+pub async fn start_gateway_on(c: &Client, port: u16, more: impl FnOnce(&mut Command)) -> Gateway {
+    let mut cmd = Command::new(bin("locksmith-gateway", "LOCKSMITH_GATEWAY_BIN"));
+    cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.env("LOCKSMITH_GATEWAY_BIND", format!("127.0.0.1:{port}"))
+        .env(
+            "DATABASE_URL",
+            "postgres://locksmith_app:locksmith-app-dev-only@127.0.0.1:5432/locksmith",
+        )
+        .env("LOCKSMITH_GATEWAY_SERVICE_TOKEN", SERVICE_TOKEN)
+        .env("LOCKSMITH_CONTROL_PLANE_URL", api())
+        .env("OPENBAO_ADDR", "http://127.0.0.1:8200")
+        .env("OPENBAO_GATEWAY_TOKEN", "dev-only-gateway");
+    more(&mut cmd);
+    let child = cmd
+        .spawn()
+        .expect("start locksmith-gateway (`cargo build -p ls-gateway --bin locksmith-gateway`)");
+    let gw = Gateway {
+        _child: Proc(child),
+        base: format!("http://127.0.0.1:{port}"),
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Ok(r) = c.get(format!("{}/readyz", gw.base)).send().await
+            && r.status().is_success()
+        {
+            return gw;
+        }
+        assert!(Instant::now() < deadline, "gateway did not become ready");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
 }

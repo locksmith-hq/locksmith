@@ -7,7 +7,7 @@ import { Input } from "@locksmith-hq/ui/input";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { cancelSignIn, managedServer, messageOf, signIn, type Session, type Way } from "../lib/bridge";
-import { GitHubMark, GoogleG } from "./brands";
+import { GitHubMark, GoogleG } from "@locksmith/web-parts/brands";
 import { EntryCard } from "./EntryCard";
 
 /** Where Locksmith Cloud is. */

@@ -435,7 +435,7 @@ agents. The comparison is in the summary of each run.
 
 ## Licence
 
-Apache-2.0, except the kernel program `crates/locksmith-agent-audit/bpf/agent-audit.bpf.c`: that is GPL-2.0
+Apache-2.0, except the kernel program in `crates/locksmith-agent-audit/bpf`: that is GPL-2.0
 ([its licence](crates/locksmith-agent-audit/bpf/LICENSE)), which Linux requires for the functions it uses. It is a separate
 program that ours loads into the kernel, and they share data only through maps.
 

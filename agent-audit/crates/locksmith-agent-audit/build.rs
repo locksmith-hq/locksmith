@@ -2,7 +2,7 @@
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
-    println!("cargo:rerun-if-changed=bpf/agent-audit.bpf.c");
+    println!("cargo:rerun-if-changed=bpf");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
         return;
     }

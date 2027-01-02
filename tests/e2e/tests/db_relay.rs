@@ -9,83 +9,18 @@
 //! before and after), and that no file or output holds the database password or the agent token.
 //! `just leak-scan` then covers Postgres, Loki and Tempo.
 
-use ls_e2e::{api, cp, id_of, mint_canary, root, uniq};
+use ls_e2e::{api, cp, free_port, id_of, mint_canary, root, start_gateway, uniq};
 use std::collections::BTreeMap;
 use std::env;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::{Command, Stdio};
 
 use reqwest::Client;
 use serde_json::{Value, json};
 
-const SERVICE_TOKEN: &str = "dev-only-gateway-service-token-0123456789";
 const PG_ADDR: &str = "127.0.0.1:5432";
 const PG_SUPERUSER: &str =
     "host=127.0.0.1 user=locksmith password=locksmith-dev-only dbname=locksmith";
-
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
-struct Gateway {
-    child: Child,
-    pg_port: u16,
-}
-
-impl Drop for Gateway {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// Start the built gateway with a pg listener and wait for `/readyz`.
-async fn start_gateway(c: &Client, dir: &Path, bindings: &str, cert: &Path, key: &Path) -> Gateway {
-    let http_port = free_port();
-    let pg_port = free_port();
-    let path = dir.join("bindings.toml");
-    std::fs::write(&path, bindings).unwrap();
-    let bin = env::var("LOCKSMITH_GATEWAY_BIN")
-        .unwrap_or_else(|_| format!("{}/target/debug/locksmith-gateway", root()));
-    let child = Command::new(bin)
-        .env("LOCKSMITH_GATEWAY_BIND", format!("127.0.0.1:{http_port}"))
-        .env(
-            "DATABASE_URL",
-            "postgres://locksmith_app:locksmith-app-dev-only@127.0.0.1:5432/locksmith",
-        )
-        .env("LOCKSMITH_GATEWAY_SERVICE_TOKEN", SERVICE_TOKEN)
-        .env("LOCKSMITH_CONTROL_PLANE_URL", api())
-        .env("OPENBAO_ADDR", "http://127.0.0.1:8200")
-        .env("OPENBAO_GATEWAY_TOKEN", "dev-only-gateway")
-        .env("LOCKSMITH_GATEWAY_BINDINGS", &path)
-        .env(
-            "LOCKSMITH_GATEWAY_PG_LISTEN",
-            format!("127.0.0.1:{pg_port}"),
-        )
-        .env("LOCKSMITH_GATEWAY_PG_TLS_CERT", cert)
-        .env("LOCKSMITH_GATEWAY_PG_TLS_KEY", key)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("start locksmith-gateway (run `just db-smoke` to build it)");
-    let gw = Gateway { child, pg_port };
-    let base = format!("http://127.0.0.1:{http_port}");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Ok(r) = c.get(format!("{base}/readyz")).send().await
-            && r.status().is_success()
-        {
-            return gw;
-        }
-        assert!(Instant::now() < deadline, "gateway did not become ready");
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-}
 
 /// Every regular file under `dir`, relative path to contents.
 fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -202,7 +137,16 @@ async fn psql_through_smith_db_connect_holds_no_password_or_token() {
     let bindings = format!(
         "org_id = \"{org}\"\n[[pg]]\nname = \"app\"\nsecret_id = \"{sid}\"\nhost = \"127.0.0.1\"\nport = 5432\nuser = \"{role}\"\ndatabase = \"locksmith\"\ntls = \"disable\"\nallow_private_hosts = true\n"
     );
-    let gw = start_gateway(&c, &dir, &bindings, &cert_path, &key_path).await;
+    let pg_port = free_port();
+    let _gw = start_gateway(&c, &bindings, |gw| {
+        gw.env(
+            "LOCKSMITH_GATEWAY_PG_LISTEN",
+            format!("127.0.0.1:{pg_port}"),
+        )
+        .env("LOCKSMITH_GATEWAY_PG_TLS_CERT", &cert_path)
+        .env("LOCKSMITH_GATEWAY_PG_TLS_KEY", &key_path);
+    })
+    .await;
 
     // The agent: an isolated home (also HOME and TMPDIR, so any stray file is seen), own cwd.
     let home = dir.join("home");
@@ -240,7 +184,7 @@ async fn psql_through_smith_db_connect_holds_no_password_or_token() {
     let before = (snapshot(&home), snapshot(&cwd));
     let out = agent_cmd("db")
         .args(["connect", "app", "--gateway"])
-        .arg(format!("localhost:{}", gw.pg_port))
+        .arg(format!("localhost:{}", pg_port))
         .arg("--ca-cert")
         .arg(&cert_path)
         .args([

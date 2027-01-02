@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { Agents } from "./Console";
+import { Agents } from "./Agents";
 import * as seed from "./data";
 
 type Db = Parameters<typeof Agents>[0]["db"];

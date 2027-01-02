@@ -17,6 +17,7 @@
   "dependencies": {
     "@locksmith-hq/ui": "*",
     "@locksmith/browser-telemetry": "*",
+    "@locksmith/web-parts": "*",
     "lucide-react": "^1.82.0",
     "motion": "^15.0.2",
     "react": "^19.0.0",

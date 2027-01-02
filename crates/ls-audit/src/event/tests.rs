@@ -100,15 +100,16 @@ fn attrs_json_round_trips() {
 #[test]
 fn registries_list_every_constant() {
     let src = include_str!("../event.rs");
-    for (name, all) in [
-        ("kind", kind::ALL),
-        ("outcome", outcome::ALL),
-        ("attr", attr::ALL),
-        ("service", service::ALL),
+    let inline = |name: &str| {
+        let body = &src[src.find(&format!("pub mod {name} {{")).unwrap()..];
+        &body[..body.find("\n}\n").unwrap()]
+    };
+    for (name, body, all) in [
+        ("kind", include_str!("kind.rs"), kind::ALL),
+        ("outcome", inline("outcome"), outcome::ALL),
+        ("attr", include_str!("attr.rs"), attr::ALL),
+        ("service", inline("service"), service::ALL),
     ] {
-        let start = src.find(&format!("pub mod {name} {{")).unwrap();
-        let body = &src[start..];
-        let body = &body[..body.find("\n}\n").unwrap()];
         let mut declared: Vec<&str> = body
             .lines()
             .filter(|l| l.trim_start().starts_with("pub const ") && !l.contains("const ALL:"))
